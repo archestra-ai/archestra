@@ -11,6 +11,18 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use nitpicker_agent::llm::CacheBreakpoints;
+pub use nocturne_core::corpus::PieceKey;
+pub use nocturne_core::host_tools::{
+    AgentFileEdits as FileEdits, AgentTarget as TargetRef, EditPart, ResolveTargetArgs,
+    ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
+};
+pub use nocturne_core::outcome::{RunProposal, SkipReason, Skipped};
+pub use nocturne_core::partition::InsightId;
+pub use nocturne_core::pending::PendingProposal;
+pub use nocturne_core::sink::{
+    ChangeKind as Change, Grounding, GroundingKind, HandoffBrief, HandoffOwner, Removal,
+    RemovalReason, SkillReference,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -19,17 +31,6 @@ pub type JsonObject = Map<String, Value>;
 /// The virtual root the agent's file tools read [`CuratorInput::evidence_dir`] under: a path
 /// that is exactly this or starts with it and `/` resolves inside the evidence dir.
 pub const EVIDENCE_ROOT: &str = "/evidence";
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorInsightId"))]
-#[serde(transparent)]
-pub struct InsightId(pub String);
-
-/// A cited evidence piece, as the host keys it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorPieceKey"))]
-#[serde(transparent)]
-pub struct PieceKey(pub String);
 
 /// The per-run secret the relay checks on every frame. Debug never prints it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +86,10 @@ pub struct CuratorInput {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub run_proposals: Vec<RunProposal>,
+    /// Earlier runs' open proposals of the scope's insights that something changed for since.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub pending_proposals: Vec<PendingProposal>,
     /// A personal scope's only: the names of the repository skills its person already has, which
     /// a new personal skill must not take. Never set for a repository scope, whose brief is
     /// shared.
@@ -133,19 +138,6 @@ pub struct MergedProposal {
     pub rationale_excerpt: String,
 }
 
-/// A proposal an earlier scope of the same run made: pending, so nothing landed yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorRunProposal"))]
-#[serde(deny_unknown_fields)]
-pub struct RunProposal {
-    /// The repository whose scope made it.
-    pub repo: String,
-    pub change: Change,
-    /// The file it changes, or a handoff's title.
-    pub target: String,
-    pub rationale_excerpt: String,
-}
-
 fn default_max_turns() -> NonZeroUsize {
     NonZeroUsize::new(200).expect("200 is non-zero")
 }
@@ -167,45 +159,6 @@ pub struct InsightBrief {
 #[serde(deny_unknown_fields)]
 pub struct CuratorOutput {
     pub skipped: Vec<Skipped>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
-pub struct Skipped {
-    pub insight_id: InsightId,
-    pub category: SkipReason,
-    pub detail: String,
-}
-
-/// Why an insight got no accepted proposal. Typed so a strong pattern with no sink yet
-/// (`no_matching_sink`) stays apart from one the setup already states and from noise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorSkipReason"))]
-#[serde(rename_all = "snake_case")]
-pub enum SkipReason {
-    /// The setup already states it.
-    AlreadyCovered,
-    /// A real pattern, but no target can carry a change for it.
-    NoMatchingSink,
-    /// No concrete, grounded change would help.
-    NotActionable,
-    /// Too few people back it for the target it needs.
-    InsufficientAudience,
-    /// A person dismissed it.
-    Dismissed,
-}
-
-impl SkipReason {
-    /// Every reason, advertised to the model through serde, so the schema spells each value
-    /// the way the decoder reads it.
-    pub const ALL: [Self; 5] = [
-        Self::AlreadyCovered,
-        Self::NoMatchingSink,
-        Self::NotActionable,
-        Self::InsufficientAudience,
-        Self::Dismissed,
-    ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -346,196 +299,6 @@ pub struct ErrorReply {
     pub error: String,
 }
 
-/// Where a change would land. The host fills in the repo from the scope, and a personal
-/// target's owner from the scope or from the one person the citations come from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorTargetRef"))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TargetRef {
-    RepoFile {
-        rel_path: String,
-    },
-    RepoSkill {
-        skill_path: String,
-    },
-    PersonalSettings {
-        path: String,
-    },
-    PersonalSkill {
-        name: String,
-    },
-    PersonalRule,
-    /// A handoff for the repository's team: no file.
-    RepoHandoff,
-    /// A handoff for one person alone: no file. The host fills in the owner like a personal
-    /// target's.
-    PersonalHandoff,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
-pub struct ResolveTargetArgs {
-    pub target: TargetRef,
-    pub citations: Vec<PieceKey>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ResolveTargetResult {
-    Resolved {
-        destination: String,
-        /// The target's text at the pinned commit; edits anchor on it. Empty for a new file;
-        /// `None` for a personal file whose text the host has not got, so only appends fit.
-        base_text: Option<String>,
-        base_hash: String,
-        /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
-        base_tokens: Option<u32>,
-        /// How many tokens the change may insert or rewrite; deletions cost nothing. `None`, as
-        /// the growth below, is no limit: a file no agent loads, such as a script or a config.
-        remaining_budget_tokens: Option<u32>,
-        /// How many tokens the file may grow by, net; deletions in the same change free room.
-        /// `None` beside a budget: it rests on the unknown size of an unread file.
-        remaining_growth_tokens: Option<u32>,
-        /// A personal file's only, when its person's program sent it: when the file last
-        /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
-        /// after the evidence, never a reason to reject.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        base_mtime: Option<String>,
-    },
-    /// A handoff target: a scope, with no file to edit.
-    ResolvedScope {
-        destination: String,
-        budget_tokens: u32,
-    },
-    Abstain {
-        reason: String,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum Change {
-    Rule,
-    SkillEdit,
-    NewSkill,
-    /// A fix for a coding agent to make: a script, a hook, a config, a CI workflow.
-    Setup,
-    /// Friction no file edit fixes here: a brief for a coding agent or a person.
-    Handoff,
-}
-
-/// Replace `old` (unique in the base) with `new`; `old` empty appends `new`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
-pub struct EditPart {
-    pub old: String,
-    pub new: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum GroundingKind {
-    Path,
-    Command,
-    Script,
-    Env,
-    Flag,
-    Skill,
-    Table,
-    Route,
-    /// A fact the cited sessions show; only a handoff rests on one.
-    Evidence,
-}
-
-/// A concrete fact of the repo or tool the proposal rests on; the host verifies each one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorGrounding"))]
-#[serde(deny_unknown_fields)]
-pub struct Grounding {
-    pub kind: GroundingKind,
-    pub value: String,
-}
-
-/// One `references/<file>` of a new skill: detail its compact `SKILL.md` routes to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "ts",
-    derive(ts_rs::TS),
-    ts(rename = "CuratorSkillReference")
-)]
-#[serde(deny_unknown_fields)]
-pub struct SkillReference {
-    /// `<name>.md`, placed in the new skill's `references/` folder.
-    pub file: String,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
-pub struct SubmitProposalArgs {
-    pub insight_ids: Vec<InsightId>,
-    pub change: Change,
-    pub target: TargetRef,
-    pub edits: Vec<EditPart>,
-    /// Only for a new skill; the host caps each file like the entry point.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub references: Vec<SkillReference>,
-    /// Only for a repository setup: more files of the repository, changed together.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub additional_files: Vec<FileEdits>,
-    /// Required for a handoff, absent otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub handoff: Option<HandoffBrief>,
-    pub citations: Vec<PieceKey>,
-    pub grounding: Vec<Grounding>,
-    pub rationale: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorFileEdits"))]
-#[serde(deny_unknown_fields)]
-pub struct FileEdits {
-    pub target: TargetRef,
-    pub edits: Vec<EditPart>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorHandoffOwner"))]
-#[serde(rename_all = "snake_case")]
-pub enum HandoffOwner {
-    /// Needs code and tests in an agent runtime.
-    CodingAgent,
-    /// Needs a person's decision: process, reviews, permissions, ownership, external infra.
-    Human,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorHandoffBrief"))]
-#[serde(deny_unknown_fields)]
-pub struct HandoffBrief {
-    pub title: String,
-    pub owner: HandoffOwner,
-    pub problem: String,
-    pub recommended_action: String,
-    /// What the recipient observes once the problem is gone.
-    pub done_condition: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SubmitProposalResult {
-    Accepted { proposal_ref: String },
-    Rejected { reason: String },
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,7 +313,7 @@ mod tests {
             "repo_root": "/work/checkout",
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
-            "budgets": {"batch_budget_tokens": 40},
+            "budgets": {"team_people": 2},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
             "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],

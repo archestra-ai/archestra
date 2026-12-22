@@ -69,14 +69,7 @@ class NocturneProposalModel {
   static async findStoredByRun(runId: string) {
     const table = schema.nocturneProposalsTable;
     return db
-      .select({
-        changeKind: table.changeKind,
-        scope: table.scope,
-        repo: table.repo,
-        target: table.target,
-        body: table.body,
-        citations: table.citations,
-      })
+      .select(storedColumns())
       .from(table)
       .where(eq(table.runId, runId))
       .orderBy(asc(table.createdAt), asc(table.id));
@@ -98,17 +91,7 @@ class NocturneProposalModel {
     const runs = schema.nocturneRunsTable;
     const rows = await db
       .select({
-        id: table.id,
-        runSeq: runs.seq,
-        changeKind: table.changeKind,
-        recipient: sql<NocturneHandoffOwner | null>`${table.body} -> 'handoff' ->> 'owner'`,
-        scope: table.scope,
-        canonicalRepo: proposalCanonicalRepo(),
-        citedPeople: proposalPeople(),
-        intentKey: table.intentKey,
-        fingerprint: table.fingerprint,
-        issueKeyed: sql<boolean>`(${table.body} -> 'handoff' ->> 'done_condition') is not null`,
-        pieces: proposalPieces({ intentPrompts: true }),
+        ...identityColumns(),
         ownerKept: sql<boolean>`coalesce(${
           nocturneVisibility.proposalOwner(params.viewer, params.owner) ??
           sql`true`
@@ -123,6 +106,38 @@ class NocturneProposalModel {
       ownerKept,
       identity: identity satisfies NocturneProposalIdentity,
     }));
+  }
+
+  /**
+   * Every proposal of the organization's runs, whoever may see it, as what
+   * tells which a newer one supersedes: for a run, which must show each only
+   * to whom it reaches.
+   */
+  static async findIdentities(organizationId: string) {
+    const table = schema.nocturneProposalsTable;
+    const runs = schema.nocturneRunsTable;
+    const rows = await db
+      .select({ ...identityColumns(), runId: table.runId })
+      .from(table)
+      .innerJoin(runs, eq(runs.id, table.runId))
+      .where(eq(table.organizationId, organizationId))
+      .orderBy(asc(table.createdAt), asc(table.id));
+    return rows.map(({ id, runId, ...identity }) => ({
+      id,
+      runId,
+      identity: identity satisfies NocturneProposalIdentity,
+    }));
+  }
+
+  /** These proposals as they are stored, whoever may see them (`findIdentities`). */
+  static async findStoredByIds(ids: string[]) {
+    if (ids.length === 0) return [];
+    const table = schema.nocturneProposalsTable;
+    return db
+      .select({ id: table.id, ...storedColumns() })
+      .from(table)
+      .where(inArray(table.id, ids))
+      .orderBy(asc(table.createdAt), asc(table.id));
   }
 
   /** The proposal, when it is of the viewer's organization. */
@@ -210,6 +225,12 @@ export type NocturneProposalIdentity = {
   issueKeyed: boolean;
   /** Its live citations' pieces, sorted, with the prompts behind them. */
   pieces: NocturnePieceSnapshot[];
+  /** The insights it was made from. */
+  insightIds: string[];
+  /** A later run found that it no longer helps. */
+  withdrawn: boolean;
+  /** A person rated or applied it: no run hides it for its insights. */
+  settled: boolean;
 };
 
 // === internal ===
@@ -284,6 +305,50 @@ const StoredBodySchema = z.union([
   NocturneProposalBodySchema.extend({ handoff: StoredHandoffSchema }),
   LegacyBodySchema,
 ]);
+
+function storedColumns() {
+  const table = schema.nocturneProposalsTable;
+  return {
+    changeKind: table.changeKind,
+    scope: table.scope,
+    repo: table.repo,
+    target: table.target,
+    body: table.body,
+    citations: table.citations,
+  };
+}
+
+/** `NocturneProposalIdentity` of a proposals row joined with its run, and its id. */
+function identityColumns() {
+  const table = schema.nocturneProposalsTable;
+  const id = qualified(table.id);
+  return {
+    id: table.id,
+    runSeq: schema.nocturneRunsTable.seq,
+    changeKind: table.changeKind,
+    recipient: sql<NocturneHandoffOwner | null>`${table.body} -> 'handoff' ->> 'owner'`,
+    scope: table.scope,
+    canonicalRepo: proposalCanonicalRepo(),
+    citedPeople: proposalPeople(),
+    intentKey: table.intentKey,
+    fingerprint: table.fingerprint,
+    issueKeyed: sql<boolean>`(${table.body} -> 'handoff' ->> 'done_condition') is not null`,
+    pieces: proposalPieces({ intentPrompts: true }),
+    insightIds: sql<string[]>`array(
+      select fii.insight_id::text from ${schema.nocturneProposalInsightsTable} fii
+      where fii.proposal_id = ${id} order by 1
+    )`,
+    withdrawn: sql<boolean>`${table.withdrawn} is not null`,
+    settled: sql<boolean>`(exists (
+      select 1 from ${schema.nocturneLabelsTable} fil
+      where fil.organization_id = ${qualified(table.organizationId)}
+        and fil.target_type = 'proposal' and fil.target_id = ${id}
+    ) or exists (
+      select 1 from ${schema.nocturneAppliesTable} fia
+      where fia.proposal_id = ${id} and fia.state <> 'failed'
+    ))`,
+  };
+}
 
 function proposalColumns() {
   const table = schema.nocturneProposalsTable;

@@ -11,7 +11,6 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
-import { nocturnePromptHash } from "@/models/nocturne-evidence";
 import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneRunModel from "@/models/nocturne-run";
 import NocturneSettingsModel from "@/models/nocturne-settings";
@@ -28,6 +27,7 @@ import {
 } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import { publishOver } from "@/test/nocturne-evidence";
+import { nocturnePromptHash } from "@/test/nocturne-prompt-hash";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturneCitation } from "@/types/nocturne";
 import { nocturneService } from "./nocturne";
@@ -775,9 +775,7 @@ describe("mineSession with a decision model", () => {
       organizationId: owner.organizationId,
       since: "2026-01-01",
     });
-    expect(window).toMatchObject([
-      { skipped: false, taskOnly: true, skills: [] },
-    ]);
+    expect(window).toMatchObject([{ skipped: false, skills: [] }]);
   });
 
   test("a piece longer than triage reads is mined unasked", async ({

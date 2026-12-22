@@ -10,7 +10,6 @@ import {
   type NocturnePiece,
   type NocturnePieceRead,
   nocturneEvidence,
-  nocturnePromptHash,
 } from "@/models/nocturne-evidence";
 import type { NocturneRunLease } from "@/models/nocturne-write";
 import { coreThresholds } from "@/services/nocturne-settings";
@@ -24,7 +23,11 @@ import {
   NocturneDecisionsUnavailable,
   nocturneDecisions,
 } from "./nocturne-decisions";
-import { nocturneCore, type EncodedPiece } from "./nocturne-pipeline/core";
+import {
+  type EncodedPiece,
+  nocturneCore,
+  type SessionPiece,
+} from "./nocturne-pipeline/core";
 import type { Ask } from "./nocturne-pipeline/run/calls";
 import { triagePiece } from "./nocturne-triage";
 
@@ -91,10 +94,6 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 
 // === internal ===
 
-/** Calls for one part: an answer with no JSON is asked once more. */
-const ATTEMPTS = 2;
-/** The characters of the first prompt that name a session with no title. */
-const TITLE_CHARS = 120;
 /**
  * Transcripts streamed and parsed at once. Keeping this small bounds transient
  * RSS while 20 Miner workers await LLM calls concurrently.
@@ -199,16 +198,14 @@ export async function applyMinerAnswers(params: {
           outcomes.set(given.pieceKey, "dropped");
           continue;
         }
-        let outcome: Wire.MinerOutcome;
-        try {
-          outcome = parseAnswer(pending, given.text);
-        } catch {
+        const read = readAnswer(pending, given.text, 1);
+        if (read === "ask_again") {
           outcomes.set(given.pieceKey, "no_json");
           continue;
         }
         outcomes.set(
           given.pieceKey,
-          (await applyOutcome(session, pending, outcome))
+          (await applyOutcome(session, pending, read.settled))
             ? "applied"
             : "dropped",
         );
@@ -226,11 +223,9 @@ type MiningRow = NonNullable<
 type LoadedSession = {
   /** Metadata only: `gzip` is dropped right after decompression to bound RSS. */
   row: Omit<MiningRow, "gzip">;
-  pieces: Wire.Session[];
+  pieces: SessionPiece[];
   /** All piece ids in the session, kept after `pieces` is drained. */
   pieceIds: string[];
-  /** Of each piece's prompts, by piece id. */
-  promptHashes: Map<string, NocturnePromptHash[]>;
   state: CodingSessionMinerState;
   version: string;
   thresholds: Wire.Thresholds;
@@ -290,7 +285,6 @@ async function withLoadedSession<T>(
       row,
       pieces,
       pieceIds: pieces.map((piece) => piece.id),
-      promptHashes: promptHashesOf(row.sessionId, pieces),
       state,
       version: state.minerVersion,
       thresholds,
@@ -334,25 +328,25 @@ type PendingReview = {
  */
 async function planPiece(
   session: LoadedSession,
-  piece: Wire.Session,
+  piece: SessionPiece,
   signal: AbortSignal,
 ): Promise<PendingReview | null> {
   const { row, state } = session;
   const before = state.pieces[piece.id];
   // A piece the Miner found private is never reviewed again.
   if (before?.skipped) return null;
+  const { meta, ...transcript } = piece;
   // The record's day; checked before the model is paid for the piece.
-  const day = dayOf(piece);
+  const { day, prompt_hashes: promptHashes } = meta;
   if (day === null) return null;
   const ref: NocturnePiece = {
     organizationId: row.organizationId,
     userId: row.userId,
     pieceKey: piece.id,
   };
-  const promptHashes = session.promptHashes.get(piece.id) ?? [];
   const read = await nocturneEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
-  const encoded = nocturneCore.encodePiece(piece);
+  const encoded = nocturneCore.encodePiece(transcript);
   const plan = nocturneCore.minerPlan(
     encoded,
     session.thresholds,
@@ -380,9 +374,9 @@ async function planPiece(
       const pending: PendingReview = {
         piece: {
           id: piece.id,
-          title: titleOf(piece),
+          title: meta.title,
           prompts: piece.prompts,
-          friction: frictionOf(piece),
+          friction: meta.friction,
           firstPrompt: piece.first_prompt ?? 0,
         },
         encoded,
@@ -427,47 +421,33 @@ async function triaged(
     kept: before?.triage,
     // An empty record would erase what the stored record holds, whatever
     // the checkpoint says (a new Miner version forgets it).
-    mayLeaveEmpty: !pending.read.hasFindings,
+    empty: pending.read.hasFindings
+      ? null
+      : (pending.floor ?? prev?.next_ids ?? { task: 0, problem: 0 }),
     lease: session.lease,
     signal,
   });
   // A stopping worker applies no verdict.
   signal.throwIfAborted();
-  switch (result.verdict) {
-    case "private":
-      await applyOutcome(session, pending, { skip: "private" });
-      return null;
-    case "low_signal":
-      await applyOutcome(
-        session,
-        { ...pending, triage: result.triage },
-        {
-          record: {
-            tasks: [],
-            problems: [],
-            next_ids: pending.floor ??
-              prev?.next_ids ?? { task: 0, problem: 0 },
-          },
-        },
-      );
-      return null;
-    case "mine": {
-      if (result.asked) {
-        session.state.pieces[piece.id] = {
-          checkpoint: before?.checkpoint ?? null,
-          record: before?.record ?? null,
-          skipped: null,
-          triage: result.triage,
-        };
-        await nocturneEvidence.saveMinerState({
-          piece: pending.ref,
-          minerState: { codingSessionId: session.row.id, state: session.state },
-          lease: session.lease,
-        });
-      }
-      return { ...pending, triage: result.triage };
-    }
+  const after = { ...pending, triage: result.triage };
+  if (result.verdict === "settled") {
+    await applyOutcome(session, after, result.outcome);
+    return null;
   }
+  if (result.asked) {
+    session.state.pieces[piece.id] = {
+      checkpoint: before?.checkpoint ?? null,
+      record: before?.record ?? null,
+      skipped: null,
+      triage: result.triage,
+    };
+    await nocturneEvidence.saveMinerState({
+      piece: pending.ref,
+      minerState: { codingSessionId: session.row.id, state: session.state },
+      lease: session.lease,
+    });
+  }
+  return after;
 }
 
 function requestOf(pending: PendingReview): MinerRequest {
@@ -491,9 +471,14 @@ function hashOf(fields: string[]): string {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-/** The answer read by the core; throws when it holds no JSON object. */
-function parseAnswer(pending: PendingReview, text: string): Wire.MinerOutcome {
-  return nocturneCore.parseMinerAnswer(
+/** The `asked`th answer as the core reads it; throws when it was the last and holds no JSON. */
+function readAnswer(
+  pending: PendingReview,
+  text: string,
+  asked: number,
+): Wire.MinerAnswer {
+  return nocturneCore.minerAnswer(
+    asked,
     text,
     pending.encoded,
     pending.plan.part,
@@ -606,27 +591,20 @@ async function finishSession(
   return mined ? "succeeded" : "skipped";
 }
 
-/** The Miner's answer to one part; an answer with no JSON is asked once more. */
+/** The Miner's answer to one part, asked for as often as the core says. */
 async function answer(params: {
   ask: Ask;
   pending: PendingReview;
   signal: AbortSignal;
 }): Promise<Wire.MinerOutcome> {
-  let failure: unknown;
-  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+  for (let asked = 1; ; asked++) {
     const { text } = await params.ask({
       prompt: params.pending.prompt,
       signal: params.signal,
     });
-    try {
-      return parseAnswer(params.pending, text);
-    } catch (error) {
-      failure = error;
-    }
+    const read = readAnswer(params.pending, text, asked);
+    if (read !== "ask_again") return read.settled;
   }
-  throw new Error("The model's answer held no JSON object", {
-    cause: failure,
-  });
 }
 
 /**
@@ -642,59 +620,6 @@ function idFloorOf(
     task: Math.max(next?.task ?? 0, stored?.t ?? 0),
     problem: Math.max(next?.problem ?? 0, stored?.p ?? 0),
   };
-}
-
-/**
- * The prompts of each piece, by their place in the whole session: the same
- * prompt hashes alike in whichever piece it is cut into, and a prompt typed
- * again hashes apart. A place is the piece's `first_prompt` plus the
- * prompt's index in the piece, as the core labels the Miner's prompts and
- * `promptsOf` reads them back.
- */
-function promptHashesOf(
-  sessionId: string,
-  pieces: Wire.Session[],
-): Map<string, NocturnePromptHash[]> {
-  return new Map(
-    pieces.map((piece) => [
-      piece.id,
-      piece.events
-        .filter(({ role }) => role === "user")
-        .map(({ text }, k) =>
-          nocturnePromptHash({
-            sessionId,
-            position: (piece.first_prompt ?? 0) + k,
-            text,
-          }),
-        ),
-    ]),
-  );
-}
-
-/** `tool_errors + 2 * interruptions` of the piece (`nocturne_core::PieceFriction`). */
-function frictionOf(piece: Wire.Session): number {
-  let friction = 0;
-  for (const { role } of piece.events) {
-    if (role === "error") friction += 1;
-    else if (role === "interrupted") friction += 2;
-  }
-  return friction;
-}
-
-/** The day the piece ended, `YYYY-MM-DD`; null when it has none that is a date. */
-function dayOf(piece: Wire.Session): string | null {
-  const day = (piece.end ?? "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
-  const date = new Date(`${day}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day)
-    ? day
-    : null;
-}
-
-function titleOf(session: Wire.Session): string {
-  if (session.title) return session.title;
-  const first = session.events.find(({ role }) => role === "user");
-  return [...(first?.text ?? "")].slice(0, TITLE_CHARS).join("");
 }
 
 /**

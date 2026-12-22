@@ -56,7 +56,7 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 # picomatch CVE-2026-33671, sigstore CVE-2026-48815, and undici CVE-2026-12151
 # (bundle ships 6.27.0, which previously required a manual bundle swap on 11.17.0).
 # npm 11.18.0 was published 2026-06-29 and has cleared the 7-day release-age practice.
-# Five of npm's OWN bundled dependencies need bundle swaps,
+# Five of npm's OWN bundled dependencies carry CVEs requiring bundle swaps,
 # so all five are swapped in place. 11.19.0 bundles the same vulnerable
 # versions of all three, and 12.x requires Node >=22 while this stage is node:20-alpine,
 # so upgrading npm is not the way out. Every swap stays within the same major and
@@ -83,6 +83,9 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 #     newest patch (7.5.21 carries the fix), keeps 7.5.19's dependency ranges — all
 #     satisfied by the bundled chownr 3.0.0, yallist 5.0.0, minipass 7.1.3,
 #     minizlib 3.1.0 and @isaacs/fs-minipass 4.0.1 — and declares `node: >=18`.
+#   http-cache-semantics  routine upgrade. The bundle ships 4.2.0 via make-fetch-happen,
+#     which asks ^4.1.1; 4.3.0 is in range, has no dependencies and has cleared the
+#     seven-day age window.
 #
 # Each `npm pack` must run BEFORE its old copy is removed: npm reaches these packages
 # through minimatch/glob, socks and pacote respectively, so deleting first can leave npm

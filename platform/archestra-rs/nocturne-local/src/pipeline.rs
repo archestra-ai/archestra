@@ -6,31 +6,26 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use nocturne_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
+use nocturne_core::corpus::{Day, PieceKey, Window};
 use nocturne_core::eligibility::TeamFloor;
-use nocturne_core::evidence::{
-    EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, InsightQuote,
-    PieceEvidence, base_session, evidence,
-};
-use nocturne_core::grouper::{GrouperLaneOutput, InsightKey, merge};
-use nocturne_core::lanes::{
-    Embeddings, ItemVector, LaneConfig, LanePlan, LanesInput, LanesOutcome, plan_lanes,
-};
+use nocturne_core::evidence::{EvidenceFile, InsightQuote, base_session};
+use nocturne_core::host_tools::{Receipt, ToolScope};
+use nocturne_core::outcome::{self, CuratedScope, Decision, decisions, run_proposals};
 use nocturne_core::partition::InsightId;
-use nocturne_core::sink::{
-    BatchContext, ChangeKind, CorpusStats, IntentKey, LivePiece, OrgId, OwnerId, PersonalPath,
-    PromptHash,
+use nocturne_core::plan::{
+    CorpusPiece, PlanError, PlanRequest, RunFacts, ScopeEvidence, ScopePlan, plan,
 };
-use nocturne_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
+use nocturne_core::run::{
+    self, Command, EmbeddedItem, EntryRow, Event, Memo, RecordRow, Run, RunInsight, advance,
+};
+use nocturne_core::sink::{OrgId, OwnerId};
+use nocturne_core::weight::{TokenBudget, Weight};
 use nocturne_core::{
-    AgentScope, Audience, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput,
-    GrouperState, InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record,
-    Role, Session, Thresholds, TriagePolicy, curator_agent_system_prompt, miner_prompt,
-    parse_miner_answer, plan_review, sha256_hex,
+    AgentScope, CanonicalRepo, InsightKind, MinerAnswer, MinerCheckpoint, MinerOutcome, MinerPlan,
+    PieceMeta, Prompt, PromptLabels, Record, Thresholds, TriagePolicy, curator_agent_system_prompt,
+    miner_answer, miner_prompt, plan_review,
 };
-use nocturne_curator_agent::ipc::{
-    BearerToken, Change, CuratorInput, InsightBrief, JsonObject, RunProposal, SkipReason,
-};
+use nocturne_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
@@ -39,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
-use crate::feedback::{Feedback, Intent, excerpt, merged_proposals, same_intent, scope_feedback};
+use crate::feedback::merged_proposals;
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -47,11 +42,11 @@ use crate::local::{
     detect_repos, personal_setup, read_sessions_where, repo_skill_names, today,
 };
 use crate::score::score_proposals;
-use crate::store::StoreError;
-use crate::store::types::NoChange;
+use crate::store::types::{LandedApply, NoChange};
+use crate::store::{Store, StoreError, new_id};
 use crate::triage::triage_piece;
-use crate::writer::{MinedRecord, RunInsight, RunStore, Writer, hashes_of, scope_key};
-use nocturne_core::decisions::{DecisionScore, PieceTriage, Triage, UnansweredCall};
+use crate::writer::{MinedRecord, RunStore, Writer, hashes_of, name_of};
+use nocturne_core::decisions::{CitedInsight, DecisionScore, PieceTriage, Triage, UnansweredCall};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Models {
@@ -140,13 +135,13 @@ pub fn instructions(text: &str) -> Result<Option<String>, usize> {
 pub enum RunError {
     #[error(transparent)]
     Input(#[from] InputError),
-    #[error("lane planning: {0}")]
-    Lanes(#[from] nocturne_core::lanes::LaneError),
-    /// The core's final pass never asks for embeddings: a bug if it does.
-    #[error("lane planning asked for embeddings after its final pass")]
-    EmbeddingsAfterFinalPass,
-    #[error("corpus: {0}")]
-    Corpus(#[from] nocturne_core::corpus::CorpusError),
+    #[error("grouping: {0}")]
+    Machine(#[from] run::RunError),
+    /// What the run machine failed the run with, as a person reads it.
+    #[error("{0}")]
+    Grouper(String),
+    #[error("planning: {0}")]
+    Plan(#[from] PlanError),
     #[error("cannot keep the run's results: {0}")]
     Store(#[from] StoreError),
     #[error("stopped")]
@@ -198,8 +193,6 @@ pub struct Counts {
     pub lanes: usize,
     /// One per lane.
     pub grouper_calls: usize,
-    /// Calls that failed twice and were dropped (their entries stay ungrouped).
-    pub grouper_calls_dropped: usize,
     pub insights: usize,
     pub insights_problem: usize,
     pub insights_chore: usize,
@@ -237,10 +230,43 @@ pub struct ScopeOutcome {
     /// Why the agent run ended without a result, if it did.
     pub failure: Option<String>,
     pub skipped: Vec<nocturne_curator_agent::ipc::Skipped>,
-    /// The insights a repository scope left over for this personal scope.
-    pub carried: Vec<String>,
     #[serde(flatten)]
     pub log: ScopeLog,
+    #[serde(skip)]
+    pub receipts: Vec<Receipt>,
+}
+
+impl ScopeOutcome {
+    /// The scope as the core decides how the run ends.
+    pub fn end(&self) -> outcome::ScopeEnd {
+        match &self.failure {
+            None => outcome::ScopeEnd::Done,
+            Some(why) if self.scope == scope_name(None) => {
+                outcome::ScopeEnd::PersonalFailed { why: why.clone() }
+            }
+            Some(why) => outcome::ScopeEnd::RepoFailed {
+                why: format!("{}: {why}", self.scope),
+            },
+        }
+    }
+
+    /// The scope as the core decides what is published of it.
+    fn curated(&self) -> CuratedScope {
+        CuratedScope {
+            key: self.scope.clone(),
+            insights: self.insights.iter().cloned().map(InsightId).collect(),
+            receipts: self.receipts.clone(),
+            pending: Vec::new(),
+            outcome: Some(match &self.failure {
+                Some(reason) => outcome::ScopeOutcome::Failed {
+                    reason: reason.clone(),
+                },
+                None => outcome::ScopeOutcome::Done {
+                    skipped: self.skipped.clone(),
+                },
+            }),
+        }
+    }
 }
 
 /// The run's decision calls, when it had a decision model.
@@ -262,10 +288,12 @@ pub struct RunResult {
     pub decisions: Option<DecisionSummary>,
     /// The commit each `--repo` was read at.
     pub repos: Vec<RepoPinned>,
-    /// Which insights the personal scope took up after the repository scopes, when it did.
-    pub leftover_rule: Option<&'static str>,
     pub insights: Vec<InsightSummary>,
     pub scopes: Vec<ScopeOutcome>,
+    /// The record entries runs went through so far, this one included: the run's row keeps
+    /// them for the next run's Grouper.
+    #[serde(skip)]
+    pub seen: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -283,11 +311,13 @@ struct Mined {
     day: Day,
     remote: String,
     canonical: Option<CanonicalRepo>,
-    friction: PieceFriction,
-    recovered: u32,
-    title: String,
-    prompts_reviewed: u32,
+    meta: PieceMeta,
+    prompts: usize,
     outcome: PieceOutcome,
+    /// What the review covers; none when the piece needed none.
+    checkpoint: Option<MinerCheckpoint>,
+    /// The stored record of a piece that did not change since its last review.
+    unchanged: Option<String>,
     /// The piece's triage, when the run has a decision model and did not find it private.
     triage: Option<Triage>,
     /// The hash of each of its prompts, by position in the session.
@@ -299,6 +329,15 @@ enum PieceOutcome {
     Private,
     Failed,
     Record(Record),
+}
+
+impl From<MinerOutcome> for PieceOutcome {
+    fn from(outcome: MinerOutcome) -> Self {
+        match outcome {
+            MinerOutcome::Record(record) => Self::Record(record),
+            MinerOutcome::Skip(_) => Self::Private,
+        }
+    }
 }
 
 pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunResult, RunError> {
@@ -327,9 +366,9 @@ async fn run_stages<L: Llm>(
     let now = today();
     let thresholds = hooks.thresholds.unwrap_or_default();
     let mut writer = hooks.store.map(Writer::new);
-    let (withdrawn, populated) = match &writer {
-        Some(w) => (w.store().withdrawn_pieces()?, w.store().populated_pieces()?),
-        None => (BTreeSet::new(), BTreeSet::new()),
+    let (withdrawn, kept) = match &writer {
+        Some(w) => (w.store().withdrawn_pieces()?, w.store().mined_pieces()?),
+        None => (BTreeSet::new(), BTreeMap::new()),
     };
     let mut repos = RepoMap::open(&config.repos)?;
     let keep = |path: &Path| hooks.sessions.as_ref().is_none_or(|keep| keep(path));
@@ -388,47 +427,59 @@ async fn run_stages<L: Llm>(
         None => TriagePolicy::Off,
     };
     for piece in &set.pieces {
-        let plan = plan_review(&piece.session, &thresholds, None, policy);
-        let mut prompts_reviewed = 0;
-        let outcome = match plan {
-            MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
-                let prompt = miner_prompt(&piece.session, part, None);
-                let labels = PromptLabels::of(&piece.session, part);
-                prompts_reviewed = labels.to.saturating_sub(labels.from);
-                prompts.push(MinerJob {
-                    index: mined.len(),
-                    piece: piece.session.id.clone(),
-                    prompt,
-                    labels,
-                });
-                PieceOutcome::Failed
+        let before = kept.get(&piece.session.id);
+        let last = before.and_then(|b| b.checkpoint.as_ref());
+        let record = before.map(|b| b.record.clone()).unwrap_or_default();
+        let mut unchanged = None;
+        let (outcome, review) = match plan_review(&piece.session, &thresholds, last, policy) {
+            MinerPlan::Fresh { part, checkpoint } => {
+                (PieceOutcome::Failed, Some((part, checkpoint, false)))
             }
-            MinerPlan::TooShort | MinerPlan::UpToDate => PieceOutcome::TooShort,
+            MinerPlan::Continue { part, checkpoint } => {
+                (PieceOutcome::Failed, Some((part, checkpoint, true)))
+            }
+            MinerPlan::TooShort => (PieceOutcome::TooShort, None),
+            MinerPlan::UpToDate => {
+                unchanged = before.map(|b| b.record_id.clone());
+                (PieceOutcome::Record(record.clone()), None)
+            }
         };
+        let checkpoint = review.map(|(part, checkpoint, continues)| {
+            let prev = continues.then_some(&record);
+            prompts.push(MinerJob {
+                index: mined.len(),
+                piece: piece.session.id.clone(),
+                prompt: miner_prompt(&piece.session, part, prev),
+                rendered: (prev.filter(|_| config.decisions.is_some()))
+                    .map(|_| miner_prompt(&piece.session, part, None).user),
+                labels: PromptLabels::of(&piece.session, part),
+                before: record,
+                continues,
+            });
+            checkpoint
+        });
+        let first = piece.session.first_prompt;
         mined.push(Mined {
             key: PieceKey(piece.session.id.clone()),
             day: piece.day,
             remote: piece.remote.clone(),
             canonical: piece.canonical.clone(),
-            friction: PieceFriction {
-                tool_errors: piece.count(Role::Error),
-                user_interruptions: piece.count(Role::Interrupted),
-            },
-            recovered: piece.count(Role::Recovered),
-            title: piece.session.title.clone(),
-            prompts_reviewed,
+            prompts: piece.session.prompts,
             outcome,
+            checkpoint,
+            unchanged,
             triage: None,
-            prompt_hashes: prompt_hashes(&piece.session),
+            prompt_hashes: (first as u32..)
+                .zip(piece.meta.prompt_hashes.iter().cloned())
+                .collect(),
+            meta: piece.meta.clone(),
         });
     }
-    counts.pieces_too_short = mined.len() - prompts.len();
+    counts.pieces_too_short = (mined.iter())
+        .filter(|m| matches!(m.outcome, PieceOutcome::TooShort))
+        .count();
     if let Some(client) = &config.decisions {
-        let triaging = Triaging {
-            client,
-            populated: &populated,
-        };
-        prompts = triage_all(&llm, config, triaging, prompts, &mut mined, &mut counts).await;
+        prompts = triage_all(&llm, config, client, prompts, &mut mined, &mut counts).await;
     }
     counts.miner_prompt_chars = prompts
         .iter()
@@ -466,6 +517,13 @@ async fn run_stages<L: Llm>(
             store_record(w, i, &mined[i])?;
         }
     }
+    if let Some(w) = &writer {
+        // What the person deleted meanwhile goes no further, mined again or not.
+        let withdrawn = w.store().withdrawn_pieces()?;
+        for m in mined.iter_mut().filter(|m| withdrawn.contains(&m.key.0)) {
+            m.outcome = PieceOutcome::Private;
+        }
+    }
     for m in &mined {
         match &m.outcome {
             PieceOutcome::Record(_) => counts.records += 1,
@@ -478,166 +536,120 @@ async fn run_stages<L: Llm>(
         write_triage(&config.artifacts, &mined);
     }
 
-    // Entries, keyed per piece: the core's `<session prefix>:<id>` repeats across the
-    // compaction pieces of one session.
-    let mut entries: BTreeMap<String, (Entry, usize)> = BTreeMap::new();
+    // The run's own records as the Grouper reads them, under their stored ids.
+    let mut sampled = Vec::new();
     for (i, m) in mined.iter().enumerate() {
         let PieceOutcome::Record(record) = &m.outcome else {
             continue;
         };
-        let origin = EntryOrigin {
-            session: m.key.0.clone(),
-            day: m.day.to_string(),
+        let stored = writer.as_ref().and_then(|w| w.record_id(i));
+        let id = (m.unchanged.as_deref().or(stored)).map_or_else(|| format!("s{i}"), str::to_owned);
+        sampled.push(RecordRow {
+            id,
+            user_id: OWNER.to_owned(),
+            session_id: m.key.0.clone(),
             repo: m.remote.clone(),
-            canonical_repo: m.canonical.clone(),
-            person: OWNER.to_owned(),
-        };
-        for mut entry in record.entries(&origin) {
-            let local = entry.id.rsplit(':').next().unwrap_or_default().to_owned();
-            entry.id = format!("s{i}:{local}");
-            entries.insert(entry.id.clone(), (entry, i));
-        }
-    }
-    counts.entries = entries.len();
-
-    let corpus = Corpus::build(
-        mined
-            .iter()
-            .map(|m| PieceFacts {
-                key: m.key.clone(),
-                owner: UserId(OWNER.to_owned()),
-                day: m.day,
-                canonical_repo: m.canonical.clone(),
-                skipped: !matches!(m.outcome, PieceOutcome::Record(_)),
-                task_only: matches!(&m.outcome, PieceOutcome::Record(r) if r.problems.is_empty()),
-                friction: m.friction,
-                failures: Vec::new(),
-                recovered: m.recovered,
-                skills: match &m.outcome {
-                    PieceOutcome::Record(r) => {
-                        let tasks = r.tasks.iter().map(|t| &t.skill);
-                        tasks
-                            .chain(r.problems.iter().map(|p| &p.skill))
-                            .cloned()
-                            .collect()
-                    }
-                    _ => Vec::new(),
-                },
-            })
-            .collect(),
-        now,
-        Window {
-            days: config.sessions.window_days,
-        },
-    )?;
-
-    let grouped = group(&llm, config, &thresholds, &entries, now, &mut counts).await?;
-
-    // Each insight's evidence as the Curator reads it, and what the weight counts.
-    let owner = UserId(OWNER.to_owned());
-    let prepared: Vec<Prepared> = grouped
-        .iter()
-        .enumerate()
-        .map(|(n, insight)| {
-            let members: Vec<&(Entry, usize)> = insight
-                .entries
+            day: m.day.to_string(),
+            tasks: record
+                .tasks
                 .iter()
-                .filter_map(|e| entries.get(e))
-                .collect();
-            let pieces: BTreeSet<usize> = members.iter().map(|(_, i)| *i).collect();
-            let repos: BTreeSet<Option<CanonicalRepo>> =
-                pieces.iter().map(|i| mined[*i].canonical.clone()).collect();
-            let repo = match repos.into_iter().collect::<Vec<_>>().as_slice() {
-                [Some(repo)] => Some(repo.clone()),
-                _ => None,
-            };
-            Prepared {
-                evidence: InsightEvidence {
-                    id: InsightId(format!("I{:03}", n + 1)),
-                    kind: insight.kind,
-                    what: insight.what.clone(),
-                    description: insight.description.clone(),
-                    quotes: insight.quotes.clone(),
-                    entries: members
-                        .iter()
-                        .map(|(e, i)| EvidenceEntry {
-                            id: e.id.clone(),
-                            piece: mined[*i].key.clone(),
-                            session: mined[*i].key.0.clone(),
-                            owner: OWNER.to_owned(),
-                            kind: e.kind,
-                            text: e.text.clone(),
-                            quote: e.quote.clone(),
-                            needed: e.needed.clone(),
-                            skill: e.skill.clone(),
-                            day: e.day.clone(),
-                        })
-                        .collect(),
-                },
-                repo,
-                cited: pieces.iter().map(|i| mined[*i].key.clone()).collect(),
-                days: pieces.iter().map(|i| mined[*i].day).collect(),
-                piece_repos: pieces.iter().map(|i| mined[*i].canonical.clone()).collect(),
-                prompts: insight_prompts(&members, &mined),
-            }
-        })
-        .collect();
-    let records: BTreeMap<PieceKey, PieceEvidence> = mined
-        .iter()
-        .filter_map(|m| match &m.outcome {
-            PieceOutcome::Record(record) => Some((
-                m.key.clone(),
-                PieceEvidence {
-                    piece: m.key.clone(),
-                    day: m.day.to_string(),
-                    owner: OWNER.to_owned(),
-                    record: record.clone(),
-                },
-            )),
-            _ => None,
-        })
-        .collect();
-
-    // Weigh each insight against its scope's corpus, as the sink will; the counts the index shows.
-    let weights = WeightConfig::default();
-    let weigher = Weigher {
-        corpus: &corpus,
-        config: weights,
-        now,
-    };
-    let mut facts: BTreeMap<InsightId, InsightIndexFacts> = evidence(EvidenceInput {
-        insights: prepared.iter().map(|p| p.evidence.clone()).collect(),
-        pieces: Vec::new(),
-    })
-    .index
-    .into_iter()
-    .map(|f| (f.insight_id.clone(), f))
-    .collect();
-    let mut insights = Vec::new();
-    for p in &prepared {
-        let Some(facts) = facts.remove(&p.evidence.id) else {
-            continue;
-        };
-        // Weighed in the scope that curates it: a repo without a checkout goes personal.
-        let scope = p
-            .repo
-            .clone()
-            .filter(|r| snapshots.contains_key(r))
-            .map_or_else(|| Scope::Personal(owner.clone()), Scope::Repo);
-        let (w, _) = weigher.weigh(&scope, p);
-        insights.push(InsightSummary {
-            id: facts.insight_id.0,
-            kind: facts.kind,
-            what: facts.what,
-            description: facts.description,
-            weight: w,
-            sessions: facts.sessions,
-            pieces: facts.pieces,
-            days: facts.days,
-            canonical_repo: p.repo.clone(),
-            quotes: p.evidence.quotes.clone(),
+                .map(|t| EntryRow {
+                    id: t.id.clone(),
+                    did: Some(t.did.clone()),
+                    steps: Some(t.steps.clone()),
+                    skill: Some(t.skill.clone()),
+                    prompt_hashes: Some(hashes_of(&m.prompt_hashes, &t.prompts)),
+                    ..EntryRow::default()
+                })
+                .collect(),
+            problems: record
+                .problems
+                .iter()
+                .map(|p| EntryRow {
+                    id: p.id.clone(),
+                    what: Some(p.what.clone()),
+                    quote: Some(p.quote.clone()),
+                    needed: Some(p.needed.clone()),
+                    skill: Some(p.skill.clone()),
+                    prompt_hashes: Some(hashes_of(&m.prompt_hashes, &p.prompts)),
+                    ..EntryRow::default()
+                })
+                .collect(),
+            version: String::new(),
         });
     }
+    let session = run::Session {
+        id_seed: new_id(),
+        now: now.to_string(),
+        thresholds,
+    };
+    let store = writer.as_ref().map(|w| Arc::clone(w.store()));
+    let Grouped {
+        base,
+        insights: grouped,
+        seen,
+    } = group(
+        &llm,
+        config,
+        session,
+        sampled,
+        store.as_deref(),
+        &mut counts,
+    )
+    .await?;
+    counts.entries = base.entries.len();
+    if let Some(w) = &mut writer {
+        w.insights(&base, &grouped)?;
+    }
+
+    let since = now.minus(config.sessions.window_days);
+    let corpus = mined.iter().map(|m| CorpusPiece {
+        user_id: OWNER.to_owned(),
+        piece_key: m.key.0.clone(),
+        day: m.day,
+        canonical_repo: m.canonical.clone(),
+        skipped: !matches!(m.outcome, PieceOutcome::Record(_)),
+        friction: m.meta.friction,
+        skills: match &m.outcome {
+            PieceOutcome::Record(record) => record.skills(),
+            _ => Vec::new(),
+        },
+    });
+    // The plan keeps the first of a piece: as this run read it, else, also when it failed this
+    // time, by the record an earlier run made of it.
+    let (mut corpus, failed): (Vec<_>, Vec<_>) = corpus.partition(|piece| !piece.skipped);
+    let mut labels = Vec::new();
+    let mut landed = Vec::new();
+    if let Some(store) = &store {
+        corpus.extend(store.corpus_window(since)?);
+        labels = store.bad_labels()?;
+        landed = store.landed()?;
+    }
+    corpus.extend(failed);
+    let facts = RunFacts {
+        evidence: base.evidence,
+        refs: base.refs,
+        entries: base.entries,
+        insights: grouped,
+    };
+    let floor = match config.min_people {
+        Some(people) => TeamFloor::local(people),
+        None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
+    };
+    let request = PlanRequest {
+        org: OrgId("local".into()),
+        run_day: now,
+        window: Window {
+            days: config.sessions.window_days,
+        },
+        run: facts.clone(),
+        corpus,
+        labels,
+        readable: Some(snapshots.keys().cloned().collect()),
+    };
+    let planned = plan(request, floor)?;
+
+    let insights = summaries(&facts, since, &planned.weights);
     counts.insights = insights.len();
     for i in &insights {
         match i.kind {
@@ -646,146 +658,47 @@ async fn run_stages<L: Llm>(
         }
     }
     config.artifacts.write("insights.json", &insights);
-    if let Some(w) = &mut writer {
-        let kinds: Vec<&str> = grouped.iter().map(|g| kind_name(g.kind)).collect();
-        let stored: Vec<RunInsight<'_>> = prepared
-            .iter()
-            .zip(&grouped)
-            .zip(&kinds)
-            .map(|((p, g), kind)| RunInsight {
-                id: &p.evidence.id.0,
-                kind,
-                what: &g.what,
-                description: &g.description,
-                quotes: &g.quotes,
-                entries: &g.entries,
-            })
-            .collect();
-        w.insights(&stored)?;
-    }
 
-    // Personal grounding is checked against what the evidence files show of a piece: its whole
-    // record, which holds every entry's text.
-    let cited: BTreeSet<&PieceKey> = prepared.iter().flat_map(|p| &p.cited).collect();
-    let live: BTreeMap<PieceKey, LivePiece> = mined
-        .iter()
-        .filter(|m| matches!(m.outcome, PieceOutcome::Record(_)))
-        .map(|m| {
-            (
-                m.key.clone(),
-                LivePiece {
-                    owner: OwnerId(OWNER.to_owned()),
-                    day: m.day,
-                    repo: m.remote.clone(),
-                    canonical_repo: m.canonical.clone(),
-                    friction: m.friction,
-                    evidence: match (cited.contains(&m.key), &m.outcome) {
-                        (true, PieceOutcome::Record(record)) => record_texts(record),
-                        _ => String::new(),
-                    },
-                },
-            )
-        })
-        .collect();
     let mut personal = personal_setup(&config.home);
-    // The repositories the person worked in during the window, as the cloud's setup names them.
-    let worked: BTreeSet<CanonicalRepo> =
-        mined.iter().filter_map(|m| m.canonical.clone()).collect();
+    let worked = planned.worked.get(OWNER).cloned().unwrap_or_default();
     personal.inventory.repo_skills = repo_skill_names(&repos, &worked);
-    let feedback = match &writer {
-        Some(w) => Feedback::load(w.store().as_ref())?,
-        None => Feedback::default(),
-    };
     let curation = Curation {
         llm: &llm,
         config,
-        corpus: &corpus,
-        weigher: &weigher,
-        records: &records,
-        live: &live,
+        facts: &facts,
+        cited: facts
+            .insights
+            .iter()
+            .map(|i| CitedInsight {
+                id: i.id.clone(),
+                kind: i.kind,
+                what: i.what.clone(),
+                description: i.description.clone(),
+            })
+            .collect(),
+        since,
         snapshots: &snapshots,
         personal: &personal,
-        floor: match config.min_people {
-            Some(people) => TeamFloor::local(people),
-            None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
-        },
-        now,
-        owner: owner.clone(),
+        floor,
         writer: writer.as_ref(),
-        feedback: &feedback,
+        landed: &landed,
     };
-
-    // A repo's insights go to its checkout's scope; the rest to the person's own setup.
-    let mut by_repo: BTreeMap<Option<CanonicalRepo>, Vec<&Prepared>> = BTreeMap::new();
-    for p in &prepared {
-        let repo = p.repo.clone().filter(|r| snapshots.contains_key(r));
-        by_repo.entry(repo).or_default().push(p);
-    }
-    let personal = by_repo.remove(&None).unwrap_or_default();
-    // With a floor of one the person alone is a team: their own setup then gets what the
-    // repository scopes could not place.
-    let leftovers_go_personal = config.min_people.is_some_and(|n| n.get() == 1);
-    let personal_runs = leftovers_go_personal || !personal.is_empty();
-    llm.begin(
-        Stage::Curator,
-        "scopes",
-        by_repo.len() + usize::from(personal_runs),
-    );
+    llm.begin(Stage::Curator, "scopes", planned.scopes.len());
     let mut outcomes = Vec::new();
-    for (repo, members) in &by_repo {
-        let outcome = curation
-            .scope(repo.as_ref(), members, Vec::new(), &outcomes)
-            .await?;
+    for scope in planned.scopes {
+        let outcome = curation.scope(scope, &outcomes).await?;
         outcomes.push(outcome);
     }
-    // The person's own scope comes last, so it does not propose again what a repository's did.
-    if personal_runs {
-        let carried: BTreeSet<String> = match leftovers_go_personal {
-            true => outcomes.iter().flat_map(leftovers).collect(),
-            false => BTreeSet::new(),
-        };
-        let mut members = personal;
-        members.extend(
-            prepared
-                .iter()
-                .filter(|p| carried.contains(&p.evidence.id.0)),
-        );
-        members.sort_by(|a, b| a.evidence.id.cmp(&b.evidence.id));
-        match members.is_empty() {
-            true => {
-                llm.note("no insights left for personal: not curated");
-                llm.advance();
-            }
-            false => {
-                let carried = carried.into_iter().collect();
-                let outcome = curation.scope(None, &members, carried, &outcomes).await?;
-                outcomes.push(outcome);
-            }
-        }
-    }
 
-    if let Some(w) = &writer {
-        store_no_change(w, &outcomes)?;
-    }
     counts.scopes = outcomes.len();
-    let routed_ids: BTreeSet<&str> = outcomes
-        .iter()
-        .flat_map(|o| &o.log.routed)
-        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
-        .collect();
-    // An insight a later scope took up again counts once.
-    let skipped_ids: BTreeSet<&str> = outcomes
-        .iter()
-        .flat_map(|o| &o.skipped)
-        .map(|s| s.insight_id.0.as_str())
-        .filter(|id| !routed_ids.contains(id))
-        .collect();
-    counts.insights_skipped_by_curator = skipped_ids.len();
     for o in &outcomes {
         counts.scope_failures += usize::from(o.failure.is_some());
         counts.resolve_abstained += o.log.abstained.len();
         counts.proposals_routed += o.log.routed.len();
         counts.proposals_rejected += o.log.rejected.len();
+        let routed = |id| (o.log.routed.iter()).any(|p| p.routed.insight_ids.contains(id));
+        let skipped = o.skipped.iter().filter(|s| !routed(&s.insight_id));
+        counts.insights_skipped_by_curator += skipped.count();
     }
     let decisions = config.decisions.as_ref().map(|client| {
         write_scores(&config.artifacts, &outcomes);
@@ -806,498 +719,150 @@ async fn run_stages<L: Llm>(
         counts,
         decisions,
         repos: pins,
-        leftover_rule: leftovers_go_personal.then_some(LEFTOVER_RULE),
         insights,
         scopes: outcomes,
+        seen,
     })
 }
 
-/// The issues the scopes so far handed off.
-fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
-    outcomes
+/// Each insight with evidence in the window, as the report lists it.
+fn summaries(
+    facts: &RunFacts,
+    since: Day,
+    weights: &BTreeMap<InsightId, (Weight, TokenBudget)>,
+) -> Vec<InsightSummary> {
+    let windowed = facts.window_insights(since);
+    let index = facts.evidence(&windowed.iter().collect::<Vec<_>>()).index;
+    windowed
         .iter()
-        .flat_map(|o| &o.log.routed)
-        .filter(|p| p.routed.change == ChangeKind::Handoff)
-        .map(|p| p.routed.intent_key.clone())
-        .collect()
-}
-
-/// What the repository scopes so far proposed, as the person's own scope reads it.
-fn run_proposals(outcomes: &[ScopeOutcome]) -> Vec<RunProposal> {
-    outcomes
-        .iter()
-        .filter_map(|o| Some((o.scope.strip_prefix("repo:")?, o)))
-        .flat_map(|(repo, o)| {
-            o.log.routed.iter().map(|p| RunProposal {
-                repo: repo.to_owned(),
-                change: match p.routed.change {
-                    ChangeKind::Rule => Change::Rule,
-                    ChangeKind::SkillEdit => Change::SkillEdit,
-                    ChangeKind::NewSkill => Change::NewSkill,
-                    ChangeKind::Setup => Change::Setup,
-                    ChangeKind::Handoff => Change::Handoff,
-                },
-                target: match &p.routed.handoff {
-                    Some(brief) => brief.title.clone(),
-                    None => p.routed.destination.target(),
-                },
-                rationale_excerpt: excerpt(&p.routed.rationale),
+        .filter_map(|i| {
+            let counted = index.iter().find(|f| f.insight_id == i.insight.id)?;
+            let weighed = weights.get(&i.insight.id);
+            Some(InsightSummary {
+                id: i.insight.id.0.clone(),
+                kind: i.insight.kind,
+                what: i.insight.what.clone(),
+                description: i.insight.description.clone(),
+                weight: weighed.map_or(0.0, |(weight, _)| weight.value()),
+                sessions: counted.sessions,
+                pieces: counted.pieces,
+                days: counted.days,
+                canonical_repo: i.repo.clone(),
+                quotes: i.quotes().cloned().collect(),
             })
         })
         .collect()
 }
 
-pub(crate) fn kind_name(kind: InsightKind) -> &'static str {
-    match kind {
-        InsightKind::Problem => "problem",
-        InsightKind::Chore => "chore",
-    }
-}
-
-/// The mined pieces' records, and the private ones withdrawn.
 /// Stores the mined piece `index`: its record, or its withdrawal when it was private.
 fn store_record(w: &mut Writer, index: usize, m: &Mined) -> Result<(), StoreError> {
-    match &m.outcome {
-        PieceOutcome::Record(record) => w.records(&[MinedRecord {
+    match (&m.outcome, &m.checkpoint) {
+        (PieceOutcome::Record(record), Some(checkpoint)) => w.record(&MinedRecord {
             index,
             key: &m.key.0,
             record,
             remote: &m.remote,
             canonical: m.canonical.as_ref().map(CanonicalRepo::as_str),
+            checkpoint,
             day: m.day.to_string(),
-            title: &m.title,
-            prompts_reviewed: m.prompts_reviewed,
-            friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+            meta: &m.meta,
+            prompts_reviewed: m.prompts,
             triage: m.triage.as_ref(),
             prompt_hashes: &m.prompt_hashes,
-        }]),
-        PieceOutcome::Private => w.withdraw_private(&m.key.0),
-        PieceOutcome::Failed | PieceOutcome::TooShort => Ok(()),
+        }),
+        (PieceOutcome::Private, _) => w.withdraw(&m.key.0, Some("skipped")),
+        // A record the piece had no longer holds.
+        (PieceOutcome::TooShort, _) => w.withdraw(&m.key.0, None),
+        _ => Ok(()),
     }
-}
-
-/// Why each insight a scope curated got no change, from the last scope that curated it; none
-/// for an insight some scope routed a proposal for.
-fn store_no_change(w: &Writer, outcomes: &[ScopeOutcome]) -> Result<(), StoreError> {
-    let routed: BTreeSet<&str> = outcomes
-        .iter()
-        .flat_map(|o| &o.log.routed)
-        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
-        .collect();
-    let mut why: BTreeMap<&str, NoChange> = BTreeMap::new();
-    for o in outcomes {
-        for id in o.insights.iter().filter(|id| !routed.contains(id.as_str())) {
-            let reason = match &o.failure {
-                Some(failure) => NoChange {
-                    reason: format!("The curator stopped before proposing a change ({failure})"),
-                    category: None,
-                },
-                None => match o.skipped.iter().find(|s| s.insight_id.0 == *id) {
-                    Some(s) => NoChange {
-                        reason: s.detail.clone(),
-                        category: Some(skip_name(s.category).to_owned()),
-                    },
-                    None => NoChange {
-                        reason: "The curator proposed no change for it".to_owned(),
-                        category: None,
-                    },
-                },
-            };
-            why.insert(id, reason);
-        }
-    }
-    why.iter()
-        .try_for_each(|(id, reason)| w.no_change(id, reason))
-}
-
-fn skip_name(reason: SkipReason) -> &'static str {
-    match reason {
-        SkipReason::AlreadyCovered => "already_covered",
-        SkipReason::NoMatchingSink => "no_matching_sink",
-        SkipReason::NotActionable => "not_actionable",
-        SkipReason::InsufficientAudience => "insufficient_audience",
-        SkipReason::Dismissed => "dismissed",
-    }
-}
-
-/// What `--min-people 1` sends on to the personal scope, as the report states it.
-pub const LEFTOVER_RULE: &str = "with --min-people 1 the personal scope runs after the repository scopes, over the insights of no repository scope and those a repository scope skipped as no_matching_sink, insufficient_audience or not_actionable with no accepted proposal";
-
-/// The insights a repository scope skipped for a reason the person's own setup may answer.
-fn leftovers(o: &ScopeOutcome) -> Vec<String> {
-    let routed: BTreeSet<&str> = o
-        .log
-        .routed
-        .iter()
-        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
-        .collect();
-    o.skipped
-        .iter()
-        .filter(|s| match s.category {
-            SkipReason::NoMatchingSink
-            | SkipReason::InsufficientAudience
-            | SkipReason::NotActionable => true,
-            SkipReason::AlreadyCovered | SkipReason::Dismissed => false,
-        })
-        .map(|s| s.insight_id.0.clone())
-        .filter(|id| !routed.contains(id.as_str()))
-        .collect()
-}
-
-/// An insight ready for a scope: its evidence, home repository and what its weight counts.
-struct Prepared {
-    evidence: InsightEvidence,
-    repo: Option<CanonicalRepo>,
-    cited: Vec<PieceKey>,
-    days: BTreeSet<Day>,
-    /// The repositories (or none) of its pieces.
-    piece_repos: BTreeSet<Option<CanonicalRepo>>,
-    /// The prompts behind its entries, by piece, each `<user>:<hash>`; a piece with an entry
-    /// that names none is left out.
-    prompts: BTreeMap<PieceKey, BTreeSet<String>>,
-}
-
-impl Prepared {
-    /// What it rests on, as `sameIntent` compares it.
-    fn intent(&self) -> Intent {
-        let known: BTreeMap<&str, Option<&BTreeSet<String>>> = self
-            .cited
-            .iter()
-            .map(|p| (p.0.as_str(), self.prompts.get(p)))
-            .collect();
-        Intent::of(self.cited.iter().map(|p| p.0.as_str()), &known)
-    }
-}
-
-struct Weigher<'a> {
-    corpus: &'a Corpus,
-    config: WeightConfig,
-    now: Day,
-}
-
-impl Weigher<'_> {
-    fn weigh(&self, scope: &Scope, p: &Prepared) -> (f64, TokenBudget) {
-        let newest = p.days.last().copied().unwrap_or(self.now);
-        let w = weight(
-            &WeightInputs {
-                support: self.corpus.support(scope, &p.cited),
-                distinct_users: 1,
-                distinct_days: u32::try_from(p.days.len()).unwrap_or(u32::MAX),
-                age_days: self.now.days_since(newest) as f64,
-                frictions: self.corpus.frictions(scope, &p.cited),
-            },
-            &self.config,
-        )
-        .unwrap_or_else(|_| nocturne_core::weight::Weight::new(0.0).expect("0 is a weight"));
-        (w.value(), self.config.budget(w))
-    }
-}
-
-/// Every text a record holds, as its evidence file shows it.
-fn record_texts(record: &Record) -> String {
-    let tasks = record.tasks.iter().flat_map(|t| [&t.did, &t.steps]);
-    let problems = record
-        .problems
-        .iter()
-        .flat_map(|x| [&x.what, &x.quote, &x.needed]);
-    tasks
-        .chain(problems)
-        .filter(|t| !t.trim().is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// What every scope's curation shares.
 struct Curation<'a, L> {
     llm: &'a Arc<Metered<L>>,
     config: &'a Config,
-    corpus: &'a Corpus,
-    weigher: &'a Weigher<'a>,
-    records: &'a BTreeMap<PieceKey, PieceEvidence>,
-    live: &'a BTreeMap<PieceKey, LivePiece>,
+    facts: &'a RunFacts,
+    /// The run's insights, as a review score reads those a proposal cites.
+    cited: Arc<[CitedInsight]>,
+    /// The first day of the run's window.
+    since: Day,
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
     personal: &'a PersonalSetup,
     floor: TeamFloor,
-    now: Day,
-    owner: UserId,
     writer: Option<&'a Writer>,
-    /// The person's labels and applies, read once for the run.
-    feedback: &'a Feedback,
+    /// The proposals the person applied, read once for the run.
+    landed: &'a [LandedApply],
 }
 
 impl<L: Llm> Curation<'_, L> {
-    /// Curates `members` in a repository's scope, or the person's own (`None`). `carried` names
-    /// the members a repository scope left over; `earlier`, the run's scopes so far.
+    /// Curates a planned scope; `earlier` are the run's scopes so far.
     async fn scope(
         &self,
-        repo: Option<&CanonicalRepo>,
-        members: &[&Prepared],
-        carried: Vec<String>,
+        plan: ScopePlan,
         earlier: &[ScopeOutcome],
     ) -> Result<ScopeOutcome, StoreError> {
-        let scope = repo
-            .cloned()
-            .map_or_else(|| Scope::Personal(self.owner.clone()), Scope::Repo);
-        let budgets: BTreeMap<&InsightId, (f64, TokenBudget)> = members
-            .iter()
-            .map(|p| (&p.evidence.id, self.weigher.weigh(&scope, p)))
-            .collect();
-        let cited: BTreeSet<&PieceKey> = members.iter().flat_map(|p| &p.cited).collect();
-        let rendered = evidence(EvidenceInput {
-            insights: members.iter().map(|p| p.evidence.clone()).collect(),
-            pieces: cited
-                .iter()
-                .filter_map(|k| self.records.get(*k).cloned())
-                .collect(),
-        });
-        let briefs: Vec<InsightBrief> = rendered
-            .index
-            .iter()
-            .map(|facts| {
-                let w = budgets.get(&facts.insight_id).map_or(0.0, |(w, _)| *w);
-                let mut detail = match serde_json::to_value(facts) {
-                    Ok(serde_json::Value::Object(detail)) => detail,
-                    _ => JsonObject::new(),
-                };
-                // The brief carries the id itself.
-                detail.remove("insight_id");
-                detail.insert("weight".into(), json!(w));
-                // Every piece here is the one person's.
-                detail.insert("people".into(), json!(1));
-                // The person's own scope changes only their setup.
-                let audience = match (repo, self.floor.people()) {
-                    (Some(_), 1) => Audience::Team,
-                    _ => Audience::Personal,
-                };
-                detail.insert("audience".into(), json!(audience));
-                InsightBrief {
-                    insight_id: nocturne_curator_agent::ipc::InsightId(facts.insight_id.0.clone()),
-                    detail,
-                }
-            })
-            .collect();
-        let stats = self.corpus.stats(&scope);
-        let snapshot = repo.and_then(|r| self.snapshots.get(r)).cloned();
-        // The repository's feedback, or that of each repository (or none) the person's insights
-        // come from.
-        let sources: BTreeSet<Option<String>> = match repo {
-            Some(r) => BTreeSet::from([Some(r.as_str().to_owned())]),
-            None => members
-                .iter()
-                .flat_map(|p| match &p.repo {
-                    Some(r) => vec![Some(r.clone())],
-                    None => p.piece_repos.iter().cloned().collect(),
-                })
-                .map(|r| r.map(String::from))
-                .collect(),
-        };
-        let fed = scope_feedback(self.feedback, repo, &sources);
-        // A dismissed insight is named by the insight of this run that means the same.
-        let dismissed: Vec<String> = members
-            .iter()
-            .filter(|p| {
-                let intent = p.intent();
-                fed.dismissed_insights
-                    .iter()
-                    .any(|d| same_intent(&intent, d))
-            })
-            .map(|p| p.evidence.id.0.clone())
-            .collect();
-        let ctx = BatchContext {
-            org: OrgId("local".into()),
-            run_day: self.now,
-            citations: self.live.clone(),
-            insights: members
-                .iter()
-                .map(|p| (p.evidence.id.clone(), p.cited.iter().cloned().collect()))
-                .collect(),
-            insight_prompts: members
-                .iter()
-                .map(|p| {
-                    let by_piece = p
-                        .prompts
-                        .iter()
-                        .map(|(piece, hashes)| {
-                            (
-                                piece.clone(),
-                                hashes.iter().cloned().map(PromptHash).collect(),
-                            )
-                        })
-                        .collect();
-                    (p.evidence.id.clone(), by_piece)
-                })
-                .collect(),
-            insight_problems: members
-                .iter()
-                .map(|p| {
-                    let problems = p
-                        .evidence
-                        .entries
-                        .iter()
-                        .filter(|e| e.kind == EntryKind::Problem)
-                        .map(|e| e.piece.clone())
-                        .collect();
-                    (p.evidence.id.clone(), problems)
-                })
-                .collect(),
-            corpus: CorpusStats {
-                eligible_pieces: stats.eligible_pieces,
-                uploaders: stats.users,
-            },
-            skill_pieces: stats.skill_pieces,
-            weight: self.weigher.config,
-            batch_budget_tokens: budgets
-                .values()
-                .map(|(_, b)| *b)
-                .max()
-                .unwrap_or(TokenBudget(0)),
-            dismissals: fed.dismissals,
-            checkout: snapshot.as_ref().map(|s| s.index.clone()),
-            personal: BTreeMap::from([(
-                OwnerId(OWNER.to_owned()),
-                self.personal.inventory.clone(),
-            )]),
-            documented: BTreeSet::new(),
-            frozen: self.personal.frozen.clone(),
-        };
-        let name = scope_name(repo);
-        let leftover = match carried.is_empty() {
-            true => String::new(),
-            false => format!(", {} left over by repository scopes", carried.len()),
-        };
-        let count = briefs.len();
+        let repo = plan.repo.clone();
+        let (count, name) = (plan.insights.len(), scope_name(repo.as_ref()));
         self.llm
-            .note(&format!("curating {count} insights for {name}{leftover}"));
+            .note(&format!("curating {count} insights for {name}"));
         let trajectory = match self.writer {
             Some(w) => Some(Trajectory {
-                id: w.store().open_trajectory(w.run_id(), &scope_key(repo))?,
+                id: w.store().open_trajectory(w.run_id(), &plan.key)?,
                 writer: w,
             }),
             None => None,
         };
-        let mut outcome = curate(
-            self.llm,
-            self.config,
-            repo,
-            ctx,
-            snapshot,
-            ScopeWork {
-                insights: briefs,
-                evidence: rendered.files,
-                carried,
-                floor: self.floor,
-                modified: self.personal.modified.clone(),
-                handed_off: handed_off(earlier),
-                run_proposals: match repo {
-                    Some(_) => Vec::new(),
-                    None => run_proposals(earlier),
-                },
-                rejected: fed.rejected,
-                dismissed,
-                merged: merged_proposals(self.feedback, repo),
-                // Only a person's own brief names the repository skills they have.
-                repo_skill_names: match repo {
-                    Some(_) => Vec::new(),
-                    None => self
-                        .personal
-                        .inventory
-                        .repo_skills
-                        .iter()
-                        .cloned()
-                        .collect(),
-                },
-            },
-            trajectory.as_ref(),
-        )
-        .await;
+        let mut outcome = self.curate(plan, earlier, trajectory.as_ref()).await;
         // Scored before the proposals are kept, so each keeps its score.
         if let Some(client) = &self.config.decisions {
-            let cited = members
-                .iter()
-                .map(|p| (&p.evidence.id, &p.evidence))
-                .collect();
-            score_proposals(client, &mut outcome.log.routed, &cited).await;
+            score_proposals(client, &mut outcome.log.routed, &self.cited).await;
         }
         if let Some(t) = &trajectory {
-            t.writer.proposals(&outcome.log.routed)?;
+            let curated = outcome.curated();
+            let scores = curated
+                .routed()
+                .zip(&outcome.log.routed)
+                .filter_map(|((key, _), p)| Some((key, p.decision_score.clone()?)))
+                .collect();
+            let store = t.writer.store();
+            let mut changes = Vec::new();
+            for decision in decisions(self.facts, &curated, &scores) {
+                match decision {
+                    Decision::Change(change) => changes.push(*change),
+                    Decision::NoChange {
+                        insight_id,
+                        reason,
+                        category,
+                    } => {
+                        let category = category.map(|c| name_of(&c));
+                        store.set_no_change(&insight_id.0, &NoChange { reason, category })?;
+                    }
+                    // The agent is told of no open proposal here, so it withdraws none.
+                    Decision::Withdraw { .. } => {}
+                }
+            }
+            store.put_proposals(t.writer.run_id(), &changes)?;
             let ended = match &outcome.failure {
                 Some(reason) => json!({"kind": "failed", "reason": reason}),
-                None => json!({
-                    "kind": "done",
-                    "skipped": outcome.skipped.iter().map(|s| json!({
-                        "insight_id": t.writer.insight_id(&s.insight_id.0),
-                        "category": skip_name(s.category),
-                        "detail": s.detail,
-                    })).collect::<Vec<_>>(),
-                }),
+                None => json!({"kind": "done", "skipped": outcome.skipped}),
             };
-            t.writer.store().close_trajectory(&t.id, &ended)?;
+            store.close_trajectory(&t.id, &ended)?;
         }
         self.llm.advance();
         Ok(outcome)
     }
 }
 
-/// The hash of each prompt the person typed in the piece, by its position in the whole
-/// session, as the cloud hashes an uploaded one (`nocturnePromptHash`).
-fn prompt_hashes(session: &Session) -> BTreeMap<u32, String> {
-    let id = base_session(&session.id);
-    session
-        .events
-        .iter()
-        .filter(|e| e.role == Role::User)
-        .enumerate()
-        .filter_map(|(k, e)| {
-            let position = u32::try_from(session.first_prompt + k).ok()?;
-            let key = serde_json::to_string(&json!([id, position, e.text])).ok()?;
-            Some((position, sha256_hex(key.as_bytes())))
-        })
-        .collect()
-}
-
-/// The prompts behind an insight's entries, by piece, each `<user>:<hash>` as the cloud's
-/// `intentPromptsByPiece`: a piece with an entry that names none is left out.
-fn insight_prompts(
-    members: &[&(Entry, usize)],
-    mined: &[Mined],
-) -> BTreeMap<PieceKey, BTreeSet<String>> {
-    let mut found: BTreeMap<PieceKey, Option<BTreeSet<String>>> = BTreeMap::new();
-    for (entry, i) in members {
-        let own = hashes_of(&mined[*i].prompt_hashes, &entry.prompts);
-        let slot = found
-            .entry(mined[*i].key.clone())
-            .or_insert_with(|| Some(BTreeSet::new()));
-        match (slot.as_mut(), own.is_empty()) {
-            (Some(known), false) => known.extend(own.iter().map(|h| format!("{OWNER}:{h}"))),
-            _ => *slot = None,
-        }
-    }
-    found
-        .into_iter()
-        .filter_map(|(piece, prompts)| Some((piece, prompts?)))
-        .collect()
-}
-
 fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
 }
 
-/// What triage asks with, and the pieces it may not leave empty.
-struct Triaging<'a> {
-    client: &'a Arc<DecisionClient>,
-    /// Pieces whose stored record has findings: an empty record would erase them.
-    populated: &'a BTreeSet<String>,
-}
-
-/// Triages each piece the Miner would review, `config.jobs` at a time: a private piece is
-/// skipped as the Miner skips one, a low-signal one gets an empty record with no Miner call
-/// unless its stored record has findings, which the Miner then reviews again.
-/// The jobs left for the Miner.
+/// Triages each piece the Miner would review, `config.jobs` at a time. The jobs left for the
+/// Miner.
 async fn triage_all<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
-    Triaging { client, populated }: Triaging<'_>,
+    client: &Arc<DecisionClient>,
     jobs: Vec<MinerJob>,
     mined: &mut [Mined],
     counts: &mut Counts,
@@ -1306,13 +871,15 @@ async fn triage_all<L: Llm>(
     let mut tasks = JoinSet::new();
     for job in jobs {
         let (gate, client) = (Arc::clone(&gate), Arc::clone(client));
-        let may_leave_empty = !populated.contains(&mined[job.index].key.0);
         tasks.spawn(async move {
             let _permit = gate
                 .acquire_owned()
                 .await
                 .expect("the gate is never closed");
-            let triage = triage_piece(&client, &job.prompt.user, may_leave_empty).await;
+            let rendered = job.rendered.as_ref().unwrap_or(&job.prompt.user);
+            // An empty record would erase the findings of the one it replaces.
+            let empty = job.before.is_empty().then_some(job.before.next_ids);
+            let triage = triage_piece(&client, rendered, empty).await;
             (job, triage)
         });
     }
@@ -1323,18 +890,13 @@ async fn triage_all<L: Llm>(
     for (job, triage) in triaged {
         let m = &mut mined[job.index];
         match triage {
-            PieceTriage::Private => {
-                m.outcome = PieceOutcome::Private;
-                private += 1;
-            }
-            PieceTriage::LowSignal { triage, .. } => {
-                m.outcome = PieceOutcome::Record(Record {
-                    tasks: Vec::new(),
-                    problems: Vec::new(),
-                    next_ids: NextIds::default(),
-                });
-                m.triage = Some(triage);
-                low_signal += 1;
+            PieceTriage::Settled { outcome, triage } => {
+                match outcome {
+                    MinerOutcome::Skip(_) => private += 1,
+                    MinerOutcome::Record(_) => low_signal += 1,
+                }
+                m.outcome = outcome.into();
+                m.triage = triage;
             }
             PieceTriage::Mine { triage, .. } => {
                 m.triage = Some(triage);
@@ -1412,7 +974,13 @@ struct MinerJob {
     index: usize,
     piece: String,
     prompt: Prompt,
+    /// What triage reads of a part the Miner goes on to: the prompt without its record.
+    rendered: Option<String>,
     labels: PromptLabels,
+    /// The piece's last record; empty when it had none.
+    before: Record,
+    /// Whether the review goes on from it, or is a fresh one.
+    continues: bool,
 }
 
 /// One piece's Miner answers as `miner/<index>.json` keeps them.
@@ -1446,31 +1014,32 @@ fn mine<L: Llm>(
                 .await
                 .expect("the gate is never closed");
             let (mut answers, mut errors) = (Vec::new(), Vec::new());
-            let mut outcome = PieceOutcome::Failed;
-            // One retry for an answer without JSON; a transport failure was retried below.
-            for _ in 0..2 {
+            // A transport failure was retried below.
+            let outcome = loop {
                 let request = ChatRequest::prompt(&model, job.prompt.clone());
                 let reply = match llm.chat(Stage::Miner, request).await {
                     Ok(reply) => reply,
                     Err(e) => {
                         errors.push(e.to_string());
-                        break;
+                        break PieceOutcome::Failed;
                     }
                 };
                 answers.push(reply.content);
-                let answer = answers.last().map_or("", String::as_str);
-                match parse_miner_answer(answer, None, NextIds::default(), job.labels) {
-                    Ok(MinerOutcome::Record(record)) => {
-                        outcome = PieceOutcome::Record(record);
-                        break;
+                let (asked, answer) = (answers.len() as u32, &answers[answers.len() - 1]);
+                let (before, floor) = (&job.before, job.before.next_ids);
+                let prev = job.continues.then_some(before);
+                match miner_answer(asked, answer, prev, floor, job.labels) {
+                    Ok(MinerAnswer::Settled(MinerOutcome::Record(record))) => {
+                        break PieceOutcome::Record(record.replacing(before));
                     }
-                    Ok(MinerOutcome::Skip(_)) => {
-                        outcome = PieceOutcome::Private;
-                        break;
+                    Ok(MinerAnswer::Settled(skipped)) => break skipped.into(),
+                    Ok(MinerAnswer::AskAgain) => {}
+                    Err(e) => {
+                        errors.push(e.to_string());
+                        break PieceOutcome::Failed;
                     }
-                    Err(e) => errors.push(e.to_string()),
                 }
-            }
+            };
             let (name, record) = match &outcome {
                 PieceOutcome::Record(record) => ("record", Some(record)),
                 PieceOutcome::Private => ("private", None),
@@ -1494,136 +1063,135 @@ fn mine<L: Llm>(
     tasks
 }
 
+/// What the Grouper's stage leaves: the run's entries, every active insight, and what the run
+/// keeps as seen when it finishes.
+struct Grouped {
+    base: run::Base,
+    insights: Vec<RunInsight>,
+    seen: Vec<String>,
+}
+
+/// The Grouper's stage, as the core's run machine (`nocturne_core::run`) steps it: from the
+/// run's records and what `store` keeps of earlier runs, to the insights the Curator starts
+/// from. The run keeps its state in memory: a checkpoint saves nothing.
 async fn group<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
-    thresholds: &Thresholds,
-    entries: &BTreeMap<String, (Entry, usize)>,
-    now: Day,
+    session: run::Session,
+    sampled: Vec<RecordRow>,
+    store: Option<&dyn Store>,
     counts: &mut Counts,
-) -> Result<Vec<nocturne_core::grouper::GroupedInsight>, RunError> {
-    let unseen: Vec<Entry> = entries.values().map(|(e, _)| e.clone()).collect();
-    let plan = plan(unseen, now, hashed_words)?;
-    counts.lanes = plan.lanes.len();
-    counts.grouper_calls = plan.lanes.len();
-    llm.begin(Stage::Grouper, "calls", counts.grouper_calls);
-
-    let dropped = Arc::new(Mutex::new(0usize));
-    let mut tasks = JoinSet::new();
-    for lane in &plan.lanes {
-        let input = GrouperLaneInput {
-            lane: lane.id.clone(),
-            insights: Vec::new(),
-            secondary_insights: Vec::new(),
-            members: Vec::new(),
-            earlier: Vec::new(),
-            unseen: lane
-                .unseen
-                .iter()
-                .map(|k| entries[&k.0].0.clone())
-                .collect(),
-            thresholds: *thresholds,
-        };
-        let (llm, model, dropped, artifacts) = (
-            Arc::clone(llm),
-            config.models.grouper.clone(),
-            Arc::clone(&dropped),
-            config.artifacts.clone(),
-        );
-        let file = format!("grouper/{}.json", slug(&lane.id.0));
-        let lane_name = lane.id.0.clone();
-        tasks.spawn(async move {
-            let mut state = GrouperState::new(input);
-            let mut log = GrouperArtifact {
-                lane: lane_name,
-                calls: Vec::new(),
-                output: None,
-            };
-            while let Some(call) = state.next_call() {
-                let mut entry = GrouperCallArtifact {
-                    call: call.id.clone(),
-                    answers: Vec::new(),
-                    errors: Vec::new(),
-                    applied: false,
-                };
-                for _ in 0..2 {
-                    let request = ChatRequest::prompt(&model, call.prompt.clone());
-                    let reply = match llm.chat(Stage::Grouper, request).await {
-                        Ok(reply) => reply,
+) -> Result<Grouped, RunError> {
+    let history = store
+        .map(|s| s.grouper_history())
+        .transpose()?
+        .unwrap_or_default();
+    let prior = history.seen.clone();
+    let mut step = advance(
+        None,
+        Memo::default(),
+        Event::Start(run::Start {
+            session,
+            stored: history.stored,
+            sampled,
+            places: history.places,
+            seen: history.seen,
+            notices: Vec::new(),
+        }),
+    )?;
+    let gate = Arc::new(Semaphore::new(config.jobs.get()));
+    let mut calls = JoinSet::new();
+    loop {
+        let mut next = None;
+        for command in std::mem::take(&mut step.commands) {
+            match command {
+                Command::Checkpoint => {}
+                Command::Fail { message } => return Err(RunError::Grouper(message)),
+                Command::Embed { items } => {
+                    let mut values = Vec::new();
+                    let items = items
+                        .into_iter()
+                        .filter_map(|item| {
+                            let vector = hashed_words(&item.text)?;
+                            values.extend(vector.iter().map(|v| *v as f32));
+                            Some(EmbeddedItem {
+                                id: item.id,
+                                len: vector.len() as u32,
+                            })
+                        })
+                        .collect();
+                    next = Some(Event::Embedded { items, values });
+                }
+                Command::Load { records } => {
+                    let records = store.map(|s| s.run_records(&records)).transpose()?;
+                    next = Some(Event::Loaded {
+                        records: records.unwrap_or_default(),
+                    });
+                }
+                Command::Ask { call, .. } => {
+                    if calls.is_empty()
+                        && counts.grouper_calls == 0
+                        && let Some(Run::Grouper { lanes, .. }) = &step.run
+                    {
+                        counts.lanes = lanes.len();
+                        llm.begin(Stage::Grouper, "calls", lanes.len());
+                    }
+                    counts.grouper_calls += 1;
+                    let (llm, gate) = (Arc::clone(llm), Arc::clone(&gate));
+                    let model = config.models.grouper.clone();
+                    calls.spawn(async move {
+                        let _permit = gate.acquire_owned().await;
+                        let request = ChatRequest::prompt(&model, call.prompt);
+                        (call.id, llm.chat(Stage::Grouper, request).await)
+                    });
+                }
+            }
+        }
+        let event = match next {
+            Some(event) => event,
+            None => match calls.join_next().await {
+                None => break,
+                Some(Err(e)) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+                Some(Err(_)) => return Err(RunError::Stopped),
+                Some(Ok((call, reply))) => {
+                    llm.advance();
+                    let file = format!("grouper/{}.json", slug(&call));
+                    match reply {
+                        Ok(reply) => {
+                            config
+                                .artifacts
+                                .write(&file, &json!({ "call": call, "answer": reply.content }));
+                            Event::Answered {
+                                call,
+                                text: reply.content,
+                                finish_reason: reply.finish_reason,
+                            }
+                        }
                         Err(e) => {
-                            entry.errors.push(e.to_string());
-                            break;
+                            let message = e.to_string();
+                            config
+                                .artifacts
+                                .write(&file, &json!({ "call": call, "error": message }));
+                            Event::AskFailed { call, message }
                         }
-                    };
-                    let result = state.apply(&call.id, &reply.content);
-                    entry.answers.push(reply.content);
-                    match result {
-                        Ok(()) => {
-                            entry.applied = true;
-                            break;
-                        }
-                        Err(e) => entry.errors.push(e.to_string()),
                     }
                 }
-                if !entry.applied {
-                    // An empty answer groups nothing: the lane goes on without this call.
-                    *dropped.lock().unwrap_or_else(|p| p.into_inner()) += 1;
-                    state
-                        .apply(&call.id, "{}")
-                        .expect("an empty answer applies to the waiting call");
-                }
-                log.calls.push(entry);
-                artifacts.write(&file, &log);
-                llm.advance();
-            }
-            let output = state.finish().expect("every call was applied");
-            log.output = Some(output.clone());
-            artifacts.write(&file, &log);
-            output
-        });
+            },
+        };
+        step = advance(step.run, step.memo, event)?;
     }
-    let outputs: Vec<GrouperLaneOutput> = tasks.join_all().await;
-    counts.grouper_calls_dropped = *dropped.lock().unwrap_or_else(|p| p.into_inner());
-    let merged = merge(&plan, outputs, thresholds)?;
-    Ok(merged
-        .into_iter()
-        .filter(|i| matches!(i.key, InsightKey::New { .. }))
-        .collect())
-}
-
-/// The lanes of a local run, which starts with no stored insight and no earlier entry. A pool
-/// over one call is embedded by `embed`, and planned again: an item `embed` gives no vector is
-/// halved by id with the others like it.
-fn plan(
-    unseen: Vec<Entry>,
-    now: Day,
-    embed: impl Fn(&str) -> Option<Vec<f64>>,
-) -> Result<LanePlan, RunError> {
-    let input = LanesInput {
-        unseen,
-        earlier: Vec::new(),
-        insights: Vec::new(),
-        now,
-        embeddings: Embeddings::Pending,
-        config: LaneConfig::default(),
-    };
-    let requests = match plan_lanes(input.clone())? {
-        LanesOutcome::Plan(plan) => return Ok(plan),
-        LanesOutcome::EmbeddingsRequired(requests) => requests,
-    };
-    let vectors = requests
-        .into_iter()
-        .map(|r| ItemVector {
-            vector: embed(&r.text),
-            id: r.id,
-        })
-        .collect();
-    match plan_lanes(LanesInput {
-        embeddings: Embeddings::Final(vectors),
-        ..input
-    })? {
-        LanesOutcome::Plan(plan) => Ok(plan),
-        LanesOutcome::EmbeddingsRequired(_) => Err(RunError::EmbeddingsAfterFinalPass),
+    match step.run {
+        Some(Run::Curator { base, insights, .. }) => Ok(Grouped {
+            seen: run::seen_after(
+                prior,
+                base.sampled.iter().filter_map(|id| base.refs.get(id)),
+            ),
+            base,
+            insights,
+        }),
+        _ => Err(RunError::Grouper(
+            "the Grouper's stage ended before the Curator's".to_owned(),
+        )),
     }
 }
 
@@ -1651,207 +1219,205 @@ fn hashed_words(text: &str) -> Option<Vec<f64>> {
     any.then_some(vector)
 }
 
-/// One lane's Grouper call as `grouper/<lane>.json` keeps it, rewritten after each answer.
-#[derive(Serialize)]
-struct GrouperArtifact {
-    lane: String,
-    calls: Vec<GrouperCallArtifact>,
-    output: Option<GrouperLaneOutput>,
-}
-
-#[derive(Serialize)]
-struct GrouperCallArtifact {
-    call: String,
-    answers: Vec<String>,
-    errors: Vec<String>,
-    applied: bool,
-}
-
 /// A scope's stored trajectory, which its turns are written to as they come.
 pub(crate) struct Trajectory<'a> {
     pub id: String,
     pub writer: &'a Writer,
 }
 
-/// What a scope's agent is given besides its context: the index and the files it points into.
-struct ScopeWork {
-    insights: Vec<InsightBrief>,
-    evidence: Vec<EvidenceFile>,
-    /// The insights a repository scope left over for this one.
-    carried: Vec<String>,
-    floor: TeamFloor,
-    /// When each of the person's own files last changed.
-    modified: BTreeMap<PersonalPath, String>,
-    handed_off: BTreeSet<IntentKey>,
-    /// What the run's repository scopes proposed already; the person's own scope only.
-    run_proposals: Vec<RunProposal>,
-    /// The person's rejected items of the scope's sources, `{change, target, feedback}`.
-    rejected: Vec<serde_json::Value>,
-    /// The insights of this run that mean the same as one the person dismissed.
-    dismissed: Vec<String>,
-    /// The scope's proposals that landed: applied and not undone.
-    merged: Vec<nocturne_curator_agent::ipc::MergedProposal>,
-    repo_skill_names: Vec<String>,
-}
-
-async fn curate<L: Llm>(
-    llm: &Arc<Metered<L>>,
-    config: &Config,
-    repo: Option<&CanonicalRepo>,
-    ctx: BatchContext,
-    snapshot: Option<Arc<Snapshot>>,
-    work: ScopeWork,
-    trajectory: Option<&Trajectory<'_>>,
-) -> ScopeOutcome {
-    let ScopeWork {
-        insights,
-        evidence,
-        carried,
-        floor,
-        modified,
-        handed_off,
-        run_proposals,
-        rejected,
-        dismissed,
-        merged,
-        repo_skill_names,
-    } = work;
-    let ids: Vec<String> = insights.iter().map(|b| b.insight_id.0.clone()).collect();
-    let corpus_stats = json!({
-        "eligible_pieces": ctx.corpus.eligible_pieces,
-        "uploaders": ctx.corpus.uploaders,
-    });
-    let budgets = json!({
-        "batch_budget_tokens": ctx.batch_budget_tokens.0,
-        "max_tokens": ctx.weight.max_tokens,
-        "team_people": floor.people(),
-    });
-    let host = Arc::new(Mutex::new(ScopeHost::new(
-        ctx,
-        floor,
-        OwnerId(OWNER.to_owned()),
-        snapshot.clone(),
-        modified,
-        handed_off,
-    )));
-    let dir = format!("curator/{}", slug(&scope_name(repo)));
-    config.artifacts.write(
-        &format!("{dir}/input.json"),
-        &json!({
-            "scope": scope_name(repo),
-            "corpus_stats": corpus_stats,
-            "budgets": budgets,
-            "insights": insights,
-            "rejected_feedback": rejected,
-            "dismissed_insight_keys": dismissed,
-            "merged_proposals": merged,
-            "run_proposals": run_proposals,
-            "repo_skill_names": repo_skill_names,
-            "context_window_tokens": config.curator_context_window,
-        }),
-    );
-    let finish = |failure: Option<String>, skipped| {
-        let log = std::mem::take(&mut host.lock().unwrap_or_else(|p| p.into_inner()).log);
-        let outcome = ScopeOutcome {
-            scope: scope_name(repo),
-            insights: ids.clone(),
-            failure,
-            skipped,
-            carried: carried.clone(),
-            log,
+impl<L: Llm> Curation<'_, L> {
+    async fn curate(
+        &self,
+        plan: ScopePlan,
+        earlier: &[ScopeOutcome],
+        trajectory: Option<&Trajectory<'_>>,
+    ) -> ScopeOutcome {
+        let Self {
+            llm,
+            config,
+            personal,
+            ..
+        } = self;
+        let ScopePlan {
+            repo,
+            owner,
+            mut context,
+            owners,
+            repos,
+            input,
+            rejected,
+            ..
+        } = plan;
+        let repo = repo.as_ref();
+        let ids: Vec<String> = input
+            .insights
+            .iter()
+            .map(|b| b.facts.insight_id.0.clone())
+            .collect();
+        let insights: Vec<InsightBrief> = (input.insights.iter())
+            .map(|b| serde_json::from_value(json!(b)).expect("the agent reads the core's briefs"))
+            .collect();
+        let ScopeEvidence { files, mut texts } =
+            self.facts.scope_evidence(self.since, input.insights);
+        for (piece, cited) in &mut context.citations {
+            cited.evidence = texts.remove(piece).unwrap_or_default();
+        }
+        let owners: Vec<OwnerId> = owners.into_iter().map(OwnerId).collect();
+        if !owners.is_empty() {
+            context.frozen = personal.frozen.clone();
+        }
+        context.personal = (owners.iter())
+            .map(|o| (o.clone(), personal.inventory.clone()))
+            .collect();
+        let rejected: Vec<_> = rejected.iter().map(|r| json!(r.wire)).collect();
+        let merged = merged_proposals(self.landed, repo);
+        // Only a person's own brief names the repository skills they have.
+        let repo_skill_names: Vec<String> = match owner {
+            Some(_) => personal.inventory.repo_skills.iter().cloned().collect(),
+            None => Vec::new(),
         };
-        config
-            .artifacts
-            .write(&format!("{dir}/outcome.json"), &outcome);
-        outcome
-    };
-
-    let evidence_dir = match write_evidence(config.artifacts.root(), &dir, &evidence) {
-        Ok(evidence_dir) => evidence_dir,
-        Err(e) => {
-            return finish(
-                Some(format!("cannot write the evidence files: {e}")),
-                Vec::new(),
-            );
-        }
-    };
-
-    // macOS caps socket paths near 104 bytes: a short dir of its own, not under --out.
-    let socket_dir = match tempfile::Builder::new().prefix("dl-").tempdir() {
-        Ok(dir) => dir,
-        Err(e) => return finish(Some(format!("cannot make the socket dir: {e}")), Vec::new()),
-    };
-    let socket = socket_dir.path().join("relay.sock");
-    let listener = match tokio::net::UnixListener::bind(&socket) {
-        Ok(listener) => listener,
-        Err(e) => {
-            return finish(
-                Some(format!("cannot bind the relay socket: {e}")),
-                Vec::new(),
-            );
-        }
-    };
-    let token = match random_token() {
-        Ok(token) => token,
-        Err(e) => return finish(Some(e), Vec::new()),
-    };
-    let relay = Arc::new(Relay {
-        llm: Arc::clone(llm),
-        model: config.models.curator.clone(),
-        token: token.clone(),
-        host: Arc::clone(&host),
-        log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone())
-            .storing(trajectory.map(|t| (Arc::clone(t.writer.store()), t.id.clone()))),
-    });
-    // Stopped with the scope, also when a stopped run drops this future.
-    let server = AbortOnDrop(tokio::spawn(Arc::clone(&relay).serve(listener)));
-
-    let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
-    let (org_instructions, personal_instructions) = config.steering.for_scope(repo);
-    let into_object = |v: serde_json::Value| match v {
-        serde_json::Value::Object(o) => o,
-        _ => JsonObject::new(),
-    };
-    let input = CuratorInput {
-        socket_path: socket,
-        token,
-        canonical_repo: repo.map(|r| r.as_str().to_owned()),
-        commit_sha: snapshot.as_ref().map(|s| s.commit.clone()),
-        repo_root: snapshot.as_ref().map(|s| s.root.clone()),
-        corpus_stats: into_object(corpus_stats),
-        insights,
-        budgets: into_object(budgets),
-        rejected_feedback: rejected,
-        dismissed_insight_keys: dismissed,
-        merged_proposals: merged,
-        run_proposals,
-        repo_skill_names,
-        org_instructions,
-        personal_instructions,
-        system_prompt: curator_agent_system_prompt(scope),
-        model: config.models.curator.clone(),
-        max_turns: config.curator_max_turns,
-        timeout_secs: config.curator_timeout_secs,
-        context_window_tokens: config.curator_context_window,
-        evidence_dir: Some(evidence_dir),
-    };
-    let result = match &config.curator_agent {
-        // Claude Code runs the turns, and calls the same tools over MCP.
-        Some(agent) => {
-            let agent = nocturne_curator_agent::claude::ClaudeAgent {
-                program: agent.program.clone(),
-                workdir: agent.workdir.clone(),
-                observer: Some(Arc::new(crate::host::AgentCalls::new(Arc::clone(&relay)))),
+        // What the repositories' scopes proposed, told to the person's own.
+        let run_proposals = owner.as_ref().map_or_else(Vec::new, |owner| {
+            let changes = earlier
+                .iter()
+                .flat_map(|o| o.curated().changes(self.facts, &BTreeMap::new()));
+            run_proposals(&changes.map(Into::into).collect::<Vec<_>>(), owner, &repos)
+        });
+        let snapshot = repo.and_then(|r| self.snapshots.get(r)).cloned();
+        let host = Arc::new(Mutex::new(ScopeHost::new(
+            ToolScope {
+                context,
+                checkout: snapshot.as_ref().map(|s| s.checkout.clone()),
+                owner: owner.map(OwnerId),
+                modified: (owners.into_iter())
+                    .map(|o| (o, personal.modified.clone()))
+                    .collect(),
+            },
+            self.floor,
+            snapshot.clone(),
+            trajectory.map(|t| Arc::clone(t.writer.store())),
+            earlier.iter().map(|o| o.receipts.clone()).collect(),
+        )));
+        let dir = format!("curator/{}", slug(&scope_name(repo)));
+        config.artifacts.write(
+            &format!("{dir}/input.json"),
+            &json!({
+                "scope": scope_name(repo),
+                "corpus_stats": input.corpus_stats,
+                "budgets": input.budgets,
+                "insights": insights,
+                "rejected_feedback": rejected,
+                "dismissed_insight_keys": input.dismissed_insight_keys,
+                "merged_proposals": merged,
+                "run_proposals": run_proposals,
+                "repo_skill_names": repo_skill_names,
+                "context_window_tokens": config.curator_context_window,
+            }),
+        );
+        let finish = |failure: Option<String>, skipped| {
+            let mut host = host.lock().unwrap_or_else(|p| p.into_inner());
+            let outcome = ScopeOutcome {
+                scope: scope_name(repo),
+                insights: ids.clone(),
+                failure,
+                skipped,
+                log: std::mem::take(&mut host.log),
+                receipts: host.take_receipts(),
             };
-            nocturne_curator_agent::claude::run_with_claude(input, agent).await
+            config
+                .artifacts
+                .write(&format!("{dir}/outcome.json"), &outcome);
+            outcome
+        };
+
+        let evidence_dir = match write_evidence(config.artifacts.root(), &dir, &files) {
+            Ok(evidence_dir) => evidence_dir,
+            Err(e) => {
+                return finish(
+                    Some(format!("cannot write the evidence files: {e}")),
+                    Vec::new(),
+                );
+            }
+        };
+
+        // macOS caps socket paths near 104 bytes: a short dir of its own, not under --out.
+        let socket_dir = match tempfile::Builder::new().prefix("dl-").tempdir() {
+            Ok(dir) => dir,
+            Err(e) => return finish(Some(format!("cannot make the socket dir: {e}")), Vec::new()),
+        };
+        let socket = socket_dir.path().join("relay.sock");
+        let listener = match tokio::net::UnixListener::bind(&socket) {
+            Ok(listener) => listener,
+            Err(e) => {
+                return finish(
+                    Some(format!("cannot bind the relay socket: {e}")),
+                    Vec::new(),
+                );
+            }
+        };
+        let token = match random_token() {
+            Ok(token) => token,
+            Err(e) => return finish(Some(e), Vec::new()),
+        };
+        let relay = Arc::new(Relay {
+            llm: Arc::clone(llm),
+            model: config.models.curator.clone(),
+            token: token.clone(),
+            host: Arc::clone(&host),
+            log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone())
+                .storing(trajectory.map(|t| (Arc::clone(t.writer.store()), t.id.clone()))),
+        });
+        // Stopped with the scope, also when a stopped run drops this future.
+        let server = AbortOnDrop(tokio::spawn(Arc::clone(&relay).serve(listener)));
+
+        let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
+        let (org_instructions, personal_instructions) = config.steering.for_scope(repo);
+        let into_object = |v: serde_json::Value| match v {
+            serde_json::Value::Object(o) => o,
+            _ => JsonObject::new(),
+        };
+        let input = CuratorInput {
+            socket_path: socket,
+            token,
+            canonical_repo: repo.map(|r| r.as_str().to_owned()),
+            commit_sha: snapshot.as_ref().map(|s| s.checkout.commit.clone()),
+            repo_root: snapshot.as_ref().map(|s| s.root.clone()),
+            corpus_stats: into_object(json!(input.corpus_stats)),
+            insights,
+            budgets: into_object(json!(input.budgets)),
+            rejected_feedback: rejected,
+            dismissed_insight_keys: input.dismissed_insight_keys,
+            merged_proposals: merged,
+            run_proposals,
+            pending_proposals: Vec::new(),
+            repo_skill_names,
+            org_instructions,
+            personal_instructions,
+            system_prompt: curator_agent_system_prompt(scope),
+            model: config.models.curator.clone(),
+            max_turns: config.curator_max_turns,
+            timeout_secs: config.curator_timeout_secs,
+            context_window_tokens: config.curator_context_window,
+            evidence_dir: Some(evidence_dir),
+        };
+        let result = match &config.curator_agent {
+            // Claude Code runs the turns, and calls the same tools over MCP.
+            Some(agent) => {
+                let agent = nocturne_curator_agent::claude::ClaudeAgent {
+                    program: agent.program.clone(),
+                    workdir: agent.workdir.clone(),
+                    observer: Some(Arc::new(crate::host::AgentCalls::new(Arc::clone(&relay)))),
+                };
+                nocturne_curator_agent::claude::run_with_claude(input, agent).await
+            }
+            // The agent runs in this process: the binary's main only adds the stdin/stdout shell.
+            None => nocturne_curator_agent::run(input).await,
+        };
+        drop(server);
+        match result {
+            Ok(output) => finish(None, output.skipped),
+            Err(e) => finish(Some(e.to_string()), Vec::new()),
         }
-        // The agent runs in this process: the binary's main only adds the stdin/stdout shell.
-        None => nocturne_curator_agent::run(input).await,
-    };
-    drop(server);
-    match result {
-        Ok(output) => finish(None, output.skipped),
-        Err(e) => finish(Some(e.to_string()), Vec::new()),
     }
 }
 
@@ -1889,100 +1455,7 @@ fn random_token() -> Result<BearerToken, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use nocturne_core::EntryKind;
-    use nocturne_core::lanes::EntryKey;
-    use nocturne_core::partition::LeafId;
-
     use super::*;
-
-    /// `n` problems of one repository from `n` sessions, about two topics.
-    /// The Grouper's items per call, as `nocturne_core::grouper::PER_CALL` has it.
-    const PER_CALL: usize = 120;
-    /// A cold start over two calls of each topic.
-    const OVER_TWO_CALLS: usize = PER_CALL * 2 + 10;
-
-    fn cold_start(n: usize) -> Vec<Entry> {
-        let remote = "git@github.com:acme/demo.git";
-        (0..n)
-            .map(|i| Entry {
-                id: format!("s{i:04}:p0"),
-                kind: EntryKind::Problem,
-                session: format!("s{i:04}"),
-                day: "2026-12-15".into(),
-                repo: remote.into(),
-                canonical_repo: nocturne_core::canonical_repo(remote),
-                project: "demo".into(),
-                person: "dev".into(),
-                text: match i % 2 {
-                    0 => "the deploy login expired mid release".into(),
-                    _ => "the test database migration ran twice".into(),
-                },
-                quote: String::new(),
-                needed: String::new(),
-                skill: String::new(),
-                content_hash: Default::default(),
-                prompts: Vec::new(),
-            })
-            .collect()
-    }
-
-    fn now() -> Day {
-        Day::try_from("2026-12-16").unwrap()
-    }
-
-    fn assert_each_once_within_a_call(plan: &LanePlan, n: usize) {
-        let mut seen = BTreeSet::new();
-        for lane in &plan.lanes {
-            assert!((1..=PER_CALL).contains(&lane.unseen.len()), "{}", lane.id.0);
-            assert!(lane.unseen.iter().all(|k| seen.insert(k.clone())));
-        }
-        assert_eq!(seen.len(), n);
-    }
-
-    #[test]
-    fn a_cold_start_over_one_call_splits_by_topic_with_local_vectors() {
-        let plan = plan(cold_start(OVER_TWO_CALLS), now(), hashed_words).unwrap();
-        assert!(plan.lanes.len() >= 3);
-        assert!(
-            plan.lanes
-                .iter()
-                .all(|l| matches!(l.leaf, LeafId::Embedded(_)))
-        );
-        assert_each_once_within_a_call(&plan, OVER_TWO_CALLS);
-        // The two topics never share a lane.
-        for lane in &plan.lanes {
-            let topics: BTreeSet<usize> = lane
-                .unseen
-                .iter()
-                .map(|EntryKey(k)| k[1..5].parse::<usize>().unwrap() % 2)
-                .collect();
-            assert_eq!(topics.len(), 1, "{}", lane.id.0);
-        }
-    }
-
-    #[test]
-    fn injected_vectors_split_the_pool_and_entries_without_one_are_halved_by_id() {
-        let entries = cold_start(OVER_TWO_CALLS);
-        // The injected embedder knows only the login topic.
-        let embed = |text: &str| text.contains("login").then(|| vec![1.0, 0.0]);
-        let plan = plan(entries, now(), embed).unwrap();
-        assert_each_once_within_a_call(&plan, OVER_TWO_CALLS);
-        let kinds: BTreeSet<bool> = plan
-            .lanes
-            .iter()
-            .map(|l| matches!(l.leaf, LeafId::Embedded(_)))
-            .collect();
-        assert_eq!(kinds, BTreeSet::from([true, false]));
-    }
-
-    #[test]
-    fn a_pool_within_one_call_embeds_nothing() {
-        let plan = plan(cold_start(60), now(), |_| panic!("no embedding needed")).unwrap();
-        assert_eq!(plan.lanes.len(), 1);
-        assert_eq!(plan.lanes[0].unseen.len(), 60);
-    }
 
     #[test]
     fn a_repository_scope_never_reads_the_persons_own_steering() {

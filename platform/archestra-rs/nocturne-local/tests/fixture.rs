@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use nocturne_core::{AgentScope, curator_agent_system_prompt};
+use nocturne_core::plan::piece_id;
 use nocturne_curator_agent::ipc::{WireMessage, WireToolCall};
 use nocturne_local::artifacts::{Artifacts, slug};
 use nocturne_local::decision::{DecisionClient, DecisionProvider, DecisionSettings};
@@ -14,7 +14,7 @@ use nocturne_local::llm::ApiKey;
 use nocturne_local::llm::{
     ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage, total_cost,
 };
-use nocturne_local::local::{RepoRef, SessionQuery, today};
+use nocturne_local::local::{OWNER, RepoRef, SessionQuery, today};
 use nocturne_local::pipeline::{self, Config, Hooks, Models, Steering};
 use nocturne_local::report;
 use nocturne_local::store::types::{
@@ -83,47 +83,49 @@ fn fixture_repo(dir: &Path) {
     );
 }
 
-/// Two prompts five minutes apart, in `cwd`, on `day`.
-fn session_file(path: &Path, cwd: &Path, day: &str) {
-    session_saying(
-        path,
-        cwd,
-        day,
-        ["run the tests", "no, use strict mode, the mocks are flaky"],
-    );
-}
+const PROMPTS: [&str; 2] = ["run the tests", "no, use strict mode, the mocks are flaky"];
 
-/// `session_file` with the person's own two prompts.
-fn session_saying(path: &Path, cwd: &Path, day: &str, prompts: [&str; 2]) {
-    let line = |kind: &str, time: &str, content: Value| {
+/// What the person says in a session after its first review.
+const LATER: &str = "now the linter";
+
+/// A session in `cwd`, on `day`, of the person's `prompts` five minutes apart, each answered.
+fn session_file(path: &Path, cwd: &Path, day: &str, prompts: &[&str]) {
+    let line = |kind: &str, minute: usize, content: Value| {
         json!({
             "type": kind,
             "cwd": cwd,
-            "timestamp": format!("{day}T{time}Z"),
+            "timestamp": format!("{day}T10:{minute:02}:00Z"),
             "message": {"role": kind, "content": content},
         })
-        .to_string()
     };
-    let lines = [
-        line("user", "10:00:00", json!(prompts[0])),
-        line(
-            "assistant",
-            "10:01:00",
-            json!([{"type": "text", "text": "They pass."}]),
-        ),
-        line("user", "10:05:00", json!(prompts[1])),
-        line(
-            "assistant",
-            "10:06:00",
-            json!([{"type": "text", "text": "Rerun strict."}]),
-        ),
-    ];
-    std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    let lines: String = prompts
+        .iter()
+        .enumerate()
+        .flat_map(|(n, prompt)| {
+            let answer = json!([{"type": "text", "text": "Done."}]);
+            [
+                line("user", n * 5, json!(prompt)),
+                line("assistant", n * 5 + 1, answer),
+            ]
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(path, lines).unwrap();
+}
+
+/// The fixture's two sessions, with `more` said at their end.
+fn write_sessions(project: &Path, repo: &Path, more: &[&str]) {
+    let prompts = [&PROMPTS[..], more].concat();
+    for (session, days_ago) in SESSIONS.into_iter().zip(1..) {
+        let path = project.join(format!("{session}.jsonl"));
+        session_file(&path, repo, &today().minus(days_ago).to_string(), &prompts);
+    }
 }
 
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
     ChatReply {
         content: content.to_owned(),
+        finish_reason: None,
         tool_calls,
         usage: Usage {
             input_tokens: 100,
@@ -149,44 +151,27 @@ fn call(id: &str, name: &str, arguments: Value) -> WireToolCall {
 /// What the Grouper names the insight: markup, so the HTML report has something to escape.
 const INSIGHT: &str = "tests need <b>strict</b> mode & \"flags\"";
 
-/// Answers each stage from a script; each curator scope's turns go in order. Each call first
+/// Answers each stage from a script; the curator's turns go in order. Each call first
 /// checks that what the earlier stages answered is already on disk.
 struct Scripted {
     out: PathBuf,
-    repo: Vec<WireToolCall>,
-    personal: Vec<WireToolCall>,
-    turns: Mutex<(usize, usize)>,
+    script: Vec<WireToolCall>,
+    turn: Mutex<usize>,
     /// What each `resolve_target` call answered, as the agent passed it on.
     resolved: Arc<Mutex<Vec<Value>>>,
 }
 
-/// The scope a curator turn is for, told by its system prompt.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Curating {
-    Repo,
-    Personal,
-}
-
-impl Curating {
-    fn dir(self) -> String {
-        match self {
-            Self::Repo => format!("curator/{}", slug("repo:github.com/acme/demo")),
-            Self::Personal => format!("curator/{}", slug("personal")),
-        }
-    }
+/// Where the run's one scope, the repository's, keeps its files.
+fn scope_dir() -> String {
+    format!("curator/{}", slug("repo:github.com/acme/demo"))
 }
 
 impl Scripted {
-    fn new(out: &Path, repo: Vec<WireToolCall>) -> Self {
-        Self::scoped(out, repo, Vec::new())
-    }
-
-    fn scoped(out: &Path, repo: Vec<WireToolCall>, personal: Vec<WireToolCall>) -> Self {
+    fn new(out: &Path, script: Vec<WireToolCall>) -> Self {
         Self {
             out: out.to_path_buf(),
-            repo,
-            personal,
-            turns: Mutex::new((0, 0)),
+            script,
+            turn: Mutex::new(0),
             resolved: Arc::default(),
         }
     }
@@ -202,10 +187,23 @@ impl Scripted {
 impl Llm for Scripted {
     async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
         let answer = match stage {
-            Stage::Miner => reply(
-                r#"{"tasks": [], "problems": [{"id": "p0", "what": "ran the suite without strict mode", "quote": "use strict mode", "skill": "", "needed": "set DEMO_STRICT_MODE=1"}]}"#,
-                vec![],
-            ),
+            Stage::Miner => {
+                let WireMessage::User { content } = request.messages.last().unwrap() else {
+                    panic!("the Miner is asked by a user message");
+                };
+                // What was said since is read alone, with the record so far.
+                if content.contains(LATER) {
+                    assert!(!content.contains(PROMPTS[0]), "{content}");
+                    assert!(
+                        content.contains("ran the suite without strict mode"),
+                        "{content}"
+                    );
+                }
+                reply(
+                    r#"{"tasks": [], "problems": [{"id": "p0", "what": "ran the suite without strict mode", "quote": "use strict mode", "skill": "", "needed": "set DEMO_STRICT_MODE=1"}]}"#,
+                    vec![],
+                )
+            }
             Stage::Grouper => {
                 for piece in ["miner/0000.json", "miner/0001.json"] {
                     assert_eq!(self.written(piece)["outcome"], json!("record"));
@@ -215,51 +213,37 @@ impl Llm for Scripted {
                         "kind": "problem",
                         "what": INSIGHT,
                         "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
-                        "quotes": ["s0:p0"],
-                        "ids": ["s0:p0", "s1:p0"],
+                        "quotes": ["sess-a:p0"],
+                        "ids": ["sess-a:p0", "sess-b:p0"],
                     }]})
                     .to_string(),
                     vec![],
                 )
             }
             Stage::Curator => {
-                let WireMessage::System { content } = &request.messages[0] else {
-                    panic!("a curator turn starts with its system prompt");
-                };
-                let curating = match content == &curator_agent_system_prompt(AgentScope::Personal) {
-                    true => Curating::Personal,
-                    false => Curating::Repo,
-                };
-                let mut turns = self.turns.lock().unwrap();
-                let (turn, script) = match curating {
-                    Curating::Repo => (&mut turns.0, &self.repo),
-                    Curating::Personal => (&mut turns.1, &self.personal),
-                };
+                let mut turn = self.turn.lock().unwrap();
                 *turn += 1;
-                let scope = curating.dir();
+                let scope = scope_dir();
                 assert_eq!(self.written("insights.json")[0]["what"], json!(INSIGHT));
                 let brief = &self.written(&format!("{scope}/input.json"))["insights"][0];
                 // The brief indexes the insight; its entries are only in the evidence file.
+                let id = insight_of(&self.written("insights.json"));
                 assert_eq!(
                     brief["evidence_file"],
-                    json!("/evidence/I001.md"),
+                    json!(format!("/evidence/{id}.md")),
                     "{brief}"
                 );
                 assert!(brief.get("evidence").is_none(), "{brief}");
-                assert!(self.out.join(format!("{scope}/evidence/I001.md")).is_file());
+                assert!(self.out.join(format!("{scope}/evidence/{id}.md")).is_file());
                 if *turn > 1 {
                     let earlier = self.written(&format!("{scope}/turn-{:03}.json", *turn - 1));
                     assert!(earlier["reply"]["tool_calls"].is_array());
-                    // The sink's answer to the earlier turn's host tool is kept before this turn.
-                    if curating == Curating::Repo {
-                        assert!(
-                            self.written(&format!("{scope}/sink.json"))["abstained"].is_array()
-                        );
-                    }
                 }
                 if let Some(WireMessage::Tool { name, content, .. }) = request.messages.last()
                     && name == "resolve_target"
                 {
+                    // The sink's answer to the earlier turn's host tool is kept before this turn.
+                    assert!(self.written(&format!("{scope}/sink.json"))["abstained"].is_array());
                     self.resolved
                         .lock()
                         .unwrap()
@@ -276,24 +260,38 @@ impl Llm for Scripted {
                 {
                     assert!(!is_error, "{content}");
                 }
-                let next = script
+                let next = self
+                    .script
                     .get(*turn - 1)
                     .cloned()
                     .unwrap_or_else(|| call("done", "finish_curation", json!({"skipped": []})));
-                reply("", vec![next])
+                // A script names the run's one insight `I001`: its id is the run's to give.
+                let arguments = serde_json::to_string(&next.arguments).unwrap();
+                let arguments = serde_json::from_str(&arguments.replace("I001", &id)).unwrap();
+                reply("", vec![WireToolCall { arguments, ..next }])
             }
         };
         Ok(answer)
     }
 }
 
-const CITES: [&str; 2] = ["sess-a", "sess-b"];
+const SESSIONS: [&str; 2] = ["sess-a", "sess-b"];
+
+/// How the Curator's brief and evidence name the piece of a session.
+fn piece(session: &str) -> String {
+    piece_id(OWNER, session).0
+}
+
+/// The id the run gave its one insight, from its `insights.json` or its report.
+fn insight_of(insights: &Value) -> String {
+    insights[0]["id"].as_str().unwrap().to_owned()
+}
 
 fn resolve(id: &str, target: Value) -> WireToolCall {
     call(
         id,
         "resolve_target",
-        json!({"target": target, "citations": CITES}),
+        json!({"target": target, "citations": SESSIONS.map(piece)}),
     )
 }
 
@@ -306,7 +304,7 @@ fn submit(id: &str, change: &str, target: Value) -> WireToolCall {
             "change": change,
             "target": target,
             "edits": [{"old": "", "new": format!("{SENTINEL}\n")}],
-            "citations": CITES,
+            "citations": SESSIONS.map(piece),
             "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
             "rationale": "Both sessions reran the suite in strict mode by hand.",
         }),
@@ -334,17 +332,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
     let repo = repo.canonicalize().unwrap();
     let project = tmp.path().join("sessions/-demo");
     std::fs::create_dir_all(&project).unwrap();
-    let now = today();
-    session_file(
-        &project.join("sess-a.jsonl"),
-        &repo,
-        &now.minus(1).to_string(),
-    );
-    session_file(
-        &project.join("sess-b.jsonl"),
-        &repo,
-        &now.minus(2).to_string(),
-    );
+    write_sessions(&project, &repo, &[]);
     let home = tmp.path().join("home");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
@@ -490,7 +478,7 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
     assert!(status.stdout.is_empty());
 
     // Every stage's answers stay on disk next to the report.
-    let scope = out.join(format!("curator/{}", slug("repo:github.com/acme/demo")));
+    let scope = out.join(scope_dir());
     for turn in 1..=5 {
         assert!(scope.join(format!("turn-{turn:03}.json")).is_file());
     }
@@ -525,10 +513,10 @@ async fn min_people_one_lets_a_solo_replay_route_to_the_repository() {
     assert_eq!(routed["destination"]["kind"], json!("repo"));
 }
 
-/// D66: with `--min-people 1` the repository scope runs first, and what it could place nowhere
-/// goes on to the person's own setup, which reads the insight's evidence and routes a rule.
+/// What the repository's agent skips goes to no other scope, and its evidence files are named by
+/// piece as its brief names them.
 #[tokio::test(flavor = "multi_thread")]
-async fn min_people_one_sends_what_the_repository_could_not_place_to_the_personal_scope() {
+async fn an_insight_the_agent_skips_is_counted_and_curated_nowhere_else() {
     let Fixture { tmp, config, .. } = fixture(NonZeroU32::new(1));
     let out = tmp.path().join("out");
     let skipped = json!({"skipped": [{
@@ -536,62 +524,12 @@ async fn min_people_one_sends_what_the_repository_could_not_place_to_the_persona
         "category": "no_matching_sink",
         "detail": "no repository file carries it",
     }]});
-    let llm = Arc::new(Metered::new(Scripted::scoped(
-        &out,
-        vec![call("r1", "finish_curation", skipped)],
-        vec![
-            call("p1", "read_file", json!({"path": "/evidence/I001.md"})),
-            resolve("p2", json!({"kind": "personal_rule"})),
-            submit("p3", "rule", json!({"kind": "personal_rule"})),
-        ],
-    )));
-    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
-    let report = serde_json::to_value(&run).unwrap();
-    let scopes = report["scopes"].as_array().unwrap();
-    let names: Vec<&Value> = scopes.iter().map(|s| &s["scope"]).collect();
-    assert_eq!(
-        names,
-        [&json!("repo:github.com/acme/demo"), &json!("personal")]
-    );
-    assert_eq!(
-        scopes[0]["skipped"][0]["category"],
-        json!("no_matching_sink")
-    );
-    let personal = &scopes[1];
-    assert_eq!(personal["carried"], json!(["I001"]));
-    assert_eq!(personal["insights"], json!(["I001"]));
-    assert_eq!(personal["failure"], Value::Null, "{personal}");
-    assert_eq!(
-        personal["routed"][0]["audience"],
-        json!("personal"),
-        "{personal}"
-    );
-    assert!(report["leftover_rule"].is_string());
-    // Skipped by the repository and routed by the person's own setup: not a skip.
-    assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(0));
-    let evidence = out.join(format!("curator/{}/evidence", slug("personal")));
-    assert!(evidence.join("I001.md").is_file());
-    for piece in ["sess-a", "sess-b"] {
-        assert!(
-            evidence.join(format!("pieces/{piece}.md")).is_file(),
-            "{piece}"
-        );
-    }
-}
-
-/// What the repository scope found already covered is not curated again for the person.
-#[tokio::test(flavor = "multi_thread")]
-async fn min_people_one_does_not_carry_what_the_repository_already_covers() {
-    let Fixture { tmp, config, .. } = fixture(NonZeroU32::new(1));
-    let out = tmp.path().join("out");
-    let covered = json!({"skipped": [{
-        "insight_id": "I001",
-        "category": "already_covered",
-        "detail": "AGENTS.md states it",
-    }]});
     let llm = Arc::new(Metered::new(Scripted::new(
         &out,
-        vec![call("r1", "finish_curation", covered)],
+        vec![
+            call("r1", "read_file", json!({"path": "/evidence/I001.md"})),
+            call("r2", "finish_curation", skipped),
+        ],
     )));
     let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
     let report = serde_json::to_value(&run).unwrap();
@@ -599,6 +537,15 @@ async fn min_people_one_does_not_carry_what_the_repository_already_covers() {
     assert_eq!(scopes.len(), 1, "{scopes:?}");
     assert_eq!(scopes[0]["scope"], json!("repo:github.com/acme/demo"));
     assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(1));
+    let id = insight_of(&report["insights"]);
+    let evidence = out.join(scope_dir()).join("evidence");
+    // The index the system prompt points the agent at lists the scope's insights.
+    let index = std::fs::read_to_string(evidence.join("INDEX.md")).unwrap();
+    assert!(index.contains(&format!("## {id} | weight=")), "{index}");
+    for session in SESSIONS {
+        let file = evidence.join(format!("pieces/{}.md", piece(session)));
+        assert!(file.is_file(), "{}", file.display());
+    }
 }
 
 /// Probabilities a fake decision model answers to the triage questions, by what the person said.
@@ -633,7 +580,7 @@ fn add_triaged_sessions(fixture: &Fixture) {
         ("sess-d", ["print the version", "thanks, that is all"]),
     ] {
         let path = project.join(format!("{name}.jsonl"));
-        session_saying(&path, &fixture.repo, &now.minus(3).to_string(), prompts);
+        session_file(&path, &fixture.repo, &now.minus(3).to_string(), &prompts);
         std::fs::File::options()
             .write(true)
             .open(&path)
@@ -920,8 +867,11 @@ async fn stored_run(
 /// A decision model that answers every triage with `probabilities` (friction, chore, sensitive)
 /// at a reported cost, and no score.
 async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
-    let (friction, chore, sensitive) = probabilities;
-    FakeDecisions::start(Reply::Json(
+    FakeDecisions::start(triaged(probabilities)).await
+}
+
+fn triaged((friction, chore, sensitive): (f64, f64, f64)) -> Reply {
+    Reply::Json(
         200,
         json!({"answers": {
             "friction": {"type": "noul", "noul": friction},
@@ -929,8 +879,7 @@ async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
             "sensitive": {"type": "noul", "noul": sensitive},
         },
         "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),
-    ))
-    .await
+    )
 }
 
 /// Each stored record's session and how many problems it holds.
@@ -949,6 +898,67 @@ fn stored_problems(store: &Arc<dyn Store>) -> Vec<(String, usize)> {
     stored
 }
 
+/// The next run asks the Miner of nothing that did not change, and of what was appended to a
+/// session only that, under the entry ids its record already gave.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_run_reviews_only_what_was_said_since() {
+    let fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let out = |run: &str| fixture.tmp.path().join(run);
+    let (_, first) = stored_run(&fixture.config, &store, &out("out-1")).await;
+    first.unwrap();
+    let ids = |store: &Arc<dyn Store>| -> Vec<String> {
+        let mined = store.mined_pieces().unwrap();
+        mined.into_values().map(|p| p.record_id).collect()
+    };
+    let before = ids(&store);
+
+    let (llm, second) = stored_run(&fixture.config, &store, &out("out-2")).await;
+    let counts = second.unwrap().counts;
+    assert!(!llm.stats().contains_key(&Stage::Miner));
+    assert_eq!((counts.records, counts.insights), (2, 1));
+
+    let project = fixture.tmp.path().join("sessions/-demo");
+    write_sessions(&project, &fixture.repo, &[LATER]);
+    let (llm, third) = stored_run(&fixture.config, &store, &out("out-3")).await;
+    third.unwrap();
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    assert_eq!(ids(&store), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn records_deleted_while_a_run_mines_stay_deleted_and_reach_no_later_step() {
+    let mut fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    first.unwrap();
+    // One session goes on, the other is as it was.
+    let project = fixture.tmp.path().join("sessions/-demo");
+    let unchanged = project.join(format!("{}.jsonl", SESSIONS[1]));
+    let before = std::fs::read(&unchanged).unwrap();
+    write_sessions(&project, &fixture.repo, &[LATER]);
+    std::fs::write(&unchanged, before).unwrap();
+    // The person deletes the records of both once the run has read what is new.
+    let deleting = Arc::clone(&store);
+    let server = FakeDecisions::start_with(move |_| {
+        for record in deleting.records(Page::new(None, None)).unwrap().data {
+            deleting.delete_record(&record.id).unwrap();
+        }
+        triaged((1.0, 0.0, 0.0))
+    })
+    .await;
+    fixture.config.decisions = Some(jev(&server));
+
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
+
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 1);
+    assert!(!llm.stats().contains_key(&Stage::Grouper));
+    let counts = second.unwrap().counts;
+    assert_eq!((counts.records, counts.insights), (0, 0));
+    assert_eq!(stored_problems(&store), []);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
     let mut fixture = fixture(None);
@@ -959,6 +969,11 @@ async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
     assert_eq!(mined.len(), 2, "{mined:?}");
     assert!(mined.iter().all(|(_, problems)| *problems > 0), "{mined:?}");
 
+    write_sessions(
+        &fixture.tmp.path().join("sessions/-demo"),
+        &fixture.repo,
+        &[LATER],
+    );
     let server = triaging_all((0.0, 0.0, 0.0)).await;
     fixture.config.decisions = Some(jev(&server));
     let out = fixture.tmp.path().join("out-2");
@@ -998,6 +1013,11 @@ async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
             .is_empty()
     );
 
+    write_sessions(
+        &fixture.tmp.path().join("sessions/-demo"),
+        &fixture.repo,
+        &[LATER],
+    );
     let server = triaging_all((0.9, 0.0, 0.9)).await;
     fixture.config.decisions = Some(jev(&server));
     let (llm, second) =
@@ -1010,14 +1030,14 @@ async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
     assert!(store.insight(&insights[0].id).unwrap().is_none());
     let withdrawn = store.withdrawn_pieces().unwrap();
     assert!(
-        CITES.iter().all(|s| withdrawn.contains(*s)),
+        SESSIONS.iter().all(|s| withdrawn.contains(*s)),
         "{withdrawn:?}"
     );
 }
 
 /// The person's feedback reaches the next run's Curator: a proposal they said `bad` to comes
-/// back with its reason and holds the same change on the same evidence back, its insight is
-/// named dismissed, and a change they applied is one that landed.
+/// back with its reason and holds the same change on the same evidence back. An insight they
+/// said `bad` to is curated no more.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run() {
     let fixture = fixture(None);
@@ -1043,9 +1063,6 @@ async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run(
         )
         .unwrap();
     store
-        .set_label(LabelTarget::Insight, &insight.id, LabelValue::Bad, "")
-        .unwrap();
-    store
         .set_apply(&proposal.id, ApplyState::Done, None)
         .unwrap();
 
@@ -1053,20 +1070,23 @@ async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run(
     let (_, second) = stored_run(&fixture.config, &store, &out).await;
     let second = second.unwrap();
     let input: Value = serde_json::from_str(
-        &std::fs::read_to_string(out.join(format!("{}/input.json", Curating::Repo.dir()))).unwrap(),
+        &std::fs::read_to_string(out.join(format!("{}/input.json", scope_dir()))).unwrap(),
     )
     .unwrap();
-    // Both labels, with the reason; within one millisecond their order is the label ids'.
-    let rejected = input["rejected_feedback"].as_array().unwrap();
-    assert_eq!(rejected.len(), 2, "{input}");
-    for item in [
-        json!({"change": null, "target": INSIGHT, "feedback": ""}),
-        json!({"change": "rule", "target": "~/.claude/CLAUDE.md", "feedback": "already in my notes"}),
-    ] {
-        assert!(rejected.contains(&item), "{input}");
-    }
-    assert_eq!(input["dismissed_insight_keys"], json!(["I001"]), "{input}");
+    assert_eq!(
+        input["rejected_feedback"],
+        json!([{"change": "rule", "target": "~/.claude/CLAUDE.md", "feedback": "already in my notes"}])
+    );
+    assert_eq!(input["dismissed_insight_keys"], json!([]), "{input}");
     // The repository scope's own proposals landed none: the applied one is the person's.
     assert_eq!(input["merged_proposals"], json!([]), "{input}");
     assert_eq!(second.counts.proposals_routed, 0, "{:?}", second.scopes);
+
+    store
+        .set_label(LabelTarget::Insight, &insight.id, LabelValue::Bad, "")
+        .unwrap();
+    let out = fixture.tmp.path().join("out-3");
+    let (_, third) = stored_run(&fixture.config, &store, &out).await;
+    let third = third.unwrap();
+    assert_eq!((third.counts.insights, third.counts.scopes), (1, 0));
 }

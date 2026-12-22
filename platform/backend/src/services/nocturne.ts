@@ -28,17 +28,10 @@ import CodingSessionModel from "@/models/coding-session";
 import NocturneApplyModel, {
   type NocturneApplyRow,
 } from "@/models/nocturne-apply";
-import { nocturneEvidence, nocturnePieceId } from "@/models/nocturne-evidence";
-import {
-  type NocturneIntentEvidence,
-  intentPromptsOf,
-  sameIntent,
-} from "@/models/nocturne-feedback";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import NocturneInsightModel from "@/models/nocturne-insight";
 import NocturneLabelModel from "@/models/nocturne-label";
-import NocturneProposalModel, {
-  type NocturneProposalIdentity,
-} from "@/models/nocturne-proposal";
+import NocturneProposalModel from "@/models/nocturne-proposal";
 import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneRunModel from "@/models/nocturne-run";
 import NocturneTrajectoryModel from "@/models/nocturne-trajectory";
@@ -63,6 +56,7 @@ import {
   type NocturneSinkProposal,
   type NocturneSinkResult,
 } from "@/services/nocturne-sink";
+import { supersededAmong } from "@/services/nocturne-superseded";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 
@@ -1177,81 +1171,6 @@ export const AUTO_RUN_SESSIONS = 50;
  * upload that started it. Well under `RUN_STALE_AFTER_MS`.
  */
 const AUTO_RUN_DELAY_MS = 10 * 60_000;
-
-/**
- * Whether the proposal at an index is superseded by one of a later run that
- * proposes what it does: of the same kind, scope and canonical repo (and,
- * for personal ones, the same people), with the same intent or fingerprint,
- * or resting mostly on the same prompts, else pieces (`sameIntent`, which
- * catches a change re-proposed under another name). A handoff is one
- * problem: only its issue (its intent key) or its very brief supersedes it,
- * never a sibling handoff of another problem on the same sessions; one
- * stored before handoffs had an issue still goes by its evidence. Indexed
- * by group, intent, fingerprint, piece and prompt, so only proposals that
- * share one are compared.
- */
-function supersededAmong(
-  identities: NocturneProposalIdentity[],
-): (index: number) => boolean {
-  const groupOf = (identity: NocturneProposalIdentity) =>
-    JSON.stringify([
-      identity.changeKind,
-      identity.recipient,
-      identity.scope,
-      identity.canonicalRepo,
-      identity.scope === "team" ? null : identity.citedPeople,
-    ]);
-  const evidence: NocturneIntentEvidence[] = identities.map((identity) => ({
-    pieces: identity.pieces.map(nocturnePieceId),
-    prompts: intentPromptsOf(identity.pieces),
-  }));
-  // A piece or a prompt the proposal rests on: a session cut anew names its
-  // pieces otherwise, but not its prompts.
-  const keysOf = ({ pieces, prompts }: NocturneIntentEvidence) =>
-    new Set([...pieces, ...(prompts ?? [])]);
-  // The newest run of each (group, intent) and (group, fingerprint), and the
-  // proposals of each (group, piece).
-  const newest = new Map<string, number>();
-  const citing = new Map<string, number[]>();
-  const note = (key: string, runSeq: number) =>
-    newest.set(key, Math.max(newest.get(key) ?? runSeq, runSeq));
-  identities.forEach((identity, index) => {
-    const group = groupOf(identity);
-    if (identity.intentKey !== null)
-      note(`${group}\nintent\n${identity.intentKey}`, identity.runSeq);
-    if (identity.fingerprint !== null)
-      note(`${group}\nfingerprint\n${identity.fingerprint}`, identity.runSeq);
-    for (const piece of keysOf(evidence[index])) {
-      const key = `${group}\n${piece}`;
-      citing.set(key, [...(citing.get(key) ?? []), index]);
-    }
-  });
-  return (index) => {
-    const identity = identities[index];
-    const group = groupOf(identity);
-    const later = (key: string) =>
-      (newest.get(key) ?? identity.runSeq) > identity.runSeq;
-    if (
-      (identity.intentKey !== null &&
-        later(`${group}\nintent\n${identity.intentKey}`)) ||
-      (identity.fingerprint !== null &&
-        later(`${group}\nfingerprint\n${identity.fingerprint}`))
-    ) {
-      return true;
-    }
-    if (identity.issueKeyed) return false;
-    const sharing = new Set(
-      [...keysOf(evidence[index])].flatMap(
-        (piece) => citing.get(`${group}\n${piece}`) ?? [],
-      ),
-    );
-    return [...sharing].some(
-      (other) =>
-        identities[other].runSeq > identity.runSeq &&
-        sameIntent(evidence[other], evidence[index]),
-    );
-  };
-}
 
 /** The people and the repos the entries come from, each once, sorted. */
 function sourcesOf(entries: NocturneEntry[]): {

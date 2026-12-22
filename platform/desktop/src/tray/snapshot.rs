@@ -13,6 +13,7 @@ use super::model::{
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
+use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT};
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
@@ -23,10 +24,6 @@ use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, Offer, host_of};
 use crate::update;
-
-/// How long the check waits for Archestra: it runs again soon.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the tray icon waits before it asks the current Archestra
 /// again: about a minute after an answer, about a quarter of one after
@@ -190,8 +187,11 @@ fn has_credential(home: &Path, base_url: &str) -> bool {
     crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
 }
 
-/// Asks the Archestra at `base_url` for its manifest, as a connect does
-/// first. The update is the one that `archestra update` would install.
+/// Asks the Archestra at `base_url` itself for its manifest, as a connect
+/// does first, and as the agent does ([`crate::agent::watch`]): where the
+/// tray icon does not take what the agent found ([`super::look`]). The
+/// proposals come from a run of the program ([`proposals`]): the tray icon
+/// reads no secret.
 pub fn check(home: &Path, base_url: &str) -> Check {
     let unreachable = Check::unanswered(base_url);
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
@@ -268,11 +268,97 @@ fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
         .find_map(|line| serde_json::from_str::<Vec<Listed>>(&line.text).ok())
         .unwrap_or_default()
         .into_iter()
+        .filter(|listed| is_page_link(&listed.url))
         .map(|listed| ProposalLine {
             label: listed.label,
             url: listed.url,
         })
         .collect()
+}
+
+/// What the menu takes from what the agent found at an Archestra
+/// ([`crate::agent::watch`]), as [`check`] takes it from an answer of its
+/// own. It keeps nothing ([`keep_offer`] does). Which app is connected by
+/// an earlier revision of its setup comes from the receipts of this
+/// computer.
+pub fn check_of(home: &Path, observation: &Observation) -> Check {
+    let base_url = observation.base_url.as_str();
+    let apps = observation.apps.as_deref();
+    let offer = match apps {
+        Some(apps) => {
+            let ids = |has_plan: bool| {
+                apps.iter()
+                    .filter(|app| app.enabled && app.has_plan == has_plan)
+                    .map(|app| app.id.clone())
+                    .collect()
+            };
+            Some(Offer {
+                apps: ids(true),
+                page_only: ids(false),
+                sign_in: observation.sign_in,
+            })
+        }
+        // An Archestra from before the command, and nothing that it
+        // offered before stands: each app is set up on its Connect page.
+        None if observation.before_the_program => Some(Offer::before_the_program()),
+        // No answer, one in a format of a newer program, or one with no
+        // manifest while what it offered before stands.
+        None => None,
+    };
+    let (offered, page_only, sign_in) = match offer {
+        Some(offer) => (Some(offer.apps), offer.page_only, offer.sign_in),
+        None => (None, Vec::new(), false),
+    };
+    Check {
+        reachable: observation.reachable,
+        offered,
+        page_only,
+        sign_in,
+        outdated: apps
+            .unwrap_or_default()
+            .iter()
+            .filter(|app| {
+                receipt::load(home, &app.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|receipt| {
+                        crate::connect::remote::origin_of(&receipt.base_url)
+                            == crate::connect::remote::origin_of(base_url)
+                            && receipt.revision < app.revision
+                    })
+            })
+            .map(|app| app.id.clone())
+            .collect(),
+        // A line of the menu opens its link: only one to a page.
+        proposals: observation
+            .proposals
+            .iter()
+            .filter(|proposal| is_page_link(&proposal.url))
+            .map(|proposal| ProposalLine {
+                label: proposal.label.clone(),
+                url: proposal.url.clone(),
+            })
+            .collect(),
+        ..Check::unanswered(base_url)
+    }
+}
+
+/// Keeps what `check` says that its Archestra offers in the context, as
+/// [`check`] does with an answer of its own: for a check that the tray icon
+/// took from the agent.
+pub fn keep_offer(home: &Path, check: &Check) {
+    if let Some(offer) = check.offer() {
+        note_answer(home, &check.base_url, &offer);
+    }
+}
+
+/// A link to a page: `http` or `https`. The menu opens nothing else for a
+/// proposal, whatever said its link.
+fn is_page_link(url: &str) -> bool {
+    let scheme = url.split_once("://").map(|(scheme, _)| scheme);
+    scheme.is_some_and(|scheme| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    })
 }
 
 /// Whether the Archestra at `base_url` answers, as [`check`] finds it:
@@ -1062,6 +1148,112 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// What the agent found becomes the check that an answer to the tray
+    /// icon itself gives: the apps with a plan and those of the Connect
+    /// page, the sign-in, and nothing offered where the answer has no
+    /// manifest that stands in for it.
+    #[test]
+    fn what_the_agent_found_is_a_check_as_of_an_answer() {
+        use crate::agent::watch::ObservedApp;
+
+        let home = tempfile::tempdir().expect("home");
+        let url = "https://acme.example.com";
+        let app = |id: &str, enabled: bool, has_plan: bool| ObservedApp {
+            id: id.to_owned(),
+            enabled,
+            has_plan,
+            revision: 1,
+        };
+        let answered = check_of(
+            home.path(),
+            &Observation {
+                reachable: true,
+                apps: Some(vec![
+                    app("claude-code", true, true),
+                    app("cursor", true, false),
+                    app("codex", false, true),
+                ]),
+                sign_in: true,
+                ..Observation::unreachable(url)
+            },
+        );
+        assert!(answered.reachable && answered.sign_in);
+        assert_eq!(
+            answered.offered.as_deref(),
+            Some(&["claude-code".to_owned()][..])
+        );
+        assert_eq!(answered.page_only, ["cursor"]);
+        assert_eq!(
+            answered.offer(),
+            Some(Offer {
+                apps: vec!["claude-code".to_owned()],
+                page_only: vec!["cursor".to_owned()],
+                sign_in: true,
+            })
+        );
+
+        // An Archestra from before the command, with nothing that stands.
+        let before = check_of(
+            home.path(),
+            &Observation {
+                reachable: true,
+                before_the_program: true,
+                ..Observation::unreachable(url)
+            },
+        );
+        assert_eq!(before.offer(), Some(Offer::before_the_program()));
+
+        // An answer with no manifest that this program reads, and none:
+        // what the context keeps stands, and the check offers nothing.
+        let there = check_of(
+            home.path(),
+            &Observation {
+                reachable: true,
+                ..Observation::unreachable(url)
+            },
+        );
+        assert!(there.reachable);
+        assert_eq!(there.offer(), None);
+        assert_eq!(
+            check_of(home.path(), &Observation::unreachable(url)),
+            Check::unanswered(url)
+        );
+    }
+
+    /// A proposal of the menu opens its link, so only a link to a page is
+    /// a line: what else an observation names is left out.
+    #[test]
+    fn only_a_proposal_with_a_link_to_a_page_is_a_line() {
+        let home = tempfile::tempdir().expect("home");
+        let proposal = |url: &str| crate::agent::watch::ObservedProposal {
+            label: "rule to ~/.claude/CLAUDE.md".to_owned(),
+            url: url.to_owned(),
+        };
+        let observation = Observation {
+            reachable: true,
+            proposals: vec![
+                proposal("https://acme.example.com/nocturne/proposals/1"),
+                proposal(r"\\host\share\run.exe"),
+                proposal("file:///Applications/Calculator.app"),
+                proposal("HTTP://localhost:3000/nocturne/proposals/2"),
+                proposal("archestra://connect"),
+            ],
+            ..Observation::unreachable("https://acme.example.com")
+        };
+        let lines: Vec<String> = check_of(home.path(), &observation)
+            .proposals
+            .into_iter()
+            .map(|line| line.url)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "https://acme.example.com/nocturne/proposals/1",
+                "HTTP://localhost:3000/nocturne/proposals/2",
+            ]
+        );
+    }
     use crate::agent::autostart::Status;
 
     /// A failure of a client is old news once its setup was written after it,

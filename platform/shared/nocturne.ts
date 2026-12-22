@@ -712,6 +712,8 @@ export const NocturneSkipReasonSchema = z.enum([
   "not_actionable",
   "insufficient_audience",
   "dismissed",
+  "pending_stands",
+  "withdraw_pending",
 ]);
 export type NocturneSkipReason = z.infer<typeof NocturneSkipReasonSchema>;
 
@@ -830,7 +832,10 @@ export const NocturneProposalBodySchema = z.object({
   }),
   /** Applied in order. */
   edits: z.array(NocturneProposalEditSchema),
-  /** The other files of the same repo a setup change edits at once. */
+  /**
+   * The other files of the same repo it edits at once: a setup change's, or
+   * the rule and skill files a rule or skill change takes text out of.
+   */
   additional_files: z.array(
     z.object({
       path: z.string(),

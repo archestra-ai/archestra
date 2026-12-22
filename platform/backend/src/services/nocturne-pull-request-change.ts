@@ -125,9 +125,8 @@ export function utf8TextOf(bytes: Uint8Array): string | null {
 
 /**
  * The files the proposal writes, its target first, from the files on the
- * branch at one commit (`readBase`, null for a file not there). A setup
- * change edits its target and its `additional_files`, all already on the
- * branch; a skill edit needs its file; a new skill must not be there yet and
+ * branch at one commit (`readBase`, null for a file not there). Its
+ * `additional_files` and a setup's target are already on the branch; a skill edit needs its file; a new skill must not be there yet and
  * brings its reference files, none of them there yet either. Every file is
  * read and edited before anything is written, so one that fails fails the
  * whole change.
@@ -143,11 +142,6 @@ export async function changedFiles(params: {
   const target = nocturneCore.sinkPath(proposal.target, false);
   if (!target) {
     throw new NocturneSinkError("The proposal names no file in the repo.");
-  }
-  if (proposal.changeKind !== "setup" && change.additional_files.length > 0) {
-    throw new NocturneSinkError(
-      "Only a setup change edits more than one file of the repo.",
-    );
   }
   const edited = [
     { path: target, edits: change.edits, fit: change.fit },
@@ -170,7 +164,8 @@ export async function changedFiles(params: {
   const files = await Promise.all(
     edited.map(async ({ path, edits, fit }): Promise<NocturneChangedFile> => {
       const base = await params.readBase(path);
-      switch (proposal.changeKind) {
+      // Another file than the target is edited, never made.
+      switch (path === target ? proposal.changeKind : "setup") {
         case "new_skill":
           if (base !== null) {
             throw new NocturneSinkError(`${path} is already on ${branch}.`);

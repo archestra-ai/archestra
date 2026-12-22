@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::corpus::Day;
 use crate::fit::{FitRejection, LineRange, changed_line_ranges};
-use crate::sink::{BatchContext, Destination, Rejected, RepoPath, Routed};
+use crate::sink::{BatchContext, ChangeKind, Destination, Rejected, RepoPath, Routed};
 
 /// What blame must answer for one routed proposal: the lines it rewrites of each repository file,
 /// and the day of the newest failure it cites.
@@ -98,12 +98,16 @@ pub fn plan(routed: &Routed, ctx: &BatchContext) -> Result<Option<BlamePlan>, Fi
     else {
         return Ok(None);
     };
-    let edited = std::iter::once((&routed.destination, &routed.edits)).chain(
-        routed
-            .additional_files
-            .iter()
-            .map(|file| (&file.destination, &file.edits)),
-    );
+    // Guidance a rule or a skill change takes text out of answers to no failure: a later edit of
+    // it says nothing of one.
+    let others = match routed.change {
+        ChangeKind::Setup => routed.additional_files.as_slice(),
+        ChangeKind::Rule | ChangeKind::SkillEdit | ChangeKind::NewSkill | ChangeKind::Handoff => {
+            &[]
+        }
+    };
+    let edited = std::iter::once((&routed.destination, &routed.edits))
+        .chain(others.iter().map(|file| (&file.destination, &file.edits)));
     let mut files = Vec::new();
     for (destination, edits) in edited {
         let Destination::Repo { path, .. } = destination else {

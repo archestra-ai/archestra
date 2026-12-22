@@ -1,26 +1,27 @@
 //! Thin NAPI adapter over `nocturne_core`. JSON strings in and out keep the TS↔Rust contract on
-//! the core's serde types; the host keeps the Grouper's state and the Curator's sink ledger
+//! the core's serde types; the host keeps the run's state and the Curator's receipts
 //! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use napi::bindgen_prelude::{Buffer, Float32Array};
 use napi_derive::napi;
-use nocturne_core::corpus::{Corpus, CorpusError};
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
-use nocturne_core::evidence::EvidenceInput;
-use nocturne_core::grouper::{ConsolidateInsight, GrouperLaneOutput};
-use nocturne_core::lanes::{LaneError, LanePlan};
-use nocturne_core::later_edit::{self, BlameCheck};
-use nocturne_core::partition::PartitionError;
+use nocturne_core::feedback::{self, Label};
+use nocturne_core::host_tools::{self, ToolRequest};
+use nocturne_core::lanes::LaneError;
+use nocturne_core::outcome;
+use nocturne_core::pending::{self, PendingRequest};
 use nocturne_core::person::PersonAlias;
-use nocturne_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
-use nocturne_core::weight::{WeightConfig, WeightError, WeightInputs};
+use nocturne_core::plan::{PlanRequest, plan};
+use nocturne_core::run::{self, RunError};
+use nocturne_core::sink::{ContentHash, PersonalPath, RepoPath};
 use nocturne_core::{
-    AgentScope, CanonicalRepo, EntryOrigin, GrouperLaneInput, GrouperState, MinerCheckpoint,
-    NextIds, NocturneError, Part, PromptLabels, Record, Session, Thresholds, TriagePolicy,
+    AgentScope, CanonicalRepo, MinerCheckpoint, NextIds, NocturneError, Part, PromptLabels, Record,
+    Session, Thresholds, TriagePolicy,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -29,9 +30,8 @@ mod wire;
 
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
-    CheckoutBasePathRequest, CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest,
-    ErrorCode, LanesRequest, ScoreAskRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
-    SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
+    CheckoutIndexRequest, DecisionsRequest, ErrorCode, RunProposalsRequest, ScopeEvidenceRequest,
+    ScoreAskRequest, SeenRequest, SessionPiece, WireError,
 };
 
 impl WireError {
@@ -66,34 +66,20 @@ impl From<NocturneError> for WireError {
 
 impl From<LaneError> for WireError {
     fn from(error: LaneError) -> Self {
-        let code = match &error {
-            LaneError::Partition {
-                source: PartitionError::Oversized(_),
-                ..
-            } => ErrorCode::LaneTooLarge,
-            LaneError::DuplicateEntry(_)
-            | LaneError::DuplicateInsight(_)
-            | LaneError::Partition { .. }
-            | LaneError::UnknownLane(_)
-            | LaneError::MissingLane(_)
-            | LaneError::Reconcile(_) => ErrorCode::Lanes,
-        };
         Self {
-            code,
+            code: ErrorCode::Lanes,
             message: error.to_string(),
         }
     }
 }
 
-impl From<CorpusError> for WireError {
-    fn from(error: CorpusError) -> Self {
-        Self::invalid_input(error.to_string())
-    }
-}
-
-impl From<WeightError> for WireError {
-    fn from(error: WeightError) -> Self {
-        Self::invalid_input(error.to_string())
+impl From<RunError> for WireError {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::Lanes(error) => error.into(),
+            RunError::Core(error) => error.into(),
+            RunError::Invalid(message) => Self::invalid_input(message),
+        }
     }
 }
 
@@ -123,19 +109,14 @@ fn to_json(value: &impl Serialize) -> Result<String, WireError> {
 /// Maximum uncompressed transcript bytes streamed by `read_claude_code_gzip_pieces`
 /// when the caller omits a limit (matches `SESSION_FILE_SIZE_MAX` in the backend).
 const DEFAULT_MAX_UNCOMPRESSED_BYTES: u64 = 900 * 1024 * 1024;
-/// Maximum serialized `Session[]` JSON bytes returned across NAPI so a single
+/// Maximum serialized `SessionPiece[]` JSON bytes returned across NAPI so a single
 /// dense transcript cannot exhaust a 2 GiB Node worker heap.
 const MAX_EXTRACTED_PIECES_JSON_BYTES: usize = 128 * 1024 * 1024;
 
-/// The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
-/// are left out.
-#[napi]
-pub fn read_claude_code_session(id: String, file: Buffer) -> napi::Result<String> {
-    guarded(|| to_json(&Session::read_claude_code(&id, &file)))
-}
-
-/// The `Session[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
-/// line-by-line and cut at its compactions without materializing the uncompressed JSONL.
+/// The `SessionPiece[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
+/// line-by-line without materializing the uncompressed JSONL and cut at its compactions: each
+/// piece is a session of its own, the first with the session's id, piece `n` after it with
+/// `<id>-c<n>`.
 #[napi]
 pub fn read_claude_code_gzip_pieces(
     id: String,
@@ -156,7 +137,7 @@ pub fn read_claude_code_gzip_pieces(
         };
         let session = Session::read_claude_code_gzip(&id, &gzip, limit)
             .map_err(|e| WireError::invalid_input(e.to_string()))?;
-        let json = to_json(&session.pieces())?;
+        let json = to_json(&SessionPiece::all(&session))?;
         if json.len() > MAX_EXTRACTED_PIECES_JSON_BYTES {
             return Err(WireError::invalid_input(format!(
                 "extracted session pieces exceeded {MAX_EXTRACTED_PIECES_JSON_BYTES} bytes"
@@ -166,13 +147,14 @@ pub fn read_claude_code_gzip_pieces(
     })
 }
 
-/// The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
-/// its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.
+/// The `EntryNames` JSON of an `EntryNaming` JSON: the ids of a re-mined record's entries.
 #[napi]
-pub fn session_pieces(session_json: String) -> napi::Result<String> {
+pub fn name_entries(naming_json: String) -> napi::Result<String> {
     guarded(|| {
-        let session: Session = parse(&session_json, "session")?;
-        to_json(&session.pieces())
+        to_json(&nocturne_core::name_entries(&parse(
+            &naming_json,
+            "naming",
+        )?))
     })
 }
 
@@ -229,11 +211,12 @@ pub fn miner_prompt(
     })
 }
 
-/// The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
-/// or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
+/// The Miner's `asked`th answer to the prompt of `part_json` of `session_json` as `MinerAnswer`
+/// JSON: `"ask_again"`, or settled as `{ "record": Record }` or `{ "skip": reason }`. A fresh review of a piece that had a record passes that
 /// record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
 #[napi]
-pub fn parse_miner_answer(
+pub fn miner_answer(
+    asked: u32,
     answer: String,
     session_json: String,
     part_json: String,
@@ -245,7 +228,8 @@ pub fn parse_miner_answer(
         let part: Part = parse(&part_json, "part")?;
         let prev: Option<Record> = parse_optional(prev_record_json.as_deref(), "record")?;
         let floor: Option<NextIds> = parse_optional(id_floor_json.as_deref(), "id floor")?;
-        to_json(&nocturne_core::parse_miner_answer(
+        to_json(&nocturne_core::miner_answer(
+            asked,
             &answer,
             prev.as_ref(),
             floor.unwrap_or_default(),
@@ -254,164 +238,126 @@ pub fn parse_miner_answer(
     })
 }
 
-/// The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON.
-#[napi]
-pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let record: Record = parse(&record_json, "record")?;
-        let origin: EntryOrigin = parse(&origin_json, "entry origin")?;
-        to_json(&record.entries(&origin))
-    })
+/// A run after one step, each part as JSON: the `Run` to save at a checkpoint (none before the
+/// first), the attempt's memo to pass to the next step, and the `Command[]` to carry out.
+#[napi(object)]
+pub struct RunStep {
+    pub run: Option<String>,
+    pub memo: String,
+    pub commands: String,
 }
 
-/// `LanesRequest` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
-/// the texts to embed when a repository's pool does not fit one call. On the final pass,
-/// `vectors` holds the values of the request's packed vectors, end to end.
+/// One step of a run: what the host did (`Event` JSON), on the `Run` JSON it holds and the
+/// memo of the step before, both left out at the attempt's start. With an `embedded` event,
+/// `vectors` holds the values of its items, end to end.
 #[napi]
-pub fn lanes_plan(input_json: String, vectors: Option<Float32Array>) -> napi::Result<String> {
+pub fn run_advance(
+    event_json: String,
+    run_json: Option<String>,
+    memo_json: Option<String>,
+    vectors: Option<Float32Array>,
+) -> napi::Result<RunStep> {
     guarded(|| {
-        let LanesRequest {
-            mut input,
-            embeddings,
-        } = parse(&input_json, "lanes input")?;
-        input.embeddings = embeddings.unpack(vectors.as_deref().unwrap_or_default())?;
-        to_json(&nocturne_core::lanes::plan_lanes(input)?)
-    })
-}
-
-/// The run's `GroupedInsight[]` JSON from the `LanePlan` JSON and every lane's
-/// `GrouperLaneOutput` (from `grouperFinish`): a problem stays in the first lane's insight by
-/// lane id. Insights of no lane are left out: they are unchanged.
-#[napi]
-pub fn lanes_reconcile(
-    plan_json: String,
-    outputs_json: String,
-    thresholds_json: Option<String>,
-) -> napi::Result<String> {
-    guarded(|| {
-        let plan: LanePlan = parse(&plan_json, "lane plan")?;
-        let outputs: Vec<GrouperLaneOutput> = parse(&outputs_json, "grouper lane outputs")?;
-        let thresholds: Option<Thresholds> =
-            parse_optional(thresholds_json.as_deref(), "thresholds")?;
-        to_json(&nocturne_core::grouper::merge(
-            &plan,
-            outputs,
-            &thresholds.unwrap_or_default(),
-        )?)
-    })
-}
-
-/// A `GrouperState` JSON for one lane from a `GrouperLaneInput` JSON.
-#[napi]
-pub fn grouper_start(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: GrouperLaneInput = parse(&input_json, "grouper lane input")?;
-        to_json(&GrouperState::new(input))
-    })
-}
-
-/// The Grouper's next `Call` JSON, or `null` when it is done.
-#[napi]
-pub fn grouper_next_call(state_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let state: GrouperState = parse(&state_json, "grouper state")?;
-        to_json(&state.next_call())
-    })
-}
-
-/// The `GrouperState` JSON after the answer to one call.
-#[napi]
-pub fn grouper_apply(state_json: String, call_id: String, answer: String) -> napi::Result<String> {
-    guarded(|| {
-        let mut state: GrouperState = parse(&state_json, "grouper state")?;
-        state.apply(&call_id, &answer)?;
-        to_json(&state)
-    })
-}
-
-/// The `GrouperLaneOutput` JSON of a lane that is done.
-#[napi]
-pub fn grouper_finish(state_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let state: GrouperState = parse(&state_json, "grouper state")?;
-        to_json(&state.finish()?)
-    })
-}
-
-/// The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
-/// nothing can be consolidated.
-#[napi]
-pub fn grouper_consolidate_call(insights_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let insights: Vec<ConsolidateInsight> = parse(&insights_json, "consolidate insights")?;
-        to_json(&nocturne_core::grouper::consolidate_call(&insights))
-    })
-}
-
-/// The validated `ConsolidateMerge[]` JSON parsed from the model's answer to
-/// `grouper_consolidate_call`.
-#[napi]
-pub fn grouper_consolidate_apply(insights_json: String, answer: String) -> napi::Result<String> {
-    guarded(|| {
-        let insights: Vec<ConsolidateInsight> = parse(&insights_json, "consolidate insights")?;
-        to_json(&nocturne_core::grouper::parse_consolidate_answer(
-            &insights, &answer,
-        )?)
-    })
-}
-
-/// `CorpusRequest` JSON to `CorpusAnswer[]` JSON: the corpus of the window, one answer per
-/// query, in order.
-#[napi]
-pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: CorpusRequest = parse(&input_json, "corpus input")?;
-        let corpus = Corpus::build(input.pieces, input.now, input.window)?;
-        let answers: Vec<CorpusAnswer> = input
-            .queries
-            .into_iter()
-            .map(|q| CorpusAnswer {
-                stats: corpus.stats(&q.scope),
-                support: corpus.support(&q.scope, &q.citations),
-                frictions: corpus.frictions(&q.scope, &q.citations),
-            })
-            .collect();
-        to_json(&answers)
-    })
-}
-
-/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`.
-#[napi]
-pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<String> {
-    guarded(|| {
-        let inputs: WeightInputs = parse(&inputs_json, "weight inputs")?;
-        let config = weight_config(config_json.as_deref())?;
-        let weight = nocturne_core::weight::weight(&inputs, &config)?;
-        to_json(&WeighAnswer {
-            weight,
-            budget_tokens: config.budget(weight),
+        let mut event: run::Event = parse(&event_json, "run event")?;
+        if let run::Event::Embedded { values, .. } = &mut event {
+            *values = vectors.as_deref().unwrap_or_default().to_vec();
+        }
+        let step = run::advance(
+            parse_optional(run_json.as_deref(), "run")?,
+            parse_optional(memo_json.as_deref(), "run memo")?.unwrap_or_default(),
+            event,
+        )?;
+        Ok(RunStep {
+            run: step.run.as_ref().map(to_json).transpose()?,
+            memo: to_json(&step.memo)?,
+            commands: to_json(&step.commands)?,
         })
     })
 }
 
-/// The `Eligibility` JSON of an `EligibilityRequest` JSON.
+/// The `Plan` JSON of a `PlanRequest` JSON: the scopes the Curator goes through, pinned.
+/// `team_people` is `Thresholds::team_people`: the hosted team floor.
 #[napi]
-pub fn eligibility(input_json: String, config_json: Option<String>) -> napi::Result<String> {
+pub fn curator_plan(request_json: String, team_people: u32) -> napi::Result<String> {
     guarded(|| {
-        let input: EligibilityRequest = parse(&input_json, "eligibility input")?;
-        let config = weight_config(config_json.as_deref())?;
-        to_json(&nocturne_core::eligibility::eligibility(
-            &input.into(),
-            &config,
+        let request: PlanRequest = parse(&request_json, "plan request")?;
+        let plan = plan(request, TeamFloor::hosted(team_people))
+            .map_err(|e| WireError::invalid_input(e.to_string()))?;
+        to_json(&plan)
+    })
+}
+
+/// What still stands of a restored scope's `ScopeFeedback` JSON, given every `Label` JSON.
+#[napi]
+pub fn standing_feedback(labels_json: String, held_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let labels: Vec<Label> = parse(&labels_json, "labels")?;
+        to_json(&feedback::standing(
+            &labels,
+            parse(&held_json, "scope feedback")?,
         ))
     })
 }
 
-/// A `WeightConfig` JSON, checked; left out: the pipeline's own.
-fn weight_config(json: Option<&str>) -> Result<WeightConfig, WireError> {
-    let config: WeightConfig = parse_optional(json, "weight config")?.unwrap_or_default();
-    config.validate()?;
-    Ok(config)
+/// The `ScopeEvidence` JSON of a `ScopeEvidenceRequest` JSON: the files the scope's agent reads.
+#[napi]
+pub fn scope_evidence(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: ScopeEvidenceRequest = parse(&request_json, "evidence request")?;
+        to_json(&request.run.scope_evidence(request.since, request.insights))
+    })
+}
+
+/// The `string[]` JSON of a `SeenRequest` JSON: what a finished run keeps of the entries seen.
+#[napi]
+pub fn run_seen(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: SeenRequest = parse(&request_json, "seen request")?;
+        to_json(&run::seen_after(request.prior, &request.own))
+    })
+}
+
+/// The `CuratorRunProposal[]` JSON by person of a `RunProposalsRequest` JSON: what each person's
+/// own scope is told the run already proposed.
+#[napi]
+pub fn run_proposals(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: RunProposalsRequest = parse(&request_json, "run proposals request")?;
+        let told = request.people.iter().map(|(owner, repos)| {
+            let told = outcome::run_proposals(&request.stored, owner, repos);
+            (owner, told)
+        });
+        to_json(&told.collect::<BTreeMap<_, _>>())
+    })
+}
+
+/// The `PendingSettled` JSON of a `PendingRequest` JSON: which of a scope's insights their open
+/// proposals still answer, and which of those the scope's agent is told of.
+#[napi]
+pub fn settle_pending(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: PendingRequest = parse(&request_json, "pending request")?;
+        to_json(&pending::settle(&request))
+    })
+}
+
+/// A rationale as a brief quotes it: one line, cut short.
+#[napi]
+pub fn excerpt(text: String) -> napi::Result<String> {
+    guarded(|| Ok(outcome::excerpt(&text)))
+}
+
+/// The `Decision[]` JSON of a `DecisionsRequest` JSON: what an ended scope publishes.
+#[napi]
+pub fn curator_decisions(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: DecisionsRequest = parse(&request_json, "decisions request")?;
+        to_json(&outcome::decisions(
+            &request.run,
+            &request.scope,
+            &request.scores,
+        ))
+    })
 }
 
 /// The `DecisionSpec` JSON: the numbers of the Nocturne's decisions a host reads.
@@ -451,6 +397,15 @@ pub fn triage_settle(settle_json: String) -> napi::Result<String> {
     guarded(|| {
         let settle: TriageSettle = parse(&settle_json, "triage settle")?;
         to_json(&decisions::settle_triage(settle))
+    })
+}
+
+/// `ScopeEnd[]` JSON to `CuratorEnd` JSON: how a run ends once its Curator's scopes have.
+#[napi]
+pub fn curator_end(scopes_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let scopes: Vec<outcome::ScopeEnd> = parse(&scopes_json, "scopes")?;
+        to_json(&outcome::curator_end(&scopes))
     })
 }
 
@@ -498,98 +453,14 @@ pub fn sink_path(raw: String, personal: bool) -> Option<String> {
     }
 }
 
-/// An empty `SinkLedger` JSON, for the first draft of a batch.
+/// One step of a Curator tool call: `ToolRequest` JSON to `ToolStep` JSON, the answer with the
+/// receipt to keep, or the facts to find and ask again with. `team_people` is
+/// `Thresholds::team_people`: the hosted team floor.
 #[napi]
-pub fn sink_ledger_new() -> napi::Result<String> {
-    guarded(|| to_json(&SinkLedger::default()))
-}
-
-/// `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON: a file target's
-/// `resolved`, a handoff target's `resolved_scope`, or the abstention.
-#[napi]
-pub fn sink_resolve(input_json: String) -> napi::Result<String> {
+pub fn curator_tool(request_json: String, team_people: u32) -> napi::Result<String> {
     guarded(|| {
-        let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
-        let floor = TeamFloor::hosted(input.team_people);
-        let outcome = match &input.target {
-            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
-                match nocturne_core::sink::resolve_scope(
-                    &input.target,
-                    &input.citations,
-                    &input.context,
-                    floor,
-                ) {
-                    Ok(resolved) => SinkResolveOutcome::ResolvedScope(Box::new(resolved)),
-                    Err(abstain) => SinkResolveOutcome::Abstain(abstain),
-                }
-            }
-            TargetRef::RepoFile { .. }
-            | TargetRef::RepoSkill { .. }
-            | TargetRef::PersonalSettings { .. }
-            | TargetRef::PersonalSkill { .. }
-            | TargetRef::PersonalRule { .. } => match nocturne_core::sink::resolve(
-                &input.target,
-                &input.citations,
-                &input.ledger,
-                &input.context,
-                floor,
-            ) {
-                Ok(resolved) => SinkResolveOutcome::Resolved(Box::new(resolved)),
-                Err(abstain) => SinkResolveOutcome::Abstain(abstain),
-            },
-        };
-        to_json(&outcome)
-    })
-}
-
-/// `submit_proposal`: `SinkSubmitRequest` JSON to `SinkSubmitAnswer` JSON, the routed draft
-/// with the ledger that now holds its edits, or the rejection with the ledger unchanged.
-/// Fingerprints are SHA-256.
-#[napi]
-pub fn sink_submit(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let mut input: SinkSubmitRequest = parse(&input_json, "sink submit input")?;
-        let floor = TeamFloor::hosted(input.team_people);
-        let routed = match &input.receipt {
-            SinkReceipt::File {
-                resolved,
-                additional,
-            } => nocturne_core::sink::submit(
-                &input.draft,
-                resolved,
-                additional,
-                &mut input.ledger,
-                &input.context,
-                floor,
-            ),
-            SinkReceipt::Scope(resolved) => {
-                nocturne_core::sink::submit_handoff(&input.draft, resolved, &input.context, floor)
-            }
-        };
-        let (outcome, later_edit) = match routed {
-            // Edits the fit accepted always locate their anchors; were one not to, its lines
-            // would be unknown, which blames nothing.
-            Ok(routed) => {
-                let plan = later_edit::plan(&routed, &input.context).ok().flatten();
-                (SinkSubmitOutcome::Routed(Box::new(routed)), plan)
-            }
-            Err(rejected) => (SinkSubmitOutcome::Rejected(rejected), None),
-        };
-        to_json(&SinkSubmitAnswer {
-            outcome,
-            ledger: input.ledger,
-            later_edit,
-        })
-    })
-}
-
-/// `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
-/// blame said of a routed draft's `later_edit` lines.
-#[napi]
-pub fn later_edit_check(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: BlameCheck = parse(&input_json, "later edit check input")?;
-        to_json(&later_edit::check(&input).err())
+        let request: ToolRequest = parse(&request_json, "curator tool request")?;
+        to_json(&host_tools::step(&request, TeamFloor::hosted(team_people)))
     })
 }
 
@@ -600,40 +471,6 @@ pub fn checkout_index(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: CheckoutIndexRequest = parse(&input_json, "checkout index input")?;
         to_json(&nocturne_core::checkout::index(input.repo, &input.files))
-    })
-}
-
-/// The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
-/// `CheckoutBasePathRequest` JSON to its `RepoPath` JSON, or `null`.
-#[napi]
-pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: CheckoutBasePathRequest = parse(&input_json, "checkout base path input")?;
-        to_json(&nocturne_core::checkout::base_path(
-            &input.checkout,
-            &input.target,
-        ))
-    })
-}
-
-/// The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
-/// normalized as the sink compares them: `Lookup[]` JSON, `pattern` for `git grep -E`.
-#[napi]
-pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
-        to_json(&nocturne_core::checkout::lookups(&grounding))
-    })
-}
-
-/// The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
-/// `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
-/// evidence root. Deterministic: the same input renders the same bytes.
-#[napi]
-pub fn evidence_files(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: EvidenceInput = parse(&input_json, "evidence input")?;
-        to_json(&nocturne_core::evidence::evidence(input))
     })
 }
 

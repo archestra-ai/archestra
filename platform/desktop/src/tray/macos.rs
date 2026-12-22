@@ -551,7 +551,8 @@ fn take_message(message: Message) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
 /// after each check keeps `archestra` in the background, the updater,
 /// running and starts again from a program that an update installed
 /// meanwhile ([`super::follow_updates`]). The badge
@@ -561,10 +562,12 @@ fn take_message(message: Message) {
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
@@ -609,10 +612,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            let home = shared.home.clone();
-            match super::wait_for_check(&woken, wait, &|| super::found_apps(&home)) {
-                super::Waited::Woken => asked_apps = None,
-                super::Waited::Due | super::Waited::AppsChanged => {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
+                    asked_apps = None;
+                    woke = true;
+                }
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
                 super::Waited::Ended => return,
             }
         }
@@ -859,7 +868,13 @@ fn sync_entries(
             .then(|| menu.itemAtIndex(at))
             .flatten();
         let line = match existing {
-            Some(existing) if same_kind(&existing, entry) => {
+            // A line that gets a picture, or loses its picture, is made
+            // again: an open menu keeps the place of the picture of a line
+            // that lost it, and draws its title after that place.
+            Some(existing)
+                if same_kind(&existing, entry)
+                    && existing.image().is_some() == fresh.image().is_some() =>
+            {
                 copy_line(&fresh, &existing);
                 // A line with a view of its own draws the item again.
                 if let Some(view) = existing.view() {
@@ -894,31 +909,24 @@ fn sync_entries(
 }
 
 /// The line is of the kind of the entry: a separator, a line that opens a
-/// submenu, a switch that leaves the menu open, or another line.
+/// submenu, a line that leaves the menu open, or another line. A line that
+/// leaves the menu open ([`model::stays_open`]) has a view of its own
+/// ([`switch_line`]), as wide as its title needs, with a check mark or
+/// with none: it is of the kind of an entry with the same title and the
+/// same mark. It stays one while a run takes its action.
 fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
     match entry {
         Entry::Separator => item.isSeparatorItem(),
         Entry::Submenu { .. } => item.hasSubmenu(),
-        _ => {
-            !item.isSeparatorItem()
-                && !item.hasSubmenu()
-                && item.view().is_some() == stays_open(entry)
+        _ if item.isSeparatorItem() || item.hasSubmenu() => false,
+        _ if !model::stays_open(entry) => item.view().is_none(),
+        Entry::Item { label, mark, .. } => {
+            item.view().is_some()
+                && switch_line::has_check(item) == matches!(mark, Mark::Check(_))
+                && item.title().to_string() == *label
         }
+        _ => false,
     }
-}
-
-/// A switch whose click leaves the menu open
-/// ([`Action::keeps_menu_open`]): its line has a view of its own
-/// ([`switch_line`]). It stays one while a run greys it.
-fn stays_open(entry: &Entry) -> bool {
-    matches!(
-        entry,
-        Entry::Item {
-            mark: Mark::Check(_),
-            action,
-            ..
-        } if action.as_ref().is_none_or(Action::keeps_menu_open)
-    )
 }
 
 /// The second line of an item, under its label: the subtitle of the item
@@ -1020,8 +1028,9 @@ fn line_of(
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
             }
-            if stays_open(entry) {
-                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item)));
+            if model::stays_open(entry) {
+                let check = matches!(mark, Mark::Check(_));
+                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item, check)));
             }
             item
         }

@@ -7,6 +7,7 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use nocturne_core::outcome::{CuratorEnd, curator_end};
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::Artifacts;
@@ -258,19 +259,20 @@ pub fn run_end(
         Ok(run) => {
             let c = &run.counts;
             let n = |v: usize| Some(i64::try_from(v).unwrap_or(i64::MAX));
-            let (status, error) = match curator_notice(&run.scopes) {
-                CuratorNotice::None => (RunStatus::Done, None),
-                CuratorNotice::Some(notice) => (RunStatus::Done, Some(notice)),
-                CuratorNotice::Failed(why) => (RunStatus::Failed, Some(why)),
+            let scopes: Vec<_> = run.scopes.iter().map(ScopeOutcome::end).collect();
+            let (status, error) = match curator_end(&scopes) {
+                CuratorEnd::Done { notice } => (RunStatus::Done, notice),
+                CuratorEnd::Failed { error } => (RunStatus::Failed, Some(error)),
             };
             RunEnd {
-                status,
                 error,
                 sessions_succeeded: n(c.records),
                 sessions_skipped: n(c.skipped_private + c.pieces_too_short),
                 sessions_failed: n(c.miner_failures),
                 stage_tokens: None,
                 cost_usd: None,
+                seen: (status == RunStatus::Done).then(|| run.seen.clone()),
+                status,
             }
         }
         Err(RunError::Stopped) => RunEnd::failed(STOPPED),
@@ -279,37 +281,6 @@ pub fn run_end(
     end.stage_tokens = Some(stage_tokens(stages));
     end.cost_usd = run_cost(stages, decisions);
     end
-}
-
-enum CuratorNotice {
-    None,
-    /// Some scopes finished: the run is done and keeps a note of the rest.
-    Some(String),
-    /// No scope finished and one failed: the run failed.
-    Failed(String),
-}
-
-/// What the run says of scopes the curator could not finish, as the cloud says it.
-fn curator_notice(scopes: &[ScopeOutcome]) -> CuratorNotice {
-    let failed: Vec<&str> = scopes.iter().filter_map(|s| s.failure.as_deref()).collect();
-    if failed.is_empty() {
-        return CuratorNotice::None;
-    }
-    let mut why: Vec<&str> = Vec::new();
-    for reason in failed.iter().copied() {
-        if !why.contains(&reason) {
-            why.push(reason);
-        }
-    }
-    let why = why.join("; ");
-    match failed.len() == scopes.len() {
-        true => CuratorNotice::Failed(format!("The curator could not finish: {why}")),
-        false => CuratorNotice::Some(format!(
-            "The curator could not finish {} of {} parts: {why}",
-            failed.len(),
-            scopes.len()
-        )),
-    }
 }
 
 /// `{"miner": {"input": n, "output": n}, ...}`, as the cloud keeps a run's tokens.
@@ -433,37 +404,6 @@ mod tests {
             checkout_of(&file, &[], "github.com/acme/demo"),
             None,
             "gone since"
-        );
-    }
-
-    fn scope(name: &str, failure: Option<&str>) -> ScopeOutcome {
-        ScopeOutcome {
-            scope: name.to_owned(),
-            insights: Vec::new(),
-            failure: failure.map(str::to_owned),
-            skipped: Vec::new(),
-            carried: Vec::new(),
-            log: Default::default(),
-        }
-    }
-
-    #[test]
-    fn a_run_says_which_scopes_the_curator_could_not_finish() {
-        assert!(matches!(curator_notice(&[]), CuratorNotice::None));
-        assert!(matches!(
-            curator_notice(&[scope("personal", None)]),
-            CuratorNotice::None
-        ));
-        let some = curator_notice(&[scope("repo:a", Some("no socket")), scope("personal", None)]);
-        assert!(
-            matches!(&some, CuratorNotice::Some(n) if n == "The curator could not finish 1 of 2 parts: no socket")
-        );
-        let all = curator_notice(&[
-            scope("repo:a", Some("no socket")),
-            scope("repo:b", Some("no socket")),
-        ]);
-        assert!(
-            matches!(&all, CuratorNotice::Failed(n) if n == "The curator could not finish: no socket")
         );
     }
 

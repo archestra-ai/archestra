@@ -13,25 +13,32 @@ export declare function applyEdits(inputJson: string): string
 export declare function canonicalRepo(inputJson: string): string
 
 /**
- * The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
- * `CheckoutBasePathRequest` JSON to its `RepoPath` JSON, or `null`.
- */
-export declare function checkoutBasePath(inputJson: string): string
-
-/**
  * `CheckoutIndexRequest` JSON to `CheckoutIndex` JSON: the scope's checkout index from its
  * tracked files.
  */
 export declare function checkoutIndex(inputJson: string): string
 
-/**
- * `CorpusRequest` JSON to `CorpusAnswer[]` JSON: the corpus of the window, one answer per
- * query, in order.
- */
-export declare function corpusEvaluate(inputJson: string): string
-
 /** The system prompt `nocturne-curator-agent` gets for a scope: `"repo"` or `"personal"`. */
 export declare function curatorAgentSystemPrompt(scope: string): string
+
+/** The `Decision[]` JSON of a `DecisionsRequest` JSON: what an ended scope publishes. */
+export declare function curatorDecisions(requestJson: string): string
+
+/** `ScopeEnd[]` JSON to `CuratorEnd` JSON: how a run ends once its Curator's scopes have. */
+export declare function curatorEnd(scopesJson: string): string
+
+/**
+ * The `Plan` JSON of a `PlanRequest` JSON: the scopes the Curator goes through, pinned.
+ * `team_people` is `Thresholds::team_people`: the hosted team floor.
+ */
+export declare function curatorPlan(requestJson: string, teamPeople: number): string
+
+/**
+ * One step of a Curator tool call: `ToolRequest` JSON to `ToolStep` JSON, the answer with the
+ * receipt to keep, or the facts to find and ask again with. `team_people` is
+ * `Thresholds::team_people`: the hosted team floor.
+ */
+export declare function curatorTool(requestJson: string, teamPeople: number): string
 
 /** The `DecisionSpec` JSON: the numbers of the Nocturne's decisions a host reads. */
 export declare function decisionSpec(): string
@@ -39,68 +46,18 @@ export declare function decisionSpec(): string
 /** The `Thresholds` JSON of the pipeline's own numbers. */
 export declare function defaultThresholds(): string
 
-/** The `Eligibility` JSON of an `EligibilityRequest` JSON. */
-export declare function eligibility(inputJson: string, configJson?: string | undefined | null): string
-
-/**
- * The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
- * `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
- * evidence root. Deterministic: the same input renders the same bytes.
- */
-export declare function evidenceFiles(inputJson: string): string
+/** A rationale as a brief quotes it: one line, cut short. */
+export declare function excerpt(text: string): string
 
 /** A frozen target's hash: the SHA-256 of `text`, lowercase hex (not JSON). */
 export declare function frozenTargetHash(text: string): string
 
 /**
- * The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
- * normalized as the sink compares them: `Lookup[]` JSON, `pattern` for `git grep -E`.
+ * The Miner's `asked`th answer to the prompt of `part_json` of `session_json` as `MinerAnswer`
+ * JSON: `"ask_again"`, or settled as `{ "record": Record }` or `{ "skip": reason }`. A fresh review of a piece that had a record passes that
+ * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
  */
-export declare function groundingLookups(groundingJson: string): string
-
-/** The `GrouperState` JSON after the answer to one call. */
-export declare function grouperApply(stateJson: string, callId: string, answer: string): string
-
-/**
- * The validated `ConsolidateMerge[]` JSON parsed from the model's answer to
- * `grouper_consolidate_call`.
- */
-export declare function grouperConsolidateApply(insightsJson: string, answer: string): string
-
-/**
- * The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
- * nothing can be consolidated.
- */
-export declare function grouperConsolidateCall(insightsJson: string): string
-
-/** The `GrouperLaneOutput` JSON of a lane that is done. */
-export declare function grouperFinish(stateJson: string): string
-
-/** The Grouper's next `Call` JSON, or `null` when it is done. */
-export declare function grouperNextCall(stateJson: string): string
-
-/** A `GrouperState` JSON for one lane from a `GrouperLaneInput` JSON. */
-export declare function grouperStart(inputJson: string): string
-
-/**
- * `LanesRequest` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
- * the texts to embed when a repository's pool does not fit one call. On the final pass,
- * `vectors` holds the values of the request's packed vectors, end to end.
- */
-export declare function lanesPlan(inputJson: string, vectors?: Float32Array | undefined | null): string
-
-/**
- * The run's `GroupedInsight[]` JSON from the `LanePlan` JSON and every lane's
- * `GrouperLaneOutput` (from `grouperFinish`): a problem stays in the first lane's insight by
- * lane id. Insights of no lane are left out: they are unchanged.
- */
-export declare function lanesReconcile(planJson: string, outputsJson: string, thresholdsJson?: string | undefined | null): string
-
-/**
- * `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
- * blame said of a routed draft's `later_edit` lines.
- */
-export declare function laterEditCheck(inputJson: string): string
+export declare function minerAnswer(asked: number, answer: string, sessionJson: string, partJson: string, prevRecordJson?: string | undefined | null, idFloorJson?: string | undefined | null): string
 
 /**
  * The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
@@ -122,18 +79,14 @@ export declare function minerPrompt(sessionJson: string, partJson: string, prevR
  */
 export declare function minerVersion(): string
 
+/** The `EntryNames` JSON of an `EntryNaming` JSON: the ids of a re-mined record's entries. */
+export declare function nameEntries(namingJson: string): string
+
 /**
  * `AnswersRequest` JSON to `AnswersOutcome` JSON: a decision model's answers, read against
  * the questions asked into typed answers, or why they are malformed.
  */
 export declare function parseDecisionAnswers(requestJson: string): string
-
-/**
- * The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
- * or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
- * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
- */
-export declare function parseMinerAnswer(answer: string, sessionJson: string, partJson: string, prevRecordJson?: string | undefined | null, idFloorJson?: string | undefined | null): string
 
 /** The `PersonAlias` JSON of a user id: how others read the person. */
 export declare function personAlias(userId: string): string
@@ -142,22 +95,44 @@ export declare function personAlias(userId: string): string
 export declare function pipelineVersion(): string
 
 /**
- * The `Session[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
- * line-by-line and cut at its compactions without materializing the uncompressed JSONL.
+ * The `SessionPiece[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
+ * line-by-line without materializing the uncompressed JSONL and cut at its compactions: each
+ * piece is a session of its own, the first with the session's id, piece `n` after it with
+ * `<id>-c<n>`.
  */
 export declare function readClaudeCodeGzipPieces(id: string, gzip: Buffer, maxUncompressedBytes?: number | undefined | null): string
 
-/**
- * The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
- * are left out.
- */
-export declare function readClaudeCodeSession(id: string, file: Buffer): string
-
-/** The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON. */
-export declare function recordEntries(recordJson: string, originJson: string): string
-
 /** The positions of a `ReviewKey[]` JSON in the review order the proposals are listed in. */
 export declare function reviewOrder(keysJson: string): Array<number>
+
+/**
+ * One step of a run: what the host did (`Event` JSON), on the `Run` JSON it holds and the
+ * memo of the step before, both left out at the attempt's start. With an `embedded` event,
+ * `vectors` holds the values of its items, end to end.
+ */
+export declare function runAdvance(eventJson: string, runJson?: string | undefined | null, memoJson?: string | undefined | null, vectors?: Float32Array | undefined | null): RunStep
+
+/**
+ * The `CuratorRunProposal[]` JSON by person of a `RunProposalsRequest` JSON: what each person's
+ * own scope is told the run already proposed.
+ */
+export declare function runProposals(requestJson: string): string
+
+/** The `string[]` JSON of a `SeenRequest` JSON: what a finished run keeps of the entries seen. */
+export declare function runSeen(requestJson: string): string
+
+/**
+ * A run after one step, each part as JSON: the `Run` to save at a checkpoint (none before the
+ * first), the attempt's memo to pass to the next step, and the `Command[]` to carry out.
+ */
+export interface RunStep {
+  run?: string
+  memo: string
+  commands: string
+}
+
+/** The `ScopeEvidence` JSON of a `ScopeEvidenceRequest` JSON: the files the scope's agent reads. */
+export declare function scopeEvidence(requestJson: string): string
 
 /** `ScoreAskRequest` JSON to `ScoreAsk` JSON: the call that scores a routed proposal. */
 export declare function scoreAsk(requestJson: string): string
@@ -166,13 +141,10 @@ export declare function scoreAsk(requestJson: string): string
 export declare function scoreSettle(settleJson: string): string
 
 /**
- * The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
- * its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.
+ * The `PendingSettled` JSON of a `PendingRequest` JSON: which of a scope's insights their open
+ * proposals still answer, and which of those the scope's agent is told of.
  */
-export declare function sessionPieces(sessionJson: string): string
-
-/** An empty `SinkLedger` JSON, for the first draft of a batch. */
-export declare function sinkLedgerNew(): string
+export declare function settlePending(requestJson: string): string
 
 /**
  * `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a
@@ -180,18 +152,8 @@ export declare function sinkLedgerNew(): string
  */
 export declare function sinkPath(raw: string, personal: boolean): string | null
 
-/**
- * `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON: a file target's
- * `resolved`, a handoff target's `resolved_scope`, or the abstention.
- */
-export declare function sinkResolve(inputJson: string): string
-
-/**
- * `submit_proposal`: `SinkSubmitRequest` JSON to `SinkSubmitAnswer` JSON, the routed draft
- * with the ledger that now holds its edits, or the rejection with the ledger unchanged.
- * Fingerprints are SHA-256.
- */
-export declare function sinkSubmit(inputJson: string): string
+/** What still stands of a restored scope's `ScopeFeedback` JSON, given every `Label` JSON. */
+export declare function standingFeedback(labelsJson: string, heldJson: string): string
 
 /**
  * `TriageRequest` JSON to `TriagePlan` JSON: the piece's triage when it needs no call, else
@@ -201,6 +163,3 @@ export declare function triagePlan(requestJson: string): string
 
 /** `TriageSettle` JSON to `PieceTriage` JSON: what a planned triage call decides. */
 export declare function triageSettle(settleJson: string): string
-
-/** `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`. */
-export declare function weigh(inputsJson: string, configJson?: string | undefined | null): string

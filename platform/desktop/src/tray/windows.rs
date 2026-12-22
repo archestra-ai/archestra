@@ -425,7 +425,8 @@ fn listen(mut listener: Listener, inbox: Sender<Message>, window: Window) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
 /// after each check keeps `archestra` in the background, the updater,
 /// running and starts again from a program that an update installed
 /// meanwhile ([`super::follow_updates`]). The badge
@@ -435,10 +436,12 @@ fn listen(mut listener: Listener, inbox: Sender<Message>, window: Window) {
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
@@ -483,10 +486,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            let home = shared.home.clone();
-            match super::wait_for_check(&woken, wait, &|| super::found_apps(&home)) {
-                super::Waited::Woken => asked_apps = None,
-                super::Waited::Due | super::Waited::AppsChanged => {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
+                    asked_apps = None;
+                    woke = true;
+                }
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
                 super::Waited::Ended => return,
             }
         }
@@ -718,7 +727,7 @@ fn take_messages() {
 /// Builds the menu from the state, shows it at the pointer, and does what
 /// the person picked. A menu whose lines changed while it was open opens
 /// again at the same point, and so does one whose switch turned with a
-/// click that [`open_menu`] did not take ([`Action::keeps_menu_open`]).
+/// click that [`open_menu`] did not take ([`Action::turns_mark`]).
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -729,7 +738,7 @@ fn show_menu(window: HWND) {
     let picked = loop {
         let entries = menu_entries(&shared);
         match popup(window, entries, at) {
-            open_menu::Closed::Picked(action, point) if action.keeps_menu_open() => {
+            open_menu::Closed::Picked(action, point) if action.turns_mark() => {
                 // The open menu shows the end of the run.
                 work(Arc::clone(&shared), move |seams| {
                     actions::perform(&action, seams)
@@ -753,8 +762,8 @@ fn show_menu(window: HWND) {
     }
 }
 
-/// A switch of the open menu turned ([`open_menu`]): its run starts, and
-/// the menu stays open.
+/// A switch of the open menu turned, or a host got its click
+/// ([`open_menu`]): its run starts, and the menu stays open.
 fn turned(action: Action) {
     if let Some(shared) = with_shared(Arc::clone) {
         work(shared, move |seams| actions::perform(&action, seams));
@@ -957,8 +966,9 @@ fn build_menu(
                 // A line with no action is greyed ("Log out" during a
                 // run), but not one with a sign (a host during a run):
                 // Windows 11 draws the bitmap of a greyed line in grey, and
-                // the sign is its colour. With no id, a click on it closes
-                // the menu and does nothing.
+                // the sign is its colour. A click on a line with no action
+                // closes the menu and does nothing, but for a line that
+                // leaves the menu open.
                 let greyed = if model::draws_disabled(action.as_ref(), *icon) {
                     MF_GRAYED
                 } else {
@@ -967,6 +977,11 @@ fn build_menu(
                 append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                // A switch, or a host: the open menu takes the click on
+                // it, and stays open ([`open_menu`]).
+                if model::stays_open(entry) {
+                    open_menu::keep_last(menu);
                 }
                 // A Windows menu draws no second line under an item: it is
                 // a greyed line of its own.

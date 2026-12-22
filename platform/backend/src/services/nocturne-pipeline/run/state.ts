@@ -17,28 +17,11 @@ import type { CuratorProgress } from "../stages/curate/progress";
  */
 export const STATE_VERSION = 9;
 
-/** A record entry the run read: its record, its id there, and its content hash. */
-export type EntryRef = z.infer<typeof EntryRefSchema>;
-
 /** A core entry, with the prompts it comes from: the host's, the core never reads them. */
 export type RunEntry = Wire.Entry & { prompt_hashes?: NocturnePromptHash[] };
 
-/** An active insight of an earlier run, by the run's entry ids. */
-export type StoredInsight = Omit<Wire.LaneInsight, "id">;
-
 /** An insight the Curator reads. */
-export type RunInsight = Wire.LaneInsight & {
-  existing: boolean;
-  /** Entries this run put in it: all an earlier insight gets stored. */
-  added: string[];
-  /** This run rewrote its description and quotes. */
-  revised: boolean;
-};
-
-/** One lane of the Grouper: its core state, then its output. */
-export type LaneProgress =
-  | { state: string }
-  | { output: Wire.GrouperLaneOutput };
+export type RunInsight = Wire.RunInsight;
 
 export type GrouperStage = z.infer<typeof GrouperStageSchema>;
 export type CuratorStage = z.infer<typeof CuratorStageSchema>;
@@ -63,17 +46,9 @@ export function parseRunState(saved: unknown): RunState {
   return parsed.data;
 }
 
-/** A link's key: a record entry as insights name it. */
-export function linkKey(ref: { recordId: string; entryId: string }): string {
-  return `${ref.recordId}:${ref.entryId}`;
-}
-
-export function seenKey(ref: EntryRef): string {
-  return `${ref.recordId}:${ref.entryId}:${ref.contentHash}`;
-}
-
 // === internal ===
 
+/** A record entry the run read: its record, its id there, and its content hash. */
 const EntryRefSchema = z.object({
   recordId: z.string(),
   entryId: z.string(),
@@ -96,9 +71,9 @@ const JobBaseSchema = z.object({
 
 const GrouperStageSchema = JobBaseSchema.extend({
   stage: z.literal("grouper"),
-  insights: z.record(z.string(), z.custom<StoredInsight>()),
+  insights: z.record(z.string(), z.custom<Wire.StoredInsight>()),
   plan: z.custom<Wire.LanePlan>(),
-  lanes: z.record(z.string(), z.custom<LaneProgress>()),
+  lanes: z.record(z.string(), z.custom<Wire.LaneProgress>()),
 });
 
 const CuratorStageSchema = JobBaseSchema.extend({

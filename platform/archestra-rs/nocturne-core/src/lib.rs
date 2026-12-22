@@ -3,13 +3,13 @@
 //! this crate builds the prompts and applies the answers.
 //!
 //! 1. Miner: `plan_review` of a `Session` from its last `MinerCheckpoint`, a `miner_prompt` for
-//!    the part, `parse_miner_answer` into the session's `Record`.
+//!    the part, `miner_answer` into the session's `Record`.
 //! 2. Grouper: `lanes::plan_lanes` splits the run into lanes that each fit one call; a
 //!    `GrouperState` per lane puts its unseen `Entry`s into insights; `grouper::merge`
 //!    reconciles the lanes.
-//! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose proposals go through
-//!    `sink`; `checkout` indexes the scope's repository for it, and `evidence` renders the
-//!    insights' evidence files it reads.
+//! 3. Curator: `plan` weighs the insights and pins a scope for each repository and person; an
+//!    agent per scope (`curator_agent_system_prompt`) reads the files `evidence` renders, and
+//!    `host_tools` answers its tools through `sink`; `outcome` is what the run then publishes.
 //!
 //! The states serialize to JSON, so the host can keep them between calls.
 
@@ -28,12 +28,18 @@ pub mod corpus;
 pub mod decisions;
 pub mod eligibility;
 pub mod evidence;
+pub mod feedback;
 pub mod fit;
 pub mod grouper;
+pub mod host_tools;
 pub mod lanes;
 pub mod later_edit;
+pub mod outcome;
 pub mod partition;
+pub mod pending;
 pub mod person;
+pub mod plan;
+pub mod run;
 pub mod sink;
 pub mod weight;
 
@@ -42,13 +48,14 @@ pub use evidence::{InsightKind, InsightQuote};
 pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
-    MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Problem, PromptLabels, Record,
-    SkipReason, Task, TriagePolicy, miner_prompt, parse_miner_answer, plan_review,
+    EntryNames, EntryNaming, HashedEntry, MinerAnswer, MinerCheckpoint, MinerOutcome, MinerPlan,
+    NextIds, Part, Problem, PromptLabels, Record, SkipReason, Task, TriagePolicy, miner_answer,
+    miner_prompt, name_entries, plan_review,
 };
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
-pub use session::{Compaction, Event, Role, Session, SessionReadError};
+pub use session::{Compaction, Event, PieceMeta, Role, Session, SessionReadError};
 
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +101,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "ba538821cf4d";
+pub const PIPELINE_VERSION: &str = "55926ceb869c";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -123,6 +130,15 @@ pub enum NocturneError {
 }
 
 impl NocturneError {
+    /// The error's code, as a host names it.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoJson(_) => "ARCHESTRA_NOCTURNE_NO_JSON",
+            Self::UnknownCall(_) => "ARCHESTRA_NOCTURNE_UNKNOWN_CALL",
+            Self::NotFinished => "ARCHESTRA_NOCTURNE_NOT_FINISHED",
+        }
+    }
+
     fn no_json(answer: &str) -> Self {
         Self::NoJson(text::head(answer, 200).to_owned())
     }

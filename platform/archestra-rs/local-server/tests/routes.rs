@@ -82,7 +82,7 @@ async fn every_route_answers_from_a_fake_run() {
         .ok(&format!("/api/nocturne/insights?runId={run_id}"))
         .await;
     assert_eq!(insights.as_array().unwrap().len(), 2, "{insights}");
-    // The one the personal scope routes: the same answer on every run.
+    // The one routed to the person's own setup: the same answer on every run.
     let insight_id = insights
         .as_array()
         .unwrap()
@@ -253,20 +253,16 @@ async fn every_route_answers_from_a_fake_run() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Trajectories: one per curator scope, with its turns and host results.
+    // Trajectories: one of the repository's scope, with its turns and host results.
     let trajectories = client
         .ok(&format!("/api/nocturne/runs/{run_id}/trajectories"))
         .await;
-    assert_eq!(trajectories.as_array().unwrap().len(), 2, "{trajectories}");
-    let trajectory_id = trajectories
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["scopeKey"] == "personal:me")
-        .unwrap_or_else(|| panic!("no personal trajectory in {trajectories}"))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert_eq!(trajectories.as_array().unwrap().len(), 1, "{trajectories}");
+    assert_eq!(
+        trajectories[0]["scopeKey"],
+        "repo:github.com/acme/nocturne-demo"
+    );
+    let trajectory_id = trajectories[0]["id"].as_str().unwrap().to_owned();
     kept.add("run-trajectories", trajectories);
     // What the run found, as the page shows it while a run goes: the problems of both
     // records, both insights, both proposals.
@@ -289,17 +285,19 @@ async fn every_route_answers_from_a_fake_run() {
         .get("/api/nocturne/runs/00000000-0000-0000-0000-000000000000/discoveries")
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let trajectory = client
+    let mut trajectory = client
         .ok(&format!("/api/nocturne/trajectories/{trajectory_id}"))
         .await;
     let turns = trajectory["turns"].as_array().unwrap();
-    assert_eq!(turns.len(), 3, "{trajectory}");
+    assert_eq!(turns.len(), 5, "{trajectory}");
     assert_eq!(turns[0]["output"]["kind"], "answered");
     assert!(
         turns
             .iter()
             .any(|t| !t["hostResults"].as_array().unwrap().is_empty())
     );
+    // The turns for the second change are like those for the first.
+    trajectory["turns"].as_array_mut().unwrap().drain(2..4);
     kept.add("trajectory", trajectory);
 
     // Deleting a record withdraws its session from later runs.

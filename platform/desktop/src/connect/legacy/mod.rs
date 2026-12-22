@@ -51,6 +51,33 @@ pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<Lega
     }
 }
 
+/// What an installer left of an app that [`find`] has no list for, and
+/// that would keep the app from reading a new setup: a connect of an app
+/// with no receipt takes these entries over with the rest
+/// ([`taken_over`]). No line shows them, and no disconnect takes them out
+/// by themselves.
+fn in_the_way(client_id: &str, env: &Environment) -> Vec<UndoEntry> {
+    match client_id {
+        super::desktop::CLIENT_ID => super::desktop::profile::of_installer(env),
+        _ => Vec::new(),
+    }
+}
+
+/// The entries that a connect of an app with no receipt takes over: the
+/// setup from before receipts as it is now (`listed`: the app shows as set
+/// up by an earlier version), and what an installer left in the way of a
+/// new setup. What the plan does not take over goes once the new setup is
+/// in place.
+pub fn taken_over(client_id: &str, env: &Environment, listed: bool) -> Vec<UndoEntry> {
+    let mut entries = listed
+        .then(|| find(client_id, env))
+        .flatten()
+        .map(|setup| setup.entries)
+        .unwrap_or_default();
+    entries.extend(in_the_way(client_id, env));
+    entries
+}
+
 /// What a version of this program from before left of an installer's setup
 /// when it took the setup over, and that breaks the app: with or without a
 /// receipt, which has no entry for it. A connect, a disconnect, the startup

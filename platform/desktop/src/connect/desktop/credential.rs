@@ -78,10 +78,11 @@ pub(crate) fn apply(
     // whose result could not be kept.
     let before = secret::read(home, &account)
         .map_err(|reason| StepError::Failed(format!("{reason}. {UNCHANGED}")))?;
+    secret::start_run(home, &account);
     let kept = obtain(credential, cx, home, before.as_ref(), &file)?;
 
-    // A rollback leaves what was kept before the run; a disconnect takes
-    // it away.
+    // A rollback keeps again what was kept before the run; a disconnect
+    // takes it away.
     let mut entries = vec![journal_change(
         step,
         Some(Undo::ClaudeDesktopSecret(DesktopSecretEntry {
@@ -98,7 +99,7 @@ pub(crate) fn apply(
     // store is not one of them, and a Desktop that does not close must not
     // cost the person the sign-in to Claude they just made in the browser.
     if before.as_ref() != Some(&kept) {
-        secret::write(home, &account, &kept).map_err(|reason| {
+        secret::replace(home, &account, before.as_ref(), &kept).map_err(|reason| {
             StepError::Failed(format!(
                 "archestra could not keep the credential of the LLM proxy: {reason}"
             ))

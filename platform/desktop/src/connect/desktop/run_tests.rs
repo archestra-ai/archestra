@@ -229,6 +229,60 @@ impl Run {
             .map_err(|error| error.to_string())
     }
 
+    /// A connect as the commands make it for an app with no receipt: with
+    /// what an installer left in the way of the new setup.
+    fn connect_taking_over(&self, plan: &Plan) -> Result<(), String> {
+        let engine = self.engine();
+        let mut session = engine.open(app()).map_err(|error| error.to_string())?;
+        session
+            .connect(
+                plan,
+                &ConnectRequest {
+                    base_url: BASE_URL.to_owned(),
+                    adopted: crate::connect::legacy::taken_over(super::CLIENT_ID, &self.env, true),
+                    ..ConnectRequest::default()
+                },
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// What Archestra's installer for Claude Desktop left with the LLM
+    /// proxy: its profile as the applied one, with the credential in the
+    /// clear, and Desktop in its third-party mode. `applied`: the profile
+    /// that Desktop applies.
+    fn installers_setup(&self, applied: &str) {
+        self.write(
+            "configLibrary/_meta.json",
+            &json!({
+                "appliedId": applied,
+                "entries": [
+                    { "id": MINE, "name": "Mine" },
+                    { "id": PROFILE_ID, "name": "Archestra Desktop" },
+                ],
+            }),
+        );
+        self.write(
+            &format!("configLibrary/{PROFILE_ID}.json"),
+            &json!({
+                "inferenceProvider": "gateway",
+                "inferenceCredentialKind": "static",
+                "inferenceGatewayBaseUrl": "https://archestra.example.com/v1/anthropic/profile-123",
+                "inferenceGatewayApiKey": INSTALLER,
+                "managedMcpServers": [{
+                    "name": "prod_gateway",
+                    "transport": "http",
+                    "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+                    "oauth": { "mode": "dcr" },
+                }],
+            }),
+        );
+        self.write(
+            "claude_desktop_config.json",
+            &json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } }),
+        );
+    }
+
     fn disconnect(&self) {
         let engine = self.engine();
         let mut session = engine.open(app()).expect("open");
@@ -503,6 +557,137 @@ fn the_profile_of_the_installer_is_taken_over_with_its_credential_out_of_the_fil
     );
 }
 
+/// The installer set Desktop up with the LLM proxy, and the setup of now
+/// has none: Desktop must leave the third-party mode, or it would stay on
+/// the installer's profile, with its gateway and its credential, and never
+/// read the local server that this setup writes. The plan has no step for
+/// those places: the connect takes them over as an earlier setup's, and
+/// they go once the new setup is in place.
+#[test]
+fn a_setup_with_no_llm_proxy_takes_desktop_off_the_installers_third_party_mode() {
+    let run = Run::new();
+    run.installers_setup(PROFILE_ID);
+    run.fake.running.store(true, Ordering::SeqCst);
+
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+
+    // No credential is checked, and no sign-in opens: the plan has none.
+    assert!(run.fake.checks.lock().expect("checks").is_empty());
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    let meta = run.json("configLibrary/_meta.json");
+    assert_eq!(meta.get("appliedId"), None);
+    assert_eq!(meta["entries"], json!([{ "id": MINE, "name": "Mine" }]));
+    // The mode goes, and the rest of the file stays.
+    assert_eq!(
+        run.json("claude_desktop_config.json"),
+        json!({ "preferences": { "theme": "dark" } })
+    );
+    assert!(run.nowhere(INSTALLER));
+    assert_eq!(
+        run.standard_json()["mcpServers"]["prod_gateway"],
+        run.local_server()
+    );
+    // Closed once for all of it, and opened again.
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 1);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), 1);
+    // Nothing of the installer's setup waits in the receipt.
+    let receipt = crate::connect::receipt::load(run.home.path(), super::CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    assert!(
+        receipt
+            .undo
+            .iter()
+            .all(|entry| entry.part != Some(crate::connect::plan::Part::Proxy)),
+        "{:?}",
+        receipt.undo
+    );
+
+    // A disconnect does not bring the third-party mode back.
+    run.disconnect();
+    assert_eq!(run.json("configLibrary/_meta.json").get("appliedId"), None);
+    assert_eq!(
+        run.json("claude_desktop_config.json"),
+        json!({ "preferences": { "theme": "dark" } })
+    );
+}
+
+/// A third-party mode with another profile than the setup's is the
+/// person's own: a setup with no LLM proxy leaves it as it is.
+#[test]
+fn a_third_party_mode_of_the_persons_own_stays() {
+    let run = Run::new();
+    run.installers_setup(MINE);
+    let before = run.files();
+
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    let third_party = |files: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+        files
+            .iter()
+            .filter(|(name, _)| name.contains("Claude-3p"))
+            .map(|(name, bytes)| (name.clone(), bytes.clone()))
+            .collect()
+    };
+    assert!(!third_party(&before).is_empty());
+    assert_eq!(third_party(&run.files()), third_party(&before));
+
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
+/// With the LLM proxy, the plan has a step for each place that holds
+/// Desktop in the third-party mode: the setup takes them over, and a
+/// disconnect takes Desktop out of the mode that the installer turned on.
+#[test]
+fn the_installers_third_party_mode_goes_with_the_setup_that_took_it_over() {
+    let run = Run::new();
+    run.installers_setup(PROFILE_ID);
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(INSTALLER.to_owned());
+
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("connect");
+
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        run.json("configLibrary/_meta.json")["appliedId"],
+        PROFILE_ID
+    );
+    assert_eq!(
+        run.json("claude_desktop_config.json")["deploymentMode"],
+        "3p"
+    );
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(profile.get("inferenceGatewayApiKey"), None);
+    assert_eq!(profile["inferenceCredentialKind"], "helper-script");
+    assert!(run.nowhere(INSTALLER));
+
+    run.disconnect();
+    let meta = run.json("configLibrary/_meta.json");
+    assert_eq!(meta.get("appliedId"), None);
+    assert_eq!(meta["entries"], json!([{ "id": MINE, "name": "Mine" }]));
+    assert_eq!(
+        run.json("claude_desktop_config.json"),
+        json!({ "preferences": { "theme": "dark" } })
+    );
+    // The file that the installer made is off the list, and holds nothing
+    // that points at the deployment.
+    let left = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    for gone in [
+        "inferenceProvider",
+        "inferenceGatewayBaseUrl",
+        "inferenceGatewayApiKey",
+        "managedMcpServers",
+    ] {
+        assert_eq!(left.get(gone), None, "{left}");
+    }
+}
+
 #[test]
 fn a_key_the_proxy_refuses_changes_nothing() {
     let run = Run::new();
@@ -540,6 +725,53 @@ fn a_key_the_proxy_refuses_changes_nothing() {
     assert_eq!(run.files(), before);
     // A key of Archestra is the setup's own: it goes with it.
     assert_eq!(run.kept(), None);
+}
+
+/// A new setup brings a new key. Its connect keeps the key before the
+/// first change of a file; when the run then fails, the rollback puts the
+/// files of the setup of before back, and its key with them. Left in the
+/// store, the key of the failed setup, which Archestra revokes, would be
+/// what Claude Desktop sends from then on.
+#[test]
+fn a_run_that_fails_puts_the_key_of_the_setup_of_before_back() {
+    let run = Run::new();
+    let first = plan("virtual-key-windows");
+    let mut second = first.clone();
+    for step in &mut second.steps {
+        match &mut step.action {
+            crate::connect::plan::Action::ClaudeDesktopCredential(credential) => {
+                credential.key = Some("arch_key_of_the_new_setup".to_owned());
+            }
+            // A change of the profile, so that the run closes Desktop.
+            crate::connect::plan::Action::JsonSet(set)
+                if step.id == "claude-desktop.proxy.model-discovery" =>
+            {
+                set.value = json!(false);
+            }
+            _ => {}
+        }
+    }
+    run.fake.accepted.lock().expect("accepted").extend([
+        "arch_virtual_key_value".to_owned(),
+        "arch_key_of_the_new_setup".to_owned(),
+    ]);
+    run.connect(&first).expect("connect");
+    let connected = run.files();
+    let key_of = |run: &Run| run.kept().map(|kept| kept.token);
+    assert_eq!(key_of(&run).as_deref(), Some("arch_virtual_key_value"));
+
+    // The proxy takes the new key, and then Claude Desktop does not quit.
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.fake.stays_open.store(true, Ordering::SeqCst);
+    let failed = run.connect(&second).expect_err("Claude Desktop stays open");
+    assert!(failed.contains("did not quit"), "{failed}");
+    assert_eq!(run.files(), connected);
+    assert_eq!(key_of(&run).as_deref(), Some("arch_virtual_key_value"));
+
+    // A run that goes through keeps the new key.
+    run.fake.stays_open.store(false, Ordering::SeqCst);
+    run.connect(&second).expect("it quits now");
+    assert_eq!(key_of(&run).as_deref(), Some("arch_key_of_the_new_setup"));
 }
 
 /// Claude Desktop that is signed in to Claude.ai reads no connector of a
@@ -751,6 +983,69 @@ fn an_update_leaves_the_allow_rules_that_claude_code_shares() {
         assert!(now.contains(rule), "{rule} went from {now:?}");
     }
     assert!(now.iter().any(|rule| rule.contains("renamed_gateway")));
+}
+
+/// Rules that Claude Desktop's setup shared with Claude Code's are
+/// Desktop's alone once Claude Code left. A newer setup of Desktop that
+/// names other rules takes them out: no receipt would name them any more,
+/// and they would allow the tools of the old name for good.
+#[test]
+fn an_update_takes_out_the_rules_it_shared_once_no_other_setup_keeps_them() {
+    use crate::connect::undo::Undo;
+    let run = Run::new();
+    let before = run.files();
+    let home = run.home.path();
+    let rules = || -> Vec<String> {
+        std::fs::read(home.join(".claude/settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|settings| settings["permissions"]["allow"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rule| rule.as_str().map(str::to_owned))
+            .collect()
+    };
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+    let first = rules();
+    assert!(!first.is_empty());
+
+    // Claude Code has the same rules, as its own. Desktop leaves, comes
+    // back and shares them; then Claude Code leaves.
+    let mut code = crate::connect::receipt::load(home, super::CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    code.client_id = "claude-code".to_owned();
+    code.undo
+        .retain(|entry| matches!(entry.undo, Undo::JsonListItems(_)));
+    code.parts.clear();
+    code.save(home).expect("save");
+    run.disconnect();
+    run.connect(&plan("mcp-only-macos")).expect("connect again");
+    {
+        let engine = run.engine();
+        let code = super::super::apps::find("claude-code")
+            .expect("Claude Code")
+            .spec();
+        let mut session = engine.open(code).expect("open");
+        session.disconnect(None).expect("disconnect");
+    }
+    assert_eq!(rules(), first);
+
+    // The newer setup of Claude Desktop names the gateway otherwise.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/desktop-plans/claude-desktop-mcp-only-macos.json");
+    let renamed = std::fs::read_to_string(path)
+        .expect("fixture")
+        .replace("prod_gateway", "renamed_gateway");
+    run.connect(&Plan::from_json(&renamed).expect("plan"))
+        .expect("the newer setup");
+    let now = rules();
+    assert_eq!(now.len(), first.len(), "{now:?}");
+    assert!(now.iter().all(|rule| rule.contains("renamed_gateway")));
+
+    run.disconnect();
+    assert!(rules().is_empty());
+    assert_eq!(run.files(), before);
 }
 
 /// With no LLM proxy, Desktop has no place for an organization's skills and

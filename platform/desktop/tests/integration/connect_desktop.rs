@@ -89,8 +89,9 @@ fn world() -> (World, Arc<Claude>) {
             .join("Applications/Claude.app/Contents/MacOS"),
     )
     .expect("the Claude app");
-    // The sign-in of the program to the deployment is in a file here, so
-    // Claude Desktop's credential is too: no test writes the system store.
+    // The program is signed in to the deployment. The test program is a
+    // dev build (no team signed it), which keeps its sign-ins and Claude
+    // Desktop's credential in files: no test writes the system store.
     archestra_desktop::grant::sign_in_for_tests(
         &world.computer.home(),
         &world.mock.base_url,
@@ -289,6 +290,74 @@ fn the_llm_proxy_off_for_claude_desktop_alone_moves_its_gateway_to_the_local_ser
     assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
     assert!(!home.join(OWN).exists());
     assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
+}
+
+/// Archestra's installer set Claude Desktop up with the LLM proxy, and the
+/// setup of now has none. `archestra connect` takes Desktop out of the
+/// installer's third-party mode, where it would never read the local
+/// server of the new setup, and takes the installer's credential out of
+/// the profile.
+#[test]
+fn a_connect_with_no_llm_proxy_takes_desktop_off_the_installers_third_party_mode() {
+    const THIRD_PARTY: &str = "Library/Application Support/Claude-3p";
+    const OWN: &str = "Library/Application Support/Claude/claude_desktop_config.json";
+    const ID: &str = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
+    let (world, claude) = world();
+    let plan = std::fs::read_to_string(
+        Path::new(FIXTURES).join("desktop-plans/claude-desktop-mcp-only-macos.json"),
+    )
+    .expect("the plan of the backend")
+    .replace(FIXTURE_ORIGIN, &world.mock.base_url);
+    world.mock.set_plan(
+        "claude-desktop",
+        serde_json::from_str(&plan).expect("plan JSON"),
+    );
+    let folder = world.computer.home().join(THIRD_PARTY);
+    let write = |rel: &str, value: serde_json::Value| {
+        let path = folder.join(rel);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(path, format!("{value:#}\n")).expect("write");
+    };
+    let read = |rel: &str| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(folder.join(rel)).expect("read")).expect("JSON")
+    };
+    write(
+        "configLibrary/_meta.json",
+        json!({ "appliedId": ID, "entries": [{ "id": ID, "name": "Archestra Desktop" }] }),
+    );
+    write(
+        &format!("configLibrary/{ID}.json"),
+        json!({
+            "inferenceProvider": "gateway",
+            "inferenceGatewayBaseUrl": format!("{}/v1/anthropic/profile-123", world.mock.base_url),
+            "inferenceGatewayApiKey": "sk-ant-oat01-of-the-installer",
+        }),
+    );
+    write(
+        "claude_desktop_config.json",
+        json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } }),
+    );
+
+    connect(&world, &claude);
+
+    let meta = read("configLibrary/_meta.json");
+    assert_eq!(meta.get("appliedId"), None, "{meta}");
+    assert_eq!(meta["entries"], json!([]), "{meta}");
+    assert_eq!(
+        read("claude_desktop_config.json"),
+        json!({ "preferences": { "theme": "dark" } })
+    );
+    assert_eq!(
+        read(&format!("configLibrary/{ID}.json")).get("inferenceGatewayApiKey"),
+        None
+    );
+    let own: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(world.computer.home().join(OWN)).expect("Desktop's own file"),
+    )
+    .expect("JSON");
+    assert_eq!(own["mcpServers"]["prod_gateway"]["args"][0], "mcp-gateway");
+    // No sign-in to Claude: the setup has no LLM proxy.
+    assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 0);
 }
 
 /// The last part that connects Claude Desktop to Archestra goes off: the

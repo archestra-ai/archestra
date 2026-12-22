@@ -89,12 +89,41 @@ pub(super) fn check(check: &Check<'_>) -> Checked {
 }
 
 /// What an answer of the LLM proxy says of the credential that was sent.
-/// Only a 401 or a 403 says that the credential is not taken (one that
-/// ended or was never one, or one that its owner took back): the sign-in
-/// then gives a new one. Any other failure says nothing of it.
+/// A 401 says that the credential is not taken (one that ended, or was
+/// never one), and so does a 403 that the provider itself gave (a
+/// subscription that its owner took back): the sign-in then gives a new
+/// one. A 403 of the proxy's own has another reason (an account that is
+/// off, a model that the person may not use): it says nothing of the
+/// credential, like any other failure, and the run ends with its words.
 fn verdict(status: u16, body: &[u8]) -> Checked {
+    let error = || {
+        serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|answer| answer.get("error").cloned())
+    };
     match status {
-        401 | 403 => Checked::Refused,
+        401 => Checked::Refused,
+        403 => {
+            let error = error();
+            let text = |name: &str| {
+                error
+                    .as_ref()
+                    .and_then(|error| error.get(name))
+                    .and_then(Value::as_str)
+            };
+            // The provider's own type: the proxy's errors are `api_...`.
+            if text("type") == Some(PROVIDER_REFUSAL) {
+                return Checked::Refused;
+            }
+            match text("message").map(one_line).filter(|said| !said.is_empty()) {
+                Some(said) => {
+                    Checked::Failed(format!("The LLM proxy refused the check (403): {said}"))
+                }
+                None => Checked::Failed(
+                    "The LLM proxy refused the check (403). Check your access to the proxy and to the model".to_owned(),
+                ),
+            }
+        }
         status if !(200..300).contains(&status) => Checked::Failed(format!(
             "The LLM proxy answered the check with an error ({status}). Check the access to the model, the quota and the routing of the proxy"
         )),
@@ -113,6 +142,24 @@ fn verdict(status: u16, body: &[u8]) -> Checked {
             }
         }
     }
+}
+
+/// The error type of a provider that refuses the credential itself
+/// (Anthropic's 403, which the proxy passes on as it is).
+const PROVIDER_REFUSAL: &str = "permission_error";
+
+/// The longest message of the proxy that a line of the run repeats.
+const SAID_LIMIT: usize = 200;
+
+/// A message of the proxy as one short line, with no control character and
+/// no full stop at its end (the run adds its own).
+fn one_line(message: &str) -> String {
+    let line: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(SAID_LIMIT)
+        .collect();
+    line.trim().trim_end_matches('.').to_owned()
 }
 
 /// The commit that `HEAD` of the Git repository at `clone_url` names, from
@@ -199,7 +246,20 @@ mod tests {
         let message = br#"{"type":"message","content":[{"type":"text","text":"OK"}]}"#;
         assert_eq!(verdict(200, message), Checked::Accepted);
         assert_eq!(verdict(401, b"{}"), Checked::Refused);
-        assert_eq!(verdict(403, br#"{"error":"revoked"}"#), Checked::Refused);
+        // The provider's own refusal, as the proxy passes it on.
+        let revoked = br#"{"type":"error","error":{"type":"permission_error","message":"OAuth token has been revoked."}}"#;
+        assert_eq!(verdict(403, revoked), Checked::Refused);
+        // The proxy's own refusal says nothing of the credential: the run
+        // ends with its words, and opens no sign-in to Claude.
+        let own = br#"{"error":{"type":"api_authorization_error","message":"Your account was deactivated\nin your identity provider."}}"#;
+        assert_eq!(
+            verdict(403, own),
+            Checked::Failed(
+                "The LLM proxy refused the check (403): Your account was deactivated in your identity provider"
+                    .to_owned()
+            )
+        );
+        assert!(matches!(verdict(403, b"not json"), Checked::Failed(_)));
         for status in [400, 404, 429, 500, 502, 529] {
             assert!(
                 matches!(verdict(status, message), Checked::Failed(_)),

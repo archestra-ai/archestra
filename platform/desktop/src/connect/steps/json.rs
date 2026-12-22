@@ -369,11 +369,15 @@ pub(super) fn list_add(
             let mut removed = Vec::new();
             match &current {
                 Some(items) => {
-                    for item in &old_owned {
+                    // Also what the setup shared with the setup of another
+                    // app, once that one is gone: it is this setup's to
+                    // take out, and no receipt would name it any more.
+                    for item in old_owned.iter().chain(&old_borrowed) {
                         // What the plan no longer names goes, but for what
                         // the setup of another app shares: it stays there
                         // as that setup's.
                         if !values.contains(item)
+                            && !removed.iter().any(|gone: &ListItem| &gone.value == item)
                             && !kept_elsewhere(item)
                             && let Some(index) = items.iter().position(|present| present == item)
                         {

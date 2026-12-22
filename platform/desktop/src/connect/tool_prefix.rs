@@ -14,6 +14,11 @@
 //!   name, or a rule that ends with `*` and starts the name.
 //! - When no owned rule keeps an old prefix, the descriptor of the startup
 //!   check records the new prefix, so later launches have nothing to do.
+//! - The setup of another app can keep the same rules for the same gateway
+//!   (Claude Desktop, for its Code sessions). Its receipt follows the move,
+//!   so that a rule stays in the list while one of the setups needs it. A
+//!   new name that such a setup already put there is shared with it, not
+//!   the user's own.
 //!
 //! It runs at a launch, under the app lock taken without waiting: when
 //! another run holds the lock, or an earlier run left its journal, the
@@ -135,6 +140,12 @@ fn sync_locked(
     let owned = union(&entry.added, &entry.borrowed);
     let settings = entry.file.clone();
     let moves = moves(&owned, change);
+    // What the setups of the other apps keep in the same list.
+    let elsewhere: Vec<String> =
+        undo::list_items_of_other_apps(engine.env, id, &settings, &allow_path())
+            .into_iter()
+            .flat_map(|other| other.added.into_iter().chain(other.borrowed))
+            .collect();
     // A launch that died between a write and its rename left a temporary
     // file: the sync keeps no journal for a recovery to find it.
     let folders: Vec<PathBuf> = [
@@ -201,7 +212,30 @@ fn sync_locked(
         .map_err(|error| error.to_string())?;
         match outcome {
             Outcome::Invalid | Outcome::Guarded => return Ok(Synced::Nothing),
-            Outcome::Move { owned, .. } => set_owned(&mut receipt, index, owned),
+            Outcome::Move {
+                owned: new_owned, ..
+            } => {
+                // A rule that moved is no longer the setup's under its old
+                // name. Its new name is the setup's own where the sync put
+                // it into the list, shared where the setup of another app
+                // had put it there, and the user's own otherwise.
+                let moved: Vec<(String, Option<String>)> = moves
+                    .iter()
+                    .filter(|(old, _)| !new_owned.contains(old))
+                    .map(|(old, new)| {
+                        let kept = new_owned.contains(new) || elsewhere.contains(new);
+                        (old.clone(), kept.then(|| new.clone()))
+                    })
+                    .collect();
+                let shared: Vec<String> = moved
+                    .iter()
+                    .filter_map(|(_, new)| new.clone())
+                    .filter(|new| !new_owned.contains(new))
+                    .collect();
+                set_rules(&mut receipt, index, new_owned, unique(shared));
+                receipt.save(home).map_err(|error| error.to_string())?;
+                move_in_other_receipts(engine, id, &settings, &moved);
+            }
         }
     }
 
@@ -419,11 +453,108 @@ fn descriptor_with_prefix(
 /// not move is still kept by the other setup as well, and goes with the
 /// last of the two.
 fn set_owned(receipt: &mut Receipt, index: usize, owned: Vec<String>) {
+    set_rules(receipt, index, owned, Vec::new());
+}
+
+/// [`set_owned`], with the rules that the setup shares with the setup of
+/// another app, which put them into the list under their new name.
+fn set_rules(receipt: &mut Receipt, index: usize, owned: Vec<String>, shared: Vec<String>) {
     if let Some(Undo::JsonListItems(entry)) =
         receipt.undo.get_mut(index).map(|entry| &mut entry.undo)
     {
         entry.added = owned;
-        entry.borrowed.clear();
+        entry.borrowed = shared;
+    }
+}
+
+fn unique(rules: Vec<String>) -> Vec<String> {
+    union(&[], &rules)
+}
+
+/// The receipts of the other apps follow a move: each names the new rule
+/// in place of the old one (`moved`: an old name, and its new name where a
+/// setup keeps it). Without that, the setup that leaves first would take
+/// the rules from the other, whose receipt would name rules that are gone.
+///
+/// Each receipt changes under its app's lock, taken without waiting. An
+/// app that another run holds, or whose earlier run did not finish, is
+/// left as it is: its next connect names its rules anew.
+fn move_in_other_receipts(
+    engine: &Engine<'_>,
+    this: &str,
+    settings: &std::path::Path,
+    moved: &[(String, Option<String>)],
+) {
+    if moved.is_empty() {
+        return;
+    }
+    let home = engine.env.home();
+    let timings = &engine.options.timings;
+    let at = allow_path();
+    let follow = |rules: &mut Vec<String>| {
+        let mut next: Vec<String> = Vec::new();
+        for rule in rules.iter() {
+            let name = match moved.iter().find(|(old, _)| old == rule) {
+                None => Some(rule.clone()),
+                Some((_, new)) => new.clone(),
+            };
+            if let Some(name) = name
+                && !next.contains(&name)
+            {
+                next.push(name);
+            }
+        }
+        let changed = next != *rules;
+        *rules = next;
+        changed
+    };
+    let names_an_old_rule = |receipt: &Receipt| {
+        receipt.undo.iter().any(|entry| {
+            matches!(&entry.undo, Undo::JsonListItems(list)
+                if list.file == settings
+                    && list.at == at
+                    && list
+                        .added
+                        .iter()
+                        .chain(&list.borrowed)
+                        .any(|rule| moved.iter().any(|(old, _)| old == rule)))
+        })
+    };
+    for other in super::apps::APPS.iter().filter(|app| app.id != this) {
+        if !matches!(receipt::load(home, other.id), Ok(Some(receipt)) if names_an_old_rule(&receipt))
+        {
+            continue;
+        }
+        let Ok(lock) = AppLock::acquire(
+            &lock_path(engine.env, other.id),
+            Duration::ZERO,
+            timings.app_lock_stale,
+            timings.app_lock_refresh,
+        ) else {
+            continue;
+        };
+        // Read again under the lock: a run of that app may have ended.
+        if matches!(journal::load(home, other.id), Ok(None))
+            && let Ok(Some(mut receipt)) = receipt::load(home, other.id)
+        {
+            let mut changed = false;
+            for entry in &mut receipt.undo {
+                if let Undo::JsonListItems(list) = &mut entry.undo
+                    && list.file == settings
+                    && list.at == at
+                {
+                    changed |= follow(&mut list.added);
+                    changed |= follow(&mut list.borrowed);
+                    // A rule is the setup's own or shared, not both.
+                    let added = list.added.clone();
+                    list.borrowed.retain(|rule| !added.contains(rule));
+                }
+            }
+            if changed && let Err(error) = receipt.save(home) {
+                tracing::warn!(%error, app = other.id, "the receipt could not follow the new tool prefix");
+            }
+        }
+        drop(lock);
     }
 }
 

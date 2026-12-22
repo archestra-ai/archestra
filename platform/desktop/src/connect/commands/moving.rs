@@ -343,9 +343,7 @@ pub(super) fn reconnect(
         base_url: remote.base_url().to_owned(),
         adopted: match &on_disk {
             Some(_) => Vec::new(),
-            None => legacy::find(id, engine.env)
-                .map(|setup| setup.entries)
-                .unwrap_or_default(),
+            None => legacy::taken_over(id, engine.env, true),
         },
     };
     // With the plan and the lock in hand, and nothing changed yet.

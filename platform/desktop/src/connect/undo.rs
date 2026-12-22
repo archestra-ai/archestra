@@ -816,13 +816,18 @@ pub(crate) fn undo_one(
         Undo::CodexMarketplace(e) => super::codex_marketplace::undo(e, mode, cx),
         Undo::ClaudeDesktopProfile(e) => super::desktop::profile::undo(e, cx, &reverse, journal),
         Undo::ClaudeDesktopSecret(e) => {
-            if mode == Mode::Rollback && e.was_present {
-                return Ok(Undone::default());
-            }
             let home = cx
                 .paths
                 .home()
                 .ok_or_else(|| StepError::Failed("the home folder is not known".to_owned()))?;
+            // The run found a credential there: the setup of before, which
+            // the rollback puts back, gets it again where the run replaced
+            // it (a key of another setup).
+            if mode == Mode::Rollback && e.was_present {
+                return super::desktop::secret::put_back(home, &e.account)
+                    .map(|()| Undone::default())
+                    .map_err(StepError::Failed);
+            }
             // The person's Claude subscription stays for the next connect:
             // only the end of the setup for good removes it
             // ([`super::desktop::secret::forget`]).

@@ -10,7 +10,9 @@
 //! The profile itself is the file `configLibrary/<id>.json`, which the
 //! plan's other steps fill key by key. Archestra's installer used the same
 //! id: a setup it made is taken over, key by key, as other earlier setups
-//! are.
+//! are. What of it holds Claude Desktop in its third-party mode is taken
+//! over by any connect, also one whose plan has no LLM proxy
+//! ([`of_installer`]).
 
 use serde_json::{Value, json};
 
@@ -18,15 +20,107 @@ use super::{LIBRARY, desktop_dir};
 use crate::connect::edit::{self, JsonChange, StepError};
 use crate::connect::files::{self, bytes_hash};
 use crate::connect::journal::JournalEntry;
-use crate::connect::json_text::Document;
-use crate::connect::plan::{DesktopProfile, Step};
+use crate::connect::json_text::{Document, value_hash};
+use crate::connect::paths::{Base, Environment};
+use crate::connect::plan::{DesktopCredential, DesktopProfile, Part, Step};
 use crate::connect::steps::{Record, StepCx, journal_change};
 use crate::connect::undo::{
-    DesktopProfileEntry, FilePrior, FileUndo, Target, Undo, UndoCx, UndoEntry, Undone, lock_for,
+    DesktopProfileEntry, FilePrior, FileUndo, JsonKey, Prior, Target, Undo, UndoCx, UndoEntry,
+    Undone, lock_for,
 };
 
 const ENTRIES: &str = "entries";
 const APPLIED: &str = "appliedId";
+
+/// The id of the setup's profile, the same on every computer: the one a
+/// plan names, and the one Archestra's installer for Claude Desktop used
+/// (`CLAUDE_DESKTOP_PROFILE_ID` of the deployment).
+pub(crate) const PROFILE_ID: &str = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
+
+/// Claude Desktop's own settings in its third-party folder, and the key
+/// that turns the third-party mode on.
+const APP_CONFIG: &str = "claude_desktop_config.json";
+const MODE: &str = "deploymentMode";
+const THIRD_PARTY: &str = "3p";
+
+/// The ids of the plan's steps that write the same places.
+const PROFILE_STEP: &str = "claude-desktop.profile";
+const MODE_STEP: &str = "claude-desktop.proxy.mode";
+const KEY_STEP: &str = "claude-desktop.proxy.stale-key";
+
+/// What Archestra's installer for Claude Desktop left that holds Desktop
+/// in its third-party mode, as the entries of a setup from before
+/// receipts: the setup's profile as the applied one, the mode, and the
+/// credential that the installer wrote into the profile in the clear.
+///
+/// A connect of an app with no receipt takes them over. A plan with the
+/// LLM proxy has a step for each place. A plan without it has none: the
+/// entries then go once the new setup is in place, or Desktop would stay
+/// on the installer's profile, send its credential, and never read the
+/// local server that such a plan writes.
+///
+/// Empty: the installer's profile is not the applied one. A third-party
+/// mode with another profile is the person's own.
+pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
+    let dir = env.resolve(Base::ClaudeDesktopDir);
+    let library = dir.join(LIBRARY);
+    let meta = library.join("_meta.json");
+    let read = |file: &std::path::Path| {
+        std::fs::read(file)
+            .ok()
+            .and_then(|bytes| Document::parse(&bytes).ok())
+    };
+    if !read(&meta).is_some_and(|document| is_applied(&document, PROFILE_ID)) {
+        return Vec::new();
+    }
+    let entry = |step: &str, undo: Undo| UndoEntry {
+        step_id: step.to_owned(),
+        part: Some(Part::Proxy),
+        undo,
+    };
+    // A key that the installer set where the person had none.
+    let set = |file: std::path::PathBuf, name: &str, value: &Value| {
+        Undo::JsonKey(JsonKey {
+            file,
+            at: key(name),
+            replaced: Prior::of(None),
+            wrote: value_hash(value),
+            created_parents: 0,
+            created_file: false,
+            created_dirs: Vec::new(),
+            blank: None,
+            app_keys: Vec::new(),
+            app_own: Vec::new(),
+        })
+    };
+    let mut entries = vec![entry(
+        PROFILE_STEP,
+        Undo::ClaudeDesktopProfile(DesktopProfileEntry {
+            meta,
+            id: PROFILE_ID.to_owned(),
+            previous_applied: None,
+            created_file: false,
+            created_dirs: Vec::new(),
+        }),
+    )];
+    let profile = library.join(format!("{PROFILE_ID}.json"));
+    let credential =
+        read(&profile).and_then(|document| document.get(&key(DesktopCredential::API_KEY)).cloned());
+    if let Some(value) = credential {
+        entries.push(entry(
+            KEY_STEP,
+            set(profile, DesktopCredential::API_KEY, &value),
+        ));
+    }
+    let config = dir.join(APP_CONFIG);
+    let mode = read(&config)
+        .and_then(|document| document.get(&key(MODE)).cloned())
+        .filter(|mode| mode.as_str() == Some(THIRD_PARTY));
+    if let Some(value) = mode {
+        entries.push(entry(MODE_STEP, set(config, MODE, &value)));
+    }
+    entries
+}
 
 const UNKNOWN_FORM: &str = "Claude Desktop's list of profiles has a form archestra does not know, so nothing in it was changed";
 

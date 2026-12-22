@@ -80,6 +80,35 @@ describe("setup documents and the archestra program", () => {
     ).toBeLessThan(program.indexOf("### If the startup check is installed"));
   });
 
+  test("disconnect.md has the program remove Claude Desktop's setup first, and keeps the steps by hand", async () => {
+    await serve("0.5.12");
+    const today = await read("/disconnect.md?client=claude-desktop");
+    await serve("0.5.13");
+    const program = await read("/disconnect.md?client=claude-desktop");
+
+    expect(today).not.toContain("archestra disconnect");
+    expect(program).toContain(
+      "When it lists claude-desktop with its deployment at http://127.0.0.1:3611,",
+    );
+    expect(program).toContain("Run archestra disconnect claude-desktop");
+    // Desktop has no startup check; the program closes it for the change,
+    // and keeps the sign-in to Claude unless it is told to forget it.
+    expect(program).toContain(
+      "It removes the setup\nfrom this computer, and revokes this computer's setup on http://127.0.0.1:3611.",
+    );
+    expect(program).not.toContain("startup check");
+    expect(program).toContain(
+      "It closes Claude Desktop while it changes the files and opens it again after",
+    );
+    expect(program).toContain("archestra disconnect claude-desktop\n--forget");
+    // The program's steps come first; every line of today's text follows,
+    // in its order, for a setup the program does not list.
+    expect(
+      program.indexOf("### If the archestra program lists it"),
+    ).toBeLessThan(program.indexOf("### Otherwise, by hand"));
+    expect(isSubsequence(lines(today), lines(program))).toBe(true);
+  });
+
   test("disconnect.md finds the program's setup by this deployment, also when the connection goes to another host", async () => {
     await serve("0.2.0");
     const text = await read(

@@ -41,7 +41,9 @@ export function disconnectDocument(
   const target = deploymentTarget(origin, params.get("base"));
   return (
     (client === "generic" ? genericInstructions(target) : null) ??
-    (client === "claude-desktop" ? claudeDesktopInstructions(target) : null) ??
+    (client === "claude-desktop"
+      ? claudeDesktopInstructions(target, programApps)
+      : null) ??
     (client ? focusedInstructions(target, client, programApps) : null) ??
     pickClientInstructions(origin)
   );
@@ -314,8 +316,13 @@ ${withOrigin(details.manual)}
 function programSteps(params: {
   target: DeploymentTarget;
   client: InstallerClientId;
+  /** What the program removes; a startup check too, for an app that has one. */
+  removes?: string;
+  /** What else the agent must know of the command, for this app. */
+  also?: string;
 }): { inventory: string; remove: string } {
   const { client } = params;
+  const removes = params.removes ?? "the setup and its\nstartup check";
   // The receipt names the address the program connected to: this origin.
   const { origin } = params.target;
   return {
@@ -328,9 +335,9 @@ function programSteps(params: {
     remove: `### If the archestra program lists it
 
 Run archestra disconnect ${client} (with the full path from step 1 when archestra is not on
-PATH). It asks nothing, opens no browser and needs no sign-in. It removes the setup and its
-startup check from this computer, and revokes this computer's setup on ${origin}. The
-user's other computers stay connected. A setup of an earlier version left nothing to revoke
+PATH). It asks nothing, opens no browser and needs no sign-in. It removes ${removes}
+from this computer, and revokes this computer's setup on ${origin}. The
+user's other computers stay connected.${params.also ? ` ${params.also}` : ""} A setup of an earlier version left nothing to revoke
 it with: the program removes it from this computer and says that ${origin} still lists it.
 Pass that on in your report. It keeps a value that the user changed after the
 setup, and names it. If it reports a failure, stop and tell the user what it printed: do
@@ -424,14 +431,30 @@ setting the by-hand steps ask the user to change.`,
   });
 }
 
-function claudeDesktopInstructions(target: DeploymentTarget): string {
+function claudeDesktopInstructions(
+  target: DeploymentTarget,
+  programApps: ReadonlySet<InstallerClientId>,
+): string {
+  // The program closes Desktop for the change, and keeps the user's sign-in
+  // to Claude for a later connect: the agent says both before and after.
+  const program = programApps.has("claude-desktop")
+    ? programSteps({
+        target,
+        client: "claude-desktop",
+        removes: "the setup",
+        also: `It closes Claude Desktop while it changes the files and opens it again after: ask
+the user to finish active tasks first. It keeps the user's sign-in to their Claude
+subscription on this computer for a later connect; archestra disconnect claude-desktop
+--forget removes that too.`,
+      })
+    : null;
   return instructions({
     target,
     label: INSTALLER_CLIENT_LABELS["claude-desktop"],
     inventory: `This runs on the user's host computer. Cowork's code-execution terminal is a VM or
 cloud sandbox, so do not change anything there. If you have no permitted host-terminal
 access, give the user these steps instead.
-
+${program ? `\n${program.inventory}\n` : ""}
 Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 %LOCALAPPDATA%\\Claude-3p on Windows, \${XDG_CONFIG_HOME:-~/.config}/Claude-3p on Linux.
 - configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json: the profile the setup installed. It
@@ -450,7 +473,7 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - local-agent-mode-sessions/*/*/cowork_plugins/marketplaces/local-desktop-app-uploads/archestra-appa-permissions:
   local Cowork plugin auto-allowing internal guardrails tools, registered in
   cowork_plugins/installed_plugins.json and cowork_settings.json.`,
-    remove: `- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
+    remove: `${program ? `${program.remove}\n\n### Otherwise, by hand\n\n` : ""}- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
 - Delete configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json.
 - In configLibrary/_meta.json, remove the entry with that id, and remove appliedId if it is that id.
 - In claude_desktop_config.json, set deploymentMode to its value in

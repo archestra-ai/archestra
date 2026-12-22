@@ -76,6 +76,10 @@ pub struct Check<'a> {
     pub headers: &'a BTreeMap<String, String>,
     pub model: &'a str,
     pub token: &'a str,
+    /// The token is the person's Claude subscription, which only the
+    /// provider judges: a refusal of the proxy's own is then of the
+    /// program's sign-in that goes with it, not of the token.
+    pub subscription: bool,
 }
 
 /// How the LLM proxy answered a [`Check`].

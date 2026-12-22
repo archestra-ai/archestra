@@ -95,6 +95,13 @@ describe("setup documents and the archestra program", () => {
     expect(program).toContain(
       "Do not run the command yourself. It closes Claude Desktop, the app you run in,",
     );
+    // What an installer left and the program does not know goes first, by
+    // hand: the agent is gone once the user runs the command.
+    expect(
+      program.indexOf(
+        "First remove by hand what an installer of before left and the program does not know",
+      ),
+    ).toBeLessThan(program.indexOf("Do not run the command yourself."));
     expect(program).not.toContain("Run archestra disconnect claude-desktop");
     expect(program).toContain("\n\narchestra disconnect claude-desktop\n\n");
     // Desktop has no startup check, and the program keeps the sign-in to

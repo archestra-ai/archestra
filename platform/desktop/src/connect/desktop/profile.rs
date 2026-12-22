@@ -99,6 +99,21 @@ fn is_an_id_of_before(id: &str, profile: &Document) -> bool {
         .any(|address| super::uuid5_of_url(&format!("archestra-desktop:{address}")) == id)
 }
 
+/// The plan sets Claude Desktop up in the place of an installer's
+/// third-party setup: with a profile of its own (the LLM proxy), or with a
+/// local server that Desktop reads only out of the third-party mode. A
+/// plan with neither only says what its parts need (a sign-in of the
+/// program): it puts nothing in the place of a setup that works.
+pub(crate) fn has_a_setup_for(plan: &crate::connect::plan::Plan) -> bool {
+    use crate::connect::plan::Action;
+    plan.steps.iter().any(|step| {
+        matches!(
+            step.action,
+            Action::ClaudeDesktopProfile(_) | Action::ClaudeDesktopLocalGateway(_)
+        )
+    })
+}
+
 /// Whether `current`, in the place where `step` writes, is an earlier
 /// setup's: anything in the setup's own profile ([`is_the_setups`]), and
 /// elsewhere what names the setup ([`crate::connect::earlier`]). `same`:
@@ -130,18 +145,17 @@ pub(crate) fn of_an_earlier_setup(
 /// that the first installers named by an address of the setup, which goes
 /// as a whole. A third-party mode with another profile is the person's
 /// own, and stays.
-pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
-    let dir = env.resolve(Base::ClaudeDesktopDir);
-    let library = dir.join(LIBRARY);
-    let meta = library.join("_meta.json");
-    let read = |file: &std::path::Path| {
-        std::fs::read(file)
-            .ok()
-            .and_then(|bytes| Document::parse(&bytes).ok())
-    };
-    // The applied profile, when it is the installer's. An id is a name of
-    // a file here: only a UUID is read.
-    let applied: Option<String> = read(&meta)
+fn read(file: &std::path::Path) -> Option<Document> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| Document::parse(&bytes).ok())
+}
+
+/// The applied profile, when it is Archestra's: the setup's own, or one
+/// under an id of before. An id is a name of a file here: only a UUID is
+/// read.
+fn applied_of_archestra(library: &std::path::Path) -> Option<String> {
+    read(&library.join("_meta.json"))
         .and_then(|document| {
             document
                 .get(&key(APPLIED))
@@ -153,7 +167,26 @@ pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
             id == PROFILE_ID
                 || read(&library.join(format!("{id}.json")))
                     .is_some_and(|profile| is_an_id_of_before(id, &profile))
-        });
+        })
+}
+
+/// Claude Desktop is in its third-party mode with a profile of the
+/// person's own: the mode is on, and the applied profile is none of
+/// Archestra's. A connect leaves that mode as it is, and Desktop then
+/// reads its third-party folder, not the local servers of its own file.
+pub(crate) fn third_party_of_the_persons_own(env: &Environment) -> bool {
+    let dir = env.resolve(Base::ClaudeDesktopDir);
+    let on = read(&dir.join(APP_CONFIG)).is_some_and(|document| {
+        document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
+    });
+    on && applied_of_archestra(&dir.join(LIBRARY)).is_none()
+}
+
+pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
+    let dir = env.resolve(Base::ClaudeDesktopDir);
+    let library = dir.join(LIBRARY);
+    let meta = library.join("_meta.json");
+    let applied = applied_of_archestra(&library);
     let entry = |step: &str, undo: Undo| UndoEntry {
         step_id: step.to_owned(),
         part: Some(Part::Proxy),

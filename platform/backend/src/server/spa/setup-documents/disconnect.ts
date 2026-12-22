@@ -439,7 +439,12 @@ function claudeDesktopInstructions(
         inventory: programSteps({ target, client: "claude-desktop" }).inventory,
         remove: `### If the archestra program lists it
 
-Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
+First remove by hand what an installer of before left and the program does not know, when
+step 1 found it: the allow rules that claude-appa-permissions.json records, with that
+record, and the Cowork plugin archestra-appa-permissions. The two steps by hand below
+that name them say how. Do nothing else by hand.
+
+Then the program removes the rest. Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
 changes anything, and a command that you start can end with the app. Ask the user to
 finish active tasks, and then to run this in a terminal outside Claude Desktop (Terminal
 on macOS):

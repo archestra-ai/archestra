@@ -52,6 +52,7 @@ pub(super) fn check(check: &Check<'_>) -> Checked {
     let url = format!("{}/v1/messages", check.url.trim_end_matches('/'));
     let headers = check.headers.clone();
     let token = check.token.to_owned();
+    let subscription = check.subscription;
     let body = json!({
         "model": check.model,
         "max_tokens": 8,
@@ -84,46 +85,51 @@ pub(super) fn check(check: &Check<'_>) -> Checked {
     });
     match answered {
         Err(reason) => Checked::Failed(reason),
-        Ok((status, bytes)) => verdict(status, &bytes),
+        Ok((status, bytes)) => verdict(status, &bytes, subscription),
     }
 }
 
 /// What an answer of the LLM proxy says of the credential that was sent.
+///
 /// A 401 says that the credential is not taken (one that ended, or was
 /// never one), and so does a 403 that the provider itself gave (a
 /// subscription that its owner took back): the sign-in then gives a new
-/// one. A 403 of the proxy's own has another reason (an account that is
-/// off, a model that the person may not use): it says nothing of the
-/// credential, like any other failure, and the run ends with its words.
-fn verdict(status: u16, body: &[u8]) -> Checked {
-    let error = || {
-        serde_json::from_slice::<Value>(body)
-            .ok()
-            .and_then(|answer| answer.get("error").cloned())
+/// one. The proxy's own refusals have another reason, and say nothing of
+/// the credential: a 403 (an account that is off, a model that the person
+/// may not use), and, for a subscription, a 401. The proxy does not judge
+/// a subscription, which only the provider knows: its own 401 is of the
+/// program's sign-in that goes with it, and a new sign-in to Claude would
+/// change nothing. Such a run ends with the proxy's words, like any other
+/// failure.
+fn verdict(status: u16, body: &[u8], subscription: bool) -> Checked {
+    let error = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|answer| answer.get("error").cloned());
+    let text = |name: &str| {
+        error
+            .as_ref()
+            .and_then(|error| error.get(name))
+            .and_then(Value::as_str)
+    };
+    // The proxy passes a provider's answer on as it is, with the
+    // provider's type of error; its own errors have its own types.
+    let own = text("type").is_some_and(|kind| kind.starts_with(OWN_ERROR) || kind == OWN_UNKNOWN);
+    let refused = |status: u16| match text("message")
+        .map(one_line)
+        .filter(|said| !said.is_empty())
+    {
+        Some(said) => Checked::Failed(format!(
+            "The LLM proxy refused the check ({status}): {said}"
+        )),
+        None => Checked::Failed(format!(
+            "The LLM proxy refused the check ({status}). Check your access to the proxy and to the model"
+        )),
     };
     match status {
+        401 if subscription && own => refused(401),
         401 => Checked::Refused,
-        403 => {
-            let error = error();
-            let text = |name: &str| {
-                error
-                    .as_ref()
-                    .and_then(|error| error.get(name))
-                    .and_then(Value::as_str)
-            };
-            // The provider's own type: the proxy's errors are `api_...`.
-            if text("type") == Some(PROVIDER_REFUSAL) {
-                return Checked::Refused;
-            }
-            match text("message").map(one_line).filter(|said| !said.is_empty()) {
-                Some(said) => {
-                    Checked::Failed(format!("The LLM proxy refused the check (403): {said}"))
-                }
-                None => Checked::Failed(
-                    "The LLM proxy refused the check (403). Check your access to the proxy and to the model".to_owned(),
-                ),
-            }
-        }
+        403 if text("type") == Some(PROVIDER_REFUSAL) => Checked::Refused,
+        403 => refused(403),
         status if !(200..300).contains(&status) => Checked::Failed(format!(
             "The LLM proxy answered the check with an error ({status}). Check the access to the model, the quota and the routing of the proxy"
         )),
@@ -143,6 +149,11 @@ fn verdict(status: u16, body: &[u8]) -> Checked {
         }
     }
 }
+
+/// What the types of the proxy's own errors start with (`api_...`), and
+/// the one that does not.
+const OWN_ERROR: &str = "api_";
+const OWN_UNKNOWN: &str = "unknown_api_error";
 
 /// The error type of a provider that refuses the credential itself
 /// (Anthropic's 403, which the proxy passes on as it is).
@@ -244,9 +255,31 @@ mod tests {
     #[test]
     fn only_a_credential_that_is_not_taken_is_refused() {
         let message = br#"{"type":"message","content":[{"type":"text","text":"OK"}]}"#;
+        // The same for a key of Archestra and for a subscription, but for
+        // the proxy's own 401.
+        for subscription in [false, true] {
+            let verdict = |status, body: &[u8]| verdict(status, body, subscription);
+            only_the_credential_is_refused(&verdict, message);
+        }
+        let own = br#"{"error":{"type":"api_authentication_error","message":"Invalid LLM OAuth access token."}}"#;
+        // A key of Archestra is the proxy's to judge: it is not taken.
+        assert_eq!(verdict(401, own, false), Checked::Refused);
+        // A subscription is not: that 401 is of the program's sign-in, and
+        // a new sign-in to Claude would change nothing.
+        assert_eq!(
+            verdict(401, own, true),
+            Checked::Failed(
+                "The LLM proxy refused the check (401): Invalid LLM OAuth access token".to_owned()
+            )
+        );
+    }
+
+    fn only_the_credential_is_refused(verdict: &dyn Fn(u16, &[u8]) -> Checked, message: &[u8]) {
         assert_eq!(verdict(200, message), Checked::Accepted);
         assert_eq!(verdict(401, b"{}"), Checked::Refused);
-        // The provider's own refusal, as the proxy passes it on.
+        // The provider's own refusals, as the proxy passes them on.
+        let ended = br#"{"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}"#;
+        assert_eq!(verdict(401, ended), Checked::Refused);
         let revoked = br#"{"type":"error","error":{"type":"permission_error","message":"OAuth token has been revoked."}}"#;
         assert_eq!(verdict(403, revoked), Checked::Refused);
         // The proxy's own refusal says nothing of the credential: the run

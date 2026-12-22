@@ -206,6 +206,7 @@ fn obtain(
             headers,
             model: &credential.model,
             token,
+            subscription: credential.key.is_none(),
         })
     };
     let check = |token: &str| check_with(&headers, token);

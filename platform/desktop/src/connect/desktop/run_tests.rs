@@ -241,7 +241,12 @@ impl Run {
                 plan,
                 &ConnectRequest {
                     base_url: BASE_URL.to_owned(),
-                    adopted: crate::connect::legacy::taken_over(super::CLIENT_ID, &self.env, true),
+                    adopted: crate::connect::legacy::taken_over(
+                        super::CLIENT_ID,
+                        &self.env,
+                        true,
+                        plan,
+                    ),
                     ..ConnectRequest::default()
                 },
             )
@@ -622,6 +627,27 @@ fn a_setup_with_no_llm_proxy_takes_desktop_off_the_installers_third_party_mode()
     );
 }
 
+/// The program is not signed in to the deployment, and the setup uses a
+/// Claude subscription: its plan only says that the LLM proxy and the
+/// tools need the sign-in. It puts nothing in the place of the setup that
+/// the installer made, so that setup stays as it is and goes on working,
+/// with its subscription for the connect after `archestra login`.
+#[test]
+fn a_plan_that_only_says_what_it_needs_leaves_the_installers_setup() {
+    let run = Run::new();
+    run.installers_setup(PROFILE_ID);
+    let before = run.files();
+    run.fake.running.store(true, Ordering::SeqCst);
+
+    run.connect_taking_over(&plan("no-grant-subscription-macos"))
+        .expect("connect");
+    assert_eq!(run.files(), before);
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 0);
+
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
 /// The first installers named their profile by an address of the setup,
 /// not by the id that the setup has now. Such a profile is the installer's
 /// as much: a connect takes Desktop off it, and it goes as a whole, with
@@ -726,7 +752,9 @@ fn a_profile_that_the_first_installers_named_by_an_address_is_taken_over_too() {
 /// A third-party mode with another profile than the setup's is the
 /// person's own: a setup with no LLM proxy leaves the mode and the list as
 /// they are. Only the credentials that the installer wrote into its own
-/// profile go.
+/// profile go. Desktop reads no local server in that mode: the tools are
+/// written for when it leaves the mode, and their part says what it needs
+/// in place of "connected".
 #[test]
 fn a_third_party_mode_of_the_persons_own_stays() {
     let run = Run::new();
@@ -738,6 +766,23 @@ fn a_third_party_mode_of_the_persons_own_stays() {
         .expect("connect");
     assert_eq!(run.json("configLibrary/_meta.json"), meta);
     assert_eq!(run.json("claude_desktop_config.json"), config);
+    assert_eq!(
+        run.standard_json()["mcpServers"]["prod_gateway"],
+        run.local_server()
+    );
+    let parts = run.parts();
+    assert_eq!(
+        (parts[0].0.as_str(), parts[0].1.as_str()),
+        ("tools", "needs_step"),
+        "{parts:?}"
+    );
+    assert!(
+        parts[0]
+            .2
+            .as_deref()
+            .is_some_and(|text| text.contains("third-party mode with a profile of your own")),
+        "{parts:?}"
+    );
     assert!(run.nowhere(INSTALLER));
     assert!(run.nowhere(PASSED_ON));
     // The rest of the installer's profile is as it was.

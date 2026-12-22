@@ -333,8 +333,22 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> 
 /// note that says so, or a command that failed with a warning. A command
 /// that failed so keeps no change of this run, so no entry of its slot has
 /// a state to put back.
-fn warned_at(plan: &Plan, index: usize, writer: &JournalWriter<'_>) -> Option<Warned> {
+fn warned_at(
+    plan: &Plan,
+    index: usize,
+    writer: &JournalWriter<'_>,
+    env: &Environment,
+) -> Option<Warned> {
     let step = plan.steps.get(index)?;
+    // A local server that Claude Desktop does not read in the mode that
+    // the person keeps it in.
+    if let Action::ClaudeDesktopLocalGateway(_) = &step.action {
+        return super::desktop::local_gateway::not_read(env).map(|text| Warned {
+            step: step.id.clone(),
+            part: step.part,
+            text,
+        });
+    }
     // A note that leaves its part to the person: the part needs that step.
     if let Action::Note(note) = &step.action {
         return note.by_hand.then(|| Warned {
@@ -742,7 +756,7 @@ impl AppSession<'_, '_> {
                 .and_then(|()| self.checkpoint(index, StopAt::AfterChange))
                 .map_err(|error| (index, error))?;
             if let Some(part) = step.part {
-                if let Some(warned) = warned_at(plan, index, writer) {
+                if let Some(warned) = warned_at(plan, index, writer, self.engine.env) {
                     by_hand.push((part, warned.text));
                 }
                 if last_step_of(part) == Some(index) && shown(part) {
@@ -1096,7 +1110,7 @@ impl AppSession<'_, '_> {
         // A command that failed with a warning keeps no change of this run:
         // no entry of its slot has a state to put back.
         let warned: Vec<Warned> = (0..plan.steps.len())
-            .filter_map(|index| warned_at(plan, index, &writer))
+            .filter_map(|index| warned_at(plan, index, &writer, self.engine.env))
             .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
             .collect();
         let slots = writer.entries();

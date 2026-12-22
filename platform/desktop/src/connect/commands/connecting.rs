@@ -539,18 +539,25 @@ fn run(
         // The parts each client keeps off on this computer, but the ones this
         // run turns on. A fresh approval keeps them off, unless it starts
         // from the Connect page's choices. Read now, while the old receipt
-        // is still here.
+        // is still here. The parts that this run turns off are off in a
+        // setup that it makes anew too (the kept one is gone in Archestra):
+        // it does not set up what the person asked to take out.
         let offs: Vec<(String, Vec<Part>)> = first
             .iter()
             .map(|(row, _)| {
                 let id = &row.app.id;
-                let off = match wanted.iter().find(|(wanted, _)| wanted == id) {
+                let mut off: Vec<Part> = match wanted.iter().find(|(wanted, _)| wanted == id) {
                     Some((_, parts)) => parts.off.clone(),
                     None => moving::kept_off(&home, &remote, context.as_ref(), id)
                         .into_iter()
                         .filter(|part| !args.parts.contains(part))
                         .collect(),
                 };
+                for part in parts_off {
+                    if !off.contains(part) {
+                        off.push(*part);
+                    }
+                }
                 (id.clone(), off)
             })
             .collect();
@@ -2273,7 +2280,7 @@ fn apply(
         // The setup an earlier version wrote, as it is now (its startup
         // check may have refreshed while the person approved): what the plan
         // does not take over goes once the new setup is in place.
-        adopted: legacy::taken_over(id, engine.env, row.legacy.is_some()),
+        adopted: legacy::taken_over(id, engine.env, row.legacy.is_some(), &plan),
     };
     // With the plan and the lock in hand, and nothing changed yet.
     let room = match moving::make_room(id, &row.app.label, engine) {

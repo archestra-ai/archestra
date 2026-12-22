@@ -36,6 +36,15 @@ fn entry(gateway: &DesktopLocalGateway, cx: &StepCx<'_>) -> Value {
     })
 }
 
+/// What the part needs where Claude Desktop does not read the local
+/// server: in a third-party mode with a profile of the person's own, which
+/// a connect leaves as it is. `None`: Desktop reads its own file.
+pub(crate) fn not_read(env: &crate::connect::paths::Environment) -> Option<String> {
+    super::profile::third_party_of_the_persons_own(env).then(|| {
+        "Claude Desktop is in third-party mode with a profile of your own, where it does not read these tools. They are there once Claude Desktop is signed in to Claude.ai again: choose the Anthropic sign-in on its sign-in screen.".to_owned()
+    })
+}
+
 pub(crate) fn apply(
     step: &Step,
     gateway: &DesktopLocalGateway,
@@ -44,6 +53,12 @@ pub(crate) fn apply(
 ) -> Result<Vec<JournalEntry>, StepError> {
     let file = cx.path(&gateway.file)?;
     let value = entry(gateway, cx);
+    // The server is written all the same: it is there when Desktop leaves
+    // that mode.
+    if let Some(needed) = not_read(cx.env) {
+        cx.progress
+            .line(crate::connect::progress::Line::Warn(needed));
+    }
     set_key(
         step,
         cx,

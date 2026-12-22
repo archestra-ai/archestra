@@ -182,7 +182,7 @@ import type {
   SelectSecret,
   ToolOwner,
 } from "@/types";
-import { agentOwner } from "@/types";
+import { ApiError, agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
@@ -1295,7 +1295,7 @@ class McpClient {
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      const driveRefusal = () =>
+      const driveRefusal = (error?: unknown) =>
         this.createErrorResult({
           toolCall,
           owner,
@@ -1303,8 +1303,11 @@ class McpClient {
           mcpServerName,
           encryptedChatContent,
           startedAt,
+          // A Google client error can include the request headers.
           error:
-            "Google Drive needs a private read with your verified personal connection. Check your connection and try again.",
+            error instanceof ApiError
+              ? error.message
+              : "Google Drive could not verify your personal connection. Check your connection and try again.",
         });
       let checkDrive: Awaited<ReturnType<typeof driveReadGuard>>;
       try {
@@ -1334,8 +1337,8 @@ class McpClient {
               }
             : undefined,
         );
-      } catch {
-        return driveRefusal();
+      } catch (error) {
+        return driveRefusal(error);
       }
       // SPDX-SnippetEnd
 

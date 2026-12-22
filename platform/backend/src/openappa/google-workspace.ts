@@ -6,6 +6,7 @@ import { z } from "zod";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { enterpriseTier } from "@/enterprise-tier";
 import ConversationModel from "@/models/conversation";
+import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
@@ -148,6 +149,32 @@ export async function consultWorkspace(params: {
 }
 
 /**
+ * What the host adds to a denied Drive read when the caller has no verified
+ * connection. The runtime sees only the `blocked` mark, so its ruling says that
+ * nothing can unblock the call, but the person can: they reconnect Drive.
+ */
+export async function unverifiedDriveNote(params: {
+  organizationId: string;
+  userId: string | undefined;
+  tool: string;
+}): Promise<string | null> {
+  const { organizationId, userId, tool } = params;
+  const { serverName, toolName } = parseFullToolName(tool);
+  if (!userId || !serverName) return null;
+  const install = await workspaceInstall(organizationId);
+  if (!install) return null;
+  const { prefix, reads } = await requireDriveCatalog(
+    organizationId,
+    install.catalogId,
+  );
+  if (serverName !== prefix || !reads.has(toolName)) return null;
+  const member = await MemberModel.findByIdOrEmail(userId, organizationId);
+  if (!member || member.id !== userId || (await personalGrant(install, member)))
+    return null;
+  return "\n\n[appa] The user has no verified Google Drive connection, and only they can fix that. Tell them to connect their personal Google Drive account with their primary work email, or to reconnect it if it is already connected, and then ask again.";
+}
+
+/**
  * No call context (inspector, app or direct client) means no managed Drive access.
  * A managed grant cannot revert to an ordinary MCP credential on detachment.
  */
@@ -167,11 +194,11 @@ export async function driveReadGuard(
     !binding.success ||
     install.catalogId !== catalogId ||
     serverUrl !== GOOGLE_DRIVE_MCP_URL ||
-    !call ||
-    call.userId !== binding.data.userId ||
+    (call && call.userId !== binding.data.userId) ||
     install.id !== binding.data.installId
   )
     throw reconnect();
+  if (!call) throw await unreleased();
   const { userId, serverId } = call;
   const { toolName, serverName } = parseFullToolName(call.toolName);
   const { prefix, reads } = await requireDriveCatalog(
@@ -182,12 +209,8 @@ export async function driveReadGuard(
     serverName !== prefix ||
     !reads.get(toolName)?.args.safeParse(call.arguments).success ||
     !(await releasedRead(organizationId, call))
-  ) {
-    throw new ApiError(
-      403,
-      "This Google Drive connection requires a private read released by OpenAPPA.",
-    );
-  }
+  )
+    throw await unreleased();
 
   return async (target: DriveTransport | undefined, name: string) => {
     if (
@@ -377,6 +400,16 @@ async function personalGrant(
   )
     return null;
   return { serverId: server.id, binding, accessToken };
+}
+
+/** Every Drive call needs the runtime's receipt, which nothing writes while Guardrails is off. */
+async function unreleased() {
+  return new ApiError(
+    403,
+    (await GuardrailsDeploymentModel.isEnabled())
+      ? "Google Drive runs only reads that Guardrails released for a signed-in member. Make the call from chat, or from a client that uses the LLM proxy."
+      : "Google Drive is unavailable while Guardrails is off. Ask an administrator to turn Guardrails on.",
+  );
 }
 
 function reconnect() {

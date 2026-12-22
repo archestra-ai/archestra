@@ -16,6 +16,7 @@ import {
   McpServerModel,
   ToolModel,
 } from "@/models";
+import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import oauthRoutes from "@/routes/oauth";
@@ -37,6 +38,7 @@ import {
   WORKSPACE_DIRECTORY,
 } from "./battery-target";
 import { openappaDeclarations } from "./declarations";
+import { unverifiedDriveNote } from "./google-workspace";
 
 const issuer = "https://accounts.google.com";
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -53,6 +55,8 @@ afterEach(async () => {
   config.codeRuntime.enabled = sandbox;
   await mcpClient.disconnectAll();
 });
+
+const textOf = (result: { content: unknown }) => JSON.stringify(result.content);
 
 test("one Directory and two personal Drive grants stay separate through OAuth, policy and execution", async ({
   makeOrganization,
@@ -348,6 +352,13 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     if (!read || !write) throw new Error("Incomplete Drive catalog");
     for (const tool of [read, write])
       await AgentToolModel.create(agent.id, tool.id);
+    const note = (userId: string | undefined, tool = read.name) =>
+      unverifiedDriveNote({ organizationId, userId, tool });
+    expect(await note(alice.id)).toMatch(/connect .*or to reconnect it/);
+    // Reconnecting cannot lift a write, another server's tool, or a caller with no account.
+    expect(await note(alice.id, write.name)).toBeNull();
+    expect(await note(alice.id, "other__read_file_content")).toBeNull();
+    expect(await note(undefined)).toBeNull();
     for (const [member, code] of [
       [alice, "alice"],
       [bob, "bob"],
@@ -366,6 +377,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         delta: { audience: ["self"] },
         requires: { attention: [] },
       });
+      expect(await note(member.id)).toBeNull();
     }
     expect((await account()).requires.attention).toEqual(["blocked"]);
     expect((await account(alice.email, "other")).requires.attention).toEqual([
@@ -415,7 +427,15 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         },
       );
     // Supplying a session and call id cannot stand in for the proxy's release.
-    expect((await call(alice)).isError).toBe(true);
+    // The refusal names what is missing: Guardrails itself, or its release.
+    await GuardrailsDeploymentModel.setEnabled(false);
+    const off = await call(alice);
+    expect(off.isError).toBe(true);
+    expect(textOf(off)).toContain("unavailable while Guardrails is off");
+    await GuardrailsDeploymentModel.setEnabled(true);
+    const unreleased = await call(alice);
+    expect(unreleased.isError).toBe(true);
+    expect(textOf(unreleased)).toContain("only reads that Guardrails released");
     await seedDriveRead({
       organizationId,
       userId: alice.id,
@@ -466,7 +486,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         run: (client) =>
           client.callTool({ name: "copy_file", arguments: { fileId: "F" } }),
       }),
-    ).rejects.toThrow(/personal Google Drive/);
+    ).rejects.toThrow(/only reads that Guardrails released/);
     await ToolModel.createToolIfNotExists({
       name: "drive_prod__unexpected",
       description: "New tool",

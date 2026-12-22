@@ -560,6 +560,7 @@ fn triage_answer(transcript: &str) -> Value {
         "answers": {
             "friction": {"type": "noul", "noul": friction},
             "chore": {"type": "noul", "noul": chore},
+            "setup": {"type": "noul", "noul": 0.0},
             "sensitive": {"type": "noul", "noul": sensitive},
         },
         "usage": {"input_tokens": 100, "output_tokens": 0},
@@ -876,6 +877,7 @@ fn triaged((friction, chore, sensitive): (f64, f64, f64)) -> Reply {
         json!({"answers": {
             "friction": {"type": "noul", "noul": friction},
             "chore": {"type": "noul", "noul": chore},
+            "setup": {"type": "noul", "noul": 0.0},
             "sensitive": {"type": "noul", "noul": sensitive},
         },
         "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),

@@ -5125,6 +5125,7 @@ async function serveDecisions(
       return decisionReply({
         friction: { type: "noul", noul: 0.9 },
         chore: { type: "noul", noul: 0.1 },
+        setup: { type: "noul", noul: 0 },
         sensitive: { type: "noul", noul: 0.01 },
       });
     }

@@ -926,6 +926,27 @@ fn the_git_setting_of_a_marketplace_comes_and_goes_with_its_setup() {
     if !computer.use_real_git() {
         return;
     }
+    // The stand-in of Claude Code also logs the last setting that git gets
+    // from the environment of each command.
+    let settings_log = computer.bin().join("git-settings.log");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let (shim, stand_in) = (
+            computer.bin().join("claude"),
+            computer.bin().join("claude-stand-in"),
+        );
+        std::fs::rename(&shim, &stand_in).expect("the stand-in");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nlast=$((${{GIT_CONFIG_COUNT:-0}} - 1))\neval \"key=\\${{GIT_CONFIG_KEY_$last:-none}}\"\necho \"$1 $2 $key\" >> '{}'\nexec '{}' \"$@\"\n",
+                settings_log.display(),
+                stand_in.display()
+            ),
+        )
+        .expect("shim");
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
     let config = computer.home().join(".gitconfig");
     let before = computer.tree();
     let run = Run::new(&computer, true);
@@ -936,6 +957,18 @@ fn the_git_setting_of_a_marketplace_comes_and_goes_with_its_setup() {
         std::fs::read_to_string(&config).expect("the git config"),
         SAMPLE_GIT_SETTING
     );
+    // Every command of the run has the setting of the marketplace's
+    // address in its environment too: the registration and the installs.
+    let commands = std::fs::read_to_string(&settings_log).expect("the log");
+    assert!(commands.lines().count() > 1, "{commands}");
+    for command in commands.lines() {
+        assert!(
+            command.ends_with(
+                " credential.https://archestra.example/v1/skills/git/archestra-skills.git.helper"
+            ),
+            "{commands}"
+        );
+    }
     assert!(
         run.progress.text().contains(
             "Set your git config to keep the credential of the \"archestra-skills\" marketplace"

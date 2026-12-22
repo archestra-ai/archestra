@@ -11,17 +11,16 @@
 //! which clears the list of helpers for the address of the marketplace and
 //! for no other repository.
 //!
-//! - In the environment of the commands of the program that make a client
-//!   clone or fetch the marketplace ([`without_credential_store`]): the
-//!   registration of a connect, the registration that a rollback makes
-//!   again, and the refresh after the client exits
-//!   ([`keep_from_credential_store`]). It reaches only the git that those
-//!   commands start.
+//! - In the environment of the commands of the program that can make a
+//!   client clone or fetch the marketplace ([`without_credential_store`]):
+//!   every command of a connect, for the marketplaces of its plan, the
+//!   registration that a rollback makes again, and the refresh after the
+//!   client exits ([`keep_from_credential_store`]). It reaches only the git
+//!   that those commands start.
 //! - In the git config of the user ([`settle`]). It reaches what a client
-//!   runs by itself, and the other commands of a setup (a client can fetch
-//!   its marketplace again before it installs from it): a setup turns on
-//!   the automatic update of the marketplace, and Claude Code then checks
-//!   it in the background of each session with the helpers of the user. A
+//!   runs by itself: a setup turns on the automatic update of the
+//!   marketplace, and Claude Code then checks it in the background of each
+//!   session with the helpers of the user. A
 //!   connect writes it through `git config --global`, and the undo of the
 //!   marketplace takes it out again when the marketplace is gone
 //!   ([`give_back`]).
@@ -95,6 +94,16 @@ fn after_settings(
 ) -> CommandEnv {
     const COUNT: &str = "GIT_CONFIG_COUNT";
     let mut env = env.clone();
+    // A setting that the command has already (that of the run) stays one.
+    let addresses: Vec<&String> = addresses
+        .iter()
+        .filter(|address| {
+            let key = key(address);
+            !env.set.iter().any(|(name, value)| {
+                name.starts_with("GIT_CONFIG_KEY_") && value.to_str() == Some(key.as_str())
+            })
+        })
+        .collect();
     if addresses.is_empty() {
         return env;
     }
@@ -170,12 +179,31 @@ enum Held {
 struct Git<'a> {
     runner: &'a dyn CommandRunner,
     program: PathBuf,
-    env: &'a CommandEnv,
+    env: CommandEnv,
 }
 
 impl<'a> Git<'a> {
-    fn find(runner: &'a dyn CommandRunner, env: &'a CommandEnv) -> Option<Self> {
-        runner.find("git", env).map(|program| Self {
+    /// git with `env`, and with what makes its answers readable: its own
+    /// words for a warning, whatever the language of the user, and no
+    /// trace.
+    fn find(runner: &'a dyn CommandRunner, env: &CommandEnv) -> Option<Self> {
+        let program = runner.find("git", env)?;
+        let mut env = env.clone();
+        let ours = |name: &str| name == "LC_ALL" || name.starts_with("GIT_TRACE");
+        env.set.retain(|(name, _)| !ours(name));
+        env.remove.extend(
+            [
+                "GIT_TRACE",
+                "GIT_TRACE2",
+                "GIT_TRACE2_EVENT",
+                "GIT_TRACE2_PERF",
+                "GIT_TRACE_SETUP",
+                "GIT_TRACE_PERFORMANCE",
+            ]
+            .map(str::to_owned),
+        );
+        env.set.push(("LC_ALL".to_owned(), "C".into()));
+        Some(Self {
             runner,
             program,
             env,
@@ -189,7 +217,7 @@ impl<'a> Git<'a> {
             .chain(args)
             .map(|arg| (*arg).to_owned())
             .collect();
-        self.runner.run(&self.program, &args, self.env).ok()
+        self.runner.run(&self.program, &args, &self.env).ok()
     }
 
     /// `None`: git did not say. Any answer but the three that git gives is
@@ -200,7 +228,7 @@ impl<'a> Git<'a> {
         let values: Vec<&str> = answer
             .output
             .lines()
-            .filter(|line| !(line.starts_with("warning:") || line.starts_with("hint:")))
+            .filter(|line| !is_warning(line))
             .collect();
         match (answer.code, values.as_slice()) {
             (Some(1), []) => Some(Held::Nothing),
@@ -214,10 +242,46 @@ impl<'a> Git<'a> {
         self.config(&[key, ""]).is_some_and(|answer| answer.success)
     }
 
+    /// `true`: the config of the user has a helper after the setting of
+    /// `address`. git reads the config in order, so that helper gets the
+    /// credential in spite of the setting. (The config of the computer
+    /// comes before that of the user.)
+    fn helper_after(&self, address: &str) -> bool {
+        let Some(answer) = self.config(&["--get-regexp", r"^credential\.(.*\.)?helper$"]) else {
+            return false;
+        };
+        let mut helpers = 0_usize;
+        for line in answer.output.lines().filter(|line| !is_warning(line)) {
+            let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+            let Some(of) = name
+                .strip_prefix("credential.")
+                .and_then(|rest| rest.strip_suffix("helper"))
+            else {
+                continue;
+            };
+            // The helpers of every address, or of one that `address` is in.
+            let of = of.strip_suffix('.').unwrap_or(of);
+            let applies = of.is_empty()
+                || address == of
+                || address
+                    .strip_prefix(of.trim_end_matches('/'))
+                    .is_some_and(|rest| rest.starts_with('/'));
+            if applies {
+                helpers = if value.is_empty() { 0 } else { helpers + 1 };
+            }
+        }
+        answer.code == Some(0) && helpers > 0
+    }
+
     fn unset(&self, key: &str) -> bool {
         self.config(&["--unset-all", key])
             .is_some_and(|answer| answer.success)
     }
+}
+
+/// A line that git writes to stderr beside its answer.
+fn is_warning(line: &str) -> bool {
+    line.starts_with("warning:") || line.starts_with("hint:")
 }
 
 /// What a connect does about the setting of one marketplace.
@@ -334,16 +398,21 @@ impl Settled<'_> {
             return Ok(());
         }
         (cx.edit.before_change)()?;
-        if self.set() {
-            cx.progress.line(Line::Ok(format!(
-                "Set your git config to keep the credential of the \"{name}\" marketplace out of git's credential helpers."
-            )));
-        } else {
-            cx.progress.line(Line::Info(format!(
+        let line = if !self.set() {
+            Line::Info(format!(
                 "Could not set your git config for the \"{name}\" marketplace. git can hand its credential to your credential helpers when {} updates the marketplace by itself.",
                 cx.app.command
-            )));
-        }
+            ))
+        } else if self.helper_after() {
+            Line::Info(format!(
+                "Your git config has a credential helper after the setting for the \"{name}\" marketplace, so git still hands its credential to that helper. Move the helper above the setting to stop that."
+            ))
+        } else {
+            Line::Ok(format!(
+                "Set your git config to keep the credential of the \"{name}\" marketplace out of git's credential helpers."
+            ))
+        };
+        cx.progress.line(line);
         Ok(())
     }
 
@@ -351,6 +420,14 @@ impl Settled<'_> {
     fn set(&self) -> bool {
         match (&self.git, &self.writes) {
             (Some(git), Some(setting)) => git.set(&key(&setting.address)),
+            _ => false,
+        }
+    }
+
+    /// The config has a helper after the setting that this run writes.
+    fn helper_after(&self) -> bool {
+        match (&self.git, &self.writes) {
+            (Some(git), Some(setting)) => git.helper_after(&setting.address),
             _ => false,
         }
     }
@@ -986,6 +1063,63 @@ mod tests {
         }
     }
 
+    /// git reads the config in order: a helper after the setting gets the
+    /// credential, and the program finds that out.
+    #[test]
+    fn a_helper_after_the_setting_is_found() {
+        let Some(home) = Home::new() else { return };
+        let git = Git::find(&SystemRunner, &home.env).expect("git");
+        // The usual case: a helper of the user before the setting.
+        std::fs::write(home.config(), "[credential]\n\thelper = store\n").expect("config");
+        assert!(home.settle(&[], &no_others).set());
+        assert!(!git.helper_after(ADDRESS));
+        // The file has a section for the address above the helper: git
+        // writes the setting into it.
+        std::fs::write(
+            home.config(),
+            format!(
+                "[credential \"{ADDRESS}\"]\n\tusername = token\n[credential]\n\thelper = store\n"
+            ),
+        )
+        .expect("config");
+        assert!(home.settle(&[], &no_others).set());
+        assert!(git.helper_after(ADDRESS));
+        // A helper for the host of the address, after the setting.
+        std::fs::write(
+            home.config(),
+            format!(
+                "[credential \"{ADDRESS}\"]\n\thelper = \n[credential \"https://archestra.example\"]\n\thelper = store\n"
+            ),
+        )
+        .expect("config");
+        assert!(git.helper_after(ADDRESS));
+        // A helper for another host does not count.
+        std::fs::write(
+            home.config(),
+            format!(
+                "[credential \"{ADDRESS}\"]\n\thelper = \n[credential \"https://github.com\"]\n\thelper = store\n"
+            ),
+        )
+        .expect("config");
+        assert!(!git.helper_after(ADDRESS));
+    }
+
+    /// The answers of git are read in its own words: a trace or another
+    /// language of the user does not change them.
+    #[test]
+    fn a_trace_of_git_does_not_change_its_answers() {
+        let Some(home) = Home::new() else { return };
+        let mut env = home.env.clone();
+        env.set.extend([
+            ("GIT_TRACE".to_owned(), "1".into()),
+            ("LC_ALL".to_owned(), "de_DE.UTF-8".into()),
+        ]);
+        let git = Git::find(&SystemRunner, &env).expect("git");
+        assert_eq!(git.held(&key(ADDRESS)), Some(Held::Nothing));
+        assert!(git.set(&key(ADDRESS)));
+        assert_eq!(git.held(&key(ADDRESS)), Some(Held::Setting));
+    }
+
     #[test]
     fn the_file_that_git_makes_follows_the_rule_of_git() {
         let dir = tempfile::tempdir().expect("folder");
@@ -1055,6 +1189,8 @@ mod tests {
             without_credential_store(&env, &["https://archestra.example/skills/m/t/repo.git"]),
             env
         );
+        // A setting that the environment has already is not set again.
+        assert_eq!(after_settings(&cleared, Some("3"), &addresses()), cleared);
         // Two sources of one address give one setting.
         let other = "https://token:other@archestra.example/skills/marketplace.git";
         let both = without_credential_store(&CommandEnv::default(), &[URL, other]);

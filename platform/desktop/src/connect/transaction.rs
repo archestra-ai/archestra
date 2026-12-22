@@ -867,6 +867,20 @@ impl AppSession<'_, '_> {
         );
         let mut run = RunCx::new(self.engine, &self.app, paths.clone());
         run.earlier = earlier;
+        // Every command of the run can make the app fetch a marketplace of
+        // the plan: git keeps the credential of each out of the credential
+        // helpers of the user.
+        let marketplaces: Vec<&str> = plan
+            .steps
+            .iter()
+            .filter_map(|step| match &step.action {
+                Action::ClaudeCodeMarketplace(marketplace)
+                | Action::CodexMarketplace(marketplace) => Some(marketplace.clone_url.as_str()),
+                _ => None,
+            })
+            .collect();
+        run.command_env =
+            super::git_credentials::without_credential_store(&run.command_env, &marketplaces);
         if plan.needs_git && self.engine.runner.find("git", &run.command_env).is_none() {
             return Err(ConnectError::GitMissing {
                 revoke_token: plan.revoke_token.clone(),

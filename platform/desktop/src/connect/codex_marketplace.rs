@@ -197,20 +197,20 @@ pub(crate) fn apply(
         State::Replace(_) => {
             (cx.edit.before_change)()?;
             updating();
-            let _ = run_app(cx, &remove, &secrets, &marketplace.clone_url);
-            run_app(cx, &add, &secrets, &marketplace.clone_url)
+            let _ = run_app(cx, &remove, &secrets);
+            run_app(cx, &add, &secrets)
                 .and_then(succeeded)
                 .map_err(failure)?;
         }
         State::Add => {
             (cx.edit.before_change)()?;
-            match run_app(cx, &add, &secrets, &marketplace.clone_url) {
+            match run_app(cx, &add, &secrets) {
                 Ok(output) if output.success => {}
                 // A clone folder of that name with no entry in the config.
                 Ok(output) if output.output.contains(SOURCE_DIFFERS) => {
                     updating();
-                    let _ = run_app(cx, &remove, &secrets, &marketplace.clone_url);
-                    run_app(cx, &add, &secrets, &marketplace.clone_url)
+                    let _ = run_app(cx, &remove, &secrets);
+                    run_app(cx, &add, &secrets)
                         .and_then(succeeded)
                         .map_err(failure)?;
                 }
@@ -225,24 +225,19 @@ pub(crate) fn apply(
 
 /// Runs the app's command with `args`, prints its output with the secrets
 /// replaced, and returns how it ended. `Err`: why it did not run.
-fn run_app(
-    cx: &StepCx<'_>,
-    args: &[&str],
-    secrets: &[String],
-    clone_url: &str,
-) -> Result<CommandOutput, String> {
+fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<CommandOutput, String> {
     let command = &cx.app.command;
     let program = cx
         .runner
         .find(command, cx.command_env)
         .ok_or_else(|| format!("archestra could not find `{command}` on the PATH"))?;
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    // The clone URL carries a credential: git keeps it out of the
-    // credential helpers of the user (the Keychain on macOS).
-    let env = super::git_credentials::without_credential_store(cx.command_env, &[clone_url]);
+    // The clone URL carries a credential: the environment of the run keeps
+    // it out of the credential helpers of the user
+    // ([`super::git_credentials`]).
     let output = cx
         .runner
-        .run(&program, &args, &env)
+        .run(&program, &args, cx.command_env)
         .map_err(|error| format!("`{command}` could not start: {error}"))?;
     show_output(cx.progress, &output.output, secrets);
     Ok(output)
@@ -263,8 +258,8 @@ pub(crate) fn undo(
     cx: &UndoCx<'_>,
 ) -> Result<Undone, StepError> {
     let undone = undo_registration(entry, cx)?;
-    // As for Claude Code: the setting of git goes once the marketplace is
-    // gone, and not when its undo failed.
+    // As for Claude Code: the setting of git goes after the marketplace,
+    // and not when its undo failed.
     super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
     Ok(undone)
 }
@@ -275,14 +270,11 @@ pub(crate) fn registered_address(entry: &CodexMarketplaceEntry) -> Option<String
     super::git_credentials::address(&recorded(&entry.codex_home, &entry.name)??)
 }
 
-/// The source of the setup that the marketplace is registered with after
-/// its undo ([`super::marketplace`] has the same for Claude Code).
+/// This run's source, when a rollback had to keep it
+/// ([`super::marketplace`] has the same for Claude Code).
 fn source_that_stays(entry: &CodexMarketplaceEntry) -> Option<String> {
-    let source = recorded(&entry.codex_home, &entry.name)??;
-    match &entry.restore {
-        Some(restore) if source != restore.current => None,
-        _ => Some(source),
-    }
+    let restore = entry.restore.as_ref()?;
+    (recorded(&entry.codex_home, &entry.name)?? == restore.current).then(|| restore.current.clone())
 }
 
 fn undo_registration(entry: &CodexMarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {

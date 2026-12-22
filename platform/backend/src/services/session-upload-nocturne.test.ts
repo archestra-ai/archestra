@@ -775,7 +775,9 @@ describe("mineSession with a decision model", () => {
       organizationId: owner.organizationId,
       since: "2026-01-01",
     });
-    expect(window).toMatchObject([{ skipped: false, taskOnly: true }]);
+    expect(window).toMatchObject([
+      { skipped: false, taskOnly: true, skills: [] },
+    ]);
   });
 
   test("a piece longer than triage reads is mined unasked", async ({

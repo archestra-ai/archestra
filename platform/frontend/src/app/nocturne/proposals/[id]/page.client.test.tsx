@@ -110,7 +110,6 @@ const PROPOSAL: NocturneProposalDetail = {
       net_tokens: 5,
       allowed_growth_tokens: 200,
       base_tokens: 490,
-      context_cap_tokens: 2000,
     },
     additional_files: [],
     handoff: null,

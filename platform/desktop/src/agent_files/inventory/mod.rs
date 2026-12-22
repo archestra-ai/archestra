@@ -112,9 +112,10 @@ pub(crate) enum SkillSource {
     User,
     Project,
     Plugin,
-    /// Shipped with the harness.
+    /// Shipped with the harness, or synced to every account by its vendor.
     System,
-    /// Put there by the harness's own sync (Claude Code's `skills/synced`).
+    /// The person's, put there by the harness's own sync (Claude Code's
+    /// `skills/synced`).
     Synced,
 }
 

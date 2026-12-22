@@ -32,10 +32,16 @@ export function errorCode(error: unknown): string | undefined {
  * last one written is the newest.
  */
 export function serialized(save: () => Promise<void>): () => Promise<void> {
-  let saving: Promise<void> = Promise.resolve();
-  return () => {
-    saving = saving.catch(() => {}).then(save);
-    return saving;
+  const queue = writeQueue();
+  return () => queue(save);
+}
+
+/** Runs the writes it is given one after the other, whichever failed before. */
+export function writeQueue(): (write: () => Promise<void>) => Promise<void> {
+  let last: Promise<void> = Promise.resolve();
+  return (write) => {
+    last = last.catch(() => {}).then(write);
+    return last;
   };
 }
 

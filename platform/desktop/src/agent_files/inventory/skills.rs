@@ -66,10 +66,15 @@ impl<'a> Found<'a> {
     }
 
     /// Every skill below `folder`, at any depth up to `depth`: the folders
-    /// with a `SKILL.md`.
-    pub(super) fn tree(&mut self, folder: &Path, source: SkillSource, depth: usize) {
+    /// with a `SKILL.md`. `source` says where the skill of a folder is from.
+    pub(super) fn tree(
+        &mut self,
+        folder: &Path,
+        source: &dyn Fn(&Path) -> SkillSource,
+        depth: usize,
+    ) {
         if folder.join("SKILL.md").is_file() {
-            self.skill(folder, source, None);
+            self.skill(folder, source(folder), None);
             return;
         }
         if depth == 0 {

@@ -22,6 +22,9 @@ use crate::bridge::wait::wait_until;
 use crate::layout;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How long a look at the lock of the tray icon may hold it, with room to
+/// spare.
+const LOOK_WAIT: Duration = Duration::from_millis(300);
 
 /// The lock of the tray icon that runs.
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
@@ -39,10 +42,14 @@ impl TrayLock {
         let lock_path = layout::tray_lock_path(home);
         make_folder(&layout::tray_dir(home))?;
         let file = open_lock_file(&lock_path, true)?;
-        let taken = wait_until(wait, POLL_INTERVAL, || match file.try_lock() {
-            Ok(()) => Ok(Some(())),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
+        // A look at the lock ([`is_running`]) holds it for a moment: a
+        // start that does not wait still tries for that long.
+        let taken = wait_until(wait.max(LOOK_WAIT), POLL_INTERVAL, || {
+            match file.try_lock() {
+                Ok(()) => Ok(Some(())),
+                Err(TryLockError::WouldBlock) => Ok(None),
+                Err(TryLockError::Error(error)) => Err(error),
+            }
         })?;
         if taken.is_none() {
             return Ok(None);
@@ -292,17 +299,20 @@ fn outdated(running: Option<&str>, to_start: Option<&str>) -> bool {
 /// this program writes its process id to `tray.follows-agent` too: it
 /// starts no watch while an agent answers.
 pub fn watches_nocturne_itself(home: &Path) -> bool {
-    if !is_running(home).unwrap_or(false) {
-        return false;
-    }
     let id = |path: PathBuf| {
         fs::read_to_string(path)
             .ok()
             .map(|text| text.trim().to_owned())
     };
-    let running = id(layout::tray_pid_path(home));
-    // No id yet: a tray icon that starts just now. The next look knows.
-    running.is_none() || running != id(layout::tray_follows_agent_path(home))
+    let last = id(layout::tray_pid_path(home));
+    // The tray icon that runs, or ran last, is of this program: no look at
+    // the lock, which holds it for a moment.
+    if last.is_some() && last == id(layout::tray_follows_agent_path(home)) {
+        return false;
+    }
+    // Another one, or one that starts just now and wrote no id yet: it
+    // counts while it runs.
+    is_running(home).unwrap_or(false)
 }
 
 /// The folder of the tray icon, private to the user: the socket of the

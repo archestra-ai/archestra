@@ -72,13 +72,15 @@ impl State {
                 .is_some_and(|age| age > FRESH_FOR.as_secs())
     }
 
-    /// The last look of the agent reached Archestra, and is not old.
-    pub fn reaches_archestra(&self) -> bool {
+    /// The last look of the agent reached Archestra, with its ask for the
+    /// proposals, and is not old: the agent sees Archestra as the tray icon
+    /// would.
+    pub fn sees_archestra(&self) -> bool {
         !self.is_stale()
             && self
                 .observation
                 .as_ref()
-                .is_some_and(|observation| observation.reachable)
+                .is_some_and(|observation| observation.reachable && !observation.proposals_failed)
     }
 }
 
@@ -174,12 +176,13 @@ pub fn state(home: &Path) -> Option<State> {
         .filter(|state| state.format >= FORMAT)
 }
 
-/// An agent answers, and its last look reached Archestra: it is the one
-/// that waits for the Nocturne proposals. One that cannot reach Archestra
-/// (as behind a proxy that only the session of the tray icon knows) leaves
-/// them to the watch of the tray icon.
-pub fn reaches_archestra(home: &Path) -> bool {
-    state(home).is_some_and(|state| state.reaches_archestra())
+/// An agent answers, and its last look reached Archestra, with its ask for
+/// the proposals: it is the one that waits for the Nocturne proposals. One
+/// that cannot (behind a proxy that only the session of the tray icon
+/// knows, or with a credential store that does not give it the device key)
+/// leaves them to the watch of the tray icon.
+pub fn sees_archestra(home: &Path) -> bool {
+    state(home).is_some_and(|state| state.sees_archestra())
 }
 
 /// Asks the agent to ask the current Archestra again now, as after a switch
@@ -232,10 +235,10 @@ mod tests {
     #[test]
     fn an_old_observation_and_one_with_no_answer_are_not_relied_on() {
         let home = tempfile::tempdir().expect("home");
-        assert!(!reaches_archestra(home.path()), "no agent runs");
+        assert!(!sees_archestra(home.path()), "no agent runs");
         let watch = Arc::new(Watch::default());
         serve(home.path(), Arc::clone(&watch)).expect("serve");
-        assert!(!reaches_archestra(home.path()), "nothing found yet");
+        assert!(!sees_archestra(home.path()), "nothing found yet");
 
         let found = Observation {
             reachable: true,
@@ -244,22 +247,30 @@ mod tests {
         watch.keep(found.clone());
         let fresh = state(home.path()).expect("the state");
         assert!(fresh.observation_age_seconds.is_some_and(|age| age < 60));
-        assert!(!fresh.is_stale() && fresh.reaches_archestra());
-        assert!(reaches_archestra(home.path()));
+        assert!(!fresh.is_stale() && fresh.sees_archestra());
+        assert!(sees_archestra(home.path()));
 
         watch.keep(Observation::unreachable("https://acme.example.com"));
-        assert!(!reaches_archestra(home.path()), "Archestra did not answer");
+        assert!(!sees_archestra(home.path()), "Archestra did not answer");
+        watch.keep(Observation {
+            proposals_failed: true,
+            ..found.clone()
+        });
+        assert!(
+            !sees_archestra(home.path()),
+            "the ask for the proposals got no answer"
+        );
 
         watch.keep_from(found, FRESH_FOR + Duration::from_secs(5));
         let old = state(home.path()).expect("the state");
-        assert!(old.is_stale() && !old.reaches_archestra());
+        assert!(old.is_stale() && !old.sees_archestra());
 
         // The state of an agent that does not say the age is taken as it is.
         let unaged: State = serde_json::from_str(
             r#"{"format":1,"version":"0.6.0","observation":{"baseUrl":"https://a.example.com","reachable":true}}"#,
         )
         .expect("a state");
-        assert!(!unaged.is_stale() && unaged.reaches_archestra());
+        assert!(!unaged.is_stale() && unaged.sees_archestra());
     }
 
     /// A second agent of the same user does not take the API of the one

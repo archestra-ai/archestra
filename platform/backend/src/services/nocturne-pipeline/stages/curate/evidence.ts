@@ -148,7 +148,7 @@ export function renderEvidenceIndex(insights: InsightBrief[]): string {
   ];
   for (const item of insights) {
     lines.push(
-      `## ${item.insight_id} | weight=${item.weight.toFixed(2)} | budget=${item.budget_tokens} | kind=${item.kind} | sessions=${item.sessions} pieces=${item.pieces} days=${item.days}`,
+      `## ${item.insight_id} | weight=${item.weight.toFixed(2)} | kind=${item.kind} | sessions=${item.sessions} pieces=${item.pieces} days=${item.days} people=${item.people} audience=${item.audience}`,
     );
     lines.push(`file: ${item.evidence_file} (${item.evidence_lines} lines)`);
     lines.push(`what: ${item.what.replace(/\s+/g, " ").trim()}`);

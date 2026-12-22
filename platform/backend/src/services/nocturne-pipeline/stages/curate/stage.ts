@@ -23,7 +23,7 @@ import { NocturneModelFailed } from "../../../nocturne-llm";
 import { materializeRepoCheckout } from "../../../nocturne-repo-checkout";
 import {
   NocturneRunError,
-  serialized,
+  writeQueue,
   errorCode,
   errorName,
 } from "../../../nocturne-run-support";
@@ -32,6 +32,8 @@ import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
+import { publishScope, routedProposals } from "../publish";
+import { proposalScorer } from "../score";
 import { type ScopeCheckout, trackedFiles } from "./checkout";
 import {
   renderEvidenceIndex,
@@ -49,12 +51,17 @@ import {
   type ScopeProgress,
   unique,
 } from "./progress";
+import { pinRunProposals } from "./run-proposals";
 
 /**
  * The curator stage: an agent per scope (a canonical repository at a pinned
  * commit, or a person's own setup), its proposals going through the core's
  * sink. Every answered turn and tool result is kept in the run's state, so a
  * resumed scope never asks the provider a turn it has.
+ *
+ * The repositories' scopes run first, then each person's own, which is told
+ * what those proposed: else both propose the same change. Each scope is
+ * scored and published as it ends, finished or not.
  */
 export async function curate(params: {
   run: RunContext;
@@ -71,16 +78,34 @@ export async function curate(params: {
     await checkpoint();
   }
   const progress = state.curator;
-  const save = serialized(checkpoint);
+  const write = writeQueue();
+  const save = () => write(checkpoint);
+  const score = proposalScorer({ run, state, save });
   const ledgerWrites: LedgerWrites = { last: Promise.resolve() };
   // The first scope that fails the attempt stops the others.
-  await pool({
-    items: progress.scopes.filter((scope) => !scope.outcome),
-    limit: SCOPE_CONCURRENCY,
-    signal: params.signal,
-    fn: (scope, signal) =>
-      curateScope({ ...params, progress, scope, save, signal, ledgerWrites }),
-  });
+  const phase = (scopes: ScopeProgress[]) =>
+    pool({
+      items: scopes.filter((scope) => !scope.published),
+      limit: SCOPE_CONCURRENCY,
+      signal: params.signal,
+      fn: async (scope, signal) => {
+        if (!scope.outcome) {
+          await curateScope({
+            ...params,
+            progress,
+            scope,
+            save,
+            signal,
+            ledgerWrites,
+          });
+        }
+        await score(routedProposals([scope]), signal);
+        await write(() => publishScope({ run, state, scope }));
+      },
+    });
+  await phase(progress.scopes.filter((scope) => scope.repo !== null));
+  if (await pinRunProposals(run, progress)) await save();
+  await phase(progress.scopes.filter((scope) => scope.repo === null));
   return { notice: failureNotice(progress.scopes) };
 }
 
@@ -387,6 +412,7 @@ async function startScopeAgent(
       ...scope.input,
       rejected_feedback: scope.rejected.map((item) => item.wire),
       merged_proposals: scope.landed.map((item) => item.wire),
+      run_proposals: scope.runProposals ?? [],
       // A repository scope's brief is shared: only a person's own brief
       // names the repository skills they uploaded.
       repo_skill_names: scope.owner

@@ -37,10 +37,22 @@ type Paginated<T> = {
  * while that first run goes, so its page follows it closely.
  */
 export function useNocturneRuns({ watchFirstRun = false } = {}) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: nocturneKeys.runs,
-    queryFn: async () =>
-      (await read<NocturneRun[]>({ url: "/api/nocturne/runs" })) ?? [],
+    queryFn: async () => {
+      const before = queryClient.getQueryData<NocturneRun[]>(nocturneKeys.runs);
+      const runs =
+        (await read<NocturneRun[]>({ url: "/api/nocturne/runs" })) ?? [];
+      // A run publishes as it goes: the open lists follow it, to its end.
+      if ([...(before ?? []), ...runs].some(isRunActive)) {
+        void queryClient.invalidateQueries({
+          queryKey: nocturneKeys.proposals,
+        });
+        void queryClient.invalidateQueries({ queryKey: nocturneKeys.insights });
+      }
+      return runs;
+    },
     // A run takes minutes: read the list again until it ends.
     refetchInterval: (query) => {
       const runs = query.state.data;

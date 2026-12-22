@@ -17,6 +17,8 @@ import {
   inArray,
   isNull,
   lt,
+  ne,
+  notExists,
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
@@ -321,45 +323,142 @@ class NocturneRunModel {
    * locked first, so a retraction (which locks it before it deletes)
    * either finds this state or is seen by this check.
    */
-  static async saveState(
-    params: NocturneRunLease & {
-      state: Record<string, unknown> & { stage: NocturneRunStage };
-      records: readonly string[];
-      /**
-       * Answers counted with this state, in the same write: a state that
-       * marks answers as counted is saved with their calls or not at all.
-       */
-      counted?: NocturneCalls;
+  static async saveState(params: StateToKeep): Promise<void> {
+    await keepState(params);
+  }
+
+  /**
+   * Store the insights the Curator is about to read, while the run goes on:
+   * as `saveOutput` stores them, which stores them again to no effect.
+   */
+  static async saveInsights(params: {
+    lease: NocturneRunLease;
+    evidence: Record<string, NocturneEvidenceVersion>;
+    insights: RunOutputInsight[];
+  }): Promise<void> {
+    const { evidence, insights } = params;
+    const refs = insights.flatMap(({ entries, quotes }) => [
+      ...entries,
+      ...quotes,
+    ]);
+    await fenced(params.lease, async (tx, { organizationId }) => {
+      const standing = await standingRecords(tx, {
+        organizationId,
+        recordIds: [...new Set(refs.map(({ recordId }) => recordId))],
+        evidence,
+      });
+      await storeInsights(tx, {
+        organizationId,
+        runId: params.lease.id,
+        base: Date.now(),
+        insights,
+        standing,
+      });
+    });
+  }
+
+  /**
+   * Store what one of the run's scopes decided, as `saveOutput` stores
+   * decisions, with the state that says it is stored (`saveState`): both or
+   * neither. An insight that went since the run stored it takes nothing.
+   */
+  static async saveScopeOutput(
+    params: StateToKeep & {
+      evidence: Record<string, NocturneEvidenceVersion>;
+      decisions: NocturneRunDecision[];
     },
   ): Promise<void> {
-    const table = schema.nocturneRunsTable;
-    const { state, counted } = params;
-    const kept = await fenced(params, async (tx, run) => {
-      const records = [...new Set(params.records)];
+    const { evidence, decisions } = params;
+    const changes = changesOf(decisions);
+    await keepState(params, async (tx, { organizationId }) => {
       const standing = await standingRecords(tx, {
-        organizationId: run.organizationId,
-        recordIds: records,
-        evidence: null,
+        organizationId,
+        recordIds: [
+          ...new Set(
+            changes.flatMap(({ citations }) =>
+              citations.map(({ recordId }) => recordId),
+            ),
+          ),
+        ],
+        evidence,
       });
-      if (standing.size < records.length) {
-        await tx
-          .update(table)
-          .set({ state: null, claimToken: null })
-          .where(eq(table.id, params.id));
-        return false;
-      }
-      await tx
-        .update(table)
-        .set({
-          state,
-          stage: state.stage,
-          ...(counted ? plusCalls(state.stage, counted) : {}),
-        })
-        .where(eq(table.id, params.id));
-      return true;
+      const stored = await existingInsights(tx, [
+        ...new Set(
+          decisions.flatMap((decision) =>
+            decision.kind === "change"
+              ? decision.insightIds
+              : [decision.insightId],
+          ),
+        ),
+      ]);
+      const storedInsight = (id: string) => (stored.has(id) ? [id] : []);
+      await storeDecisions(tx, { runId: params.id, decisions, storedInsight });
+      await storeProposals(tx, {
+        organizationId,
+        runId: params.id,
+        base: Date.now(),
+        changes,
+        standing,
+        storedInsight,
+      });
     });
-    // The scrub is kept: the run starts again from its records.
-    if (!kept) throw new NocturneLostClaim();
+  }
+
+  /**
+   * Delete the proposals the run published that nobody rated or applied, as
+   * it starts over: it proposes anew, and only a later run's proposal
+   * supersedes another. An apply that failed changed nothing: it keeps none.
+   */
+  static async dropUnreviewedProposals(lease: NocturneRunLease): Promise<void> {
+    const proposals = schema.nocturneProposalsTable;
+    const labels = schema.nocturneLabelsTable;
+    const applies = schema.nocturneAppliesTable;
+    await nocturneTransaction(async (tx) => {
+      await holdRunTask(tx, lease.task);
+      const [run] = await tx
+        .select({ organizationId: schema.nocturneRunsTable.organizationId })
+        .from(schema.nocturneRunsTable)
+        .where(eq(schema.nocturneRunsTable.id, lease.id));
+      if (!run) throw new NocturneLostClaim();
+      // A label is written under this lock, and an apply holds its proposal's
+      // row: with both taken first, the delete sees every one that commits.
+      await lockNocturneOrganization(tx, run.organizationId);
+      await holdRun(tx, lease);
+      await tx
+        .select({ id: proposals.id })
+        .from(proposals)
+        .where(eq(proposals.runId, lease.id))
+        .orderBy(proposals.id)
+        .for("update");
+      await tx.delete(proposals).where(
+        and(
+          eq(proposals.runId, lease.id),
+          notExists(
+            tx
+              .select({ id: labels.id })
+              .from(labels)
+              .where(
+                and(
+                  eq(labels.organizationId, proposals.organizationId),
+                  eq(labels.targetType, "proposal"),
+                  eq(labels.targetId, proposals.id),
+                ),
+              ),
+          ),
+          notExists(
+            tx
+              .select({ id: applies.id })
+              .from(applies)
+              .where(
+                and(
+                  eq(applies.proposalId, proposals.id),
+                  ne(applies.state, "failed"),
+                ),
+              ),
+          ),
+        ),
+      );
+    });
   }
 
   /**
@@ -453,9 +552,10 @@ class NocturneRunModel {
   }
 
   /**
-   * Store what the run found and mark it done, in one transaction: a run
-   * that stops halfway stores nothing and stores it all on its next attempt.
-   * Its decisions name its insights by their ids.
+   * Store what the run found and mark it done, in one transaction. What was
+   * stored before (`saveInsights`, `saveScopeOutput`) stays as it is: an
+   * insight is stored once, and `decisions` are those not stored yet. They
+   * name the run's insights by their ids.
    *
    * Only evidence that still stands is published: a record that is gone,
    * tombstoned, or whose entries changed since the run read it (its version
@@ -492,9 +592,7 @@ class NocturneRunModel {
     // A millisecond apart: the read side sorts by creation time, and so
     // keeps the job's order.
     const base = Date.now();
-    const changes = params.decisions.flatMap((decision) =>
-      decision.kind === "change" ? [decision] : [],
-    );
+    const changes = changesOf(params.decisions);
     await fenced(params.lease, async (tx) => {
       const runs = schema.nocturneRunsTable;
 
@@ -599,6 +697,12 @@ type RunOutputInsight = {
 
 type Change = Extract<NocturneRunDecision, { kind: "change" }>;
 
+function changesOf(decisions: NocturneRunDecision[]): Change[] {
+  return decisions.flatMap((decision) =>
+    decision.kind === "change" ? [decision] : [],
+  );
+}
+
 /**
  * The run's insights, of the evidence that stands: a new one with none left
  * is not stored. An earlier one that gains an entry loses its no-change.
@@ -619,9 +723,7 @@ async function storeInsights(
     entries.filter((entry) => standing.has(entry.recordId));
   const earlier = await existingInsights(
     tx,
-    params.insights.flatMap((insight) =>
-      insight.existing ? [insight.id] : [],
-    ),
+    params.insights.map((insight) => insight.id),
   );
   const stored = new Set<string>();
   for (const [k, insight] of params.insights.entries()) {
@@ -629,7 +731,8 @@ async function storeInsights(
     // A quote is its entry's text: it stands with its record.
     const quotes = stands(insight.quotes);
     const { id } = insight;
-    const kept = insight.existing && earlier.has(id);
+    // An earlier run's, or this run's own stored before.
+    const kept = earlier.has(id);
     if (!kept) {
       // A new insight with no evidence left is not kept.
       if (entries.length === 0) continue;
@@ -737,10 +840,20 @@ async function storeProposals(
   },
 ): Promise<void> {
   const { organizationId, runId, base, standing, storedInsight } = params;
+  if (params.changes.length === 0) return;
+  // A run that started over keeps the proposals people rated or applied: the
+  // very same edit is not stored beside one.
+  const table = schema.nocturneProposalsTable;
+  const before = await tx
+    .select({ fingerprint: table.fingerprint })
+    .from(table)
+    .where(eq(table.runId, runId));
+  const known = new Set(before.map((row) => row.fingerprint));
   for (const [
     k,
     { kind: _, insightIds, citations, ...proposal },
   ] of params.changes.entries()) {
+    if (known.has(proposal.fingerprint)) continue;
     // Each with the prompts its record holds: a retraction of them
     // finds it after the record is gone (`nocturneEvidence.retract`).
     const cited = citations.flatMap(({ recordId, ...citation }) => {
@@ -788,6 +901,56 @@ function plusCalls(stage: NocturneTokenStage, { calls, usage }: NocturneCalls) {
     )
   )`;
   return { stageTokens, callsDone: sql`${table.callsDone} + ${calls}` };
+}
+
+/** A run's state to save, and what the save rests on. */
+type StateToKeep = NocturneRunLease & {
+  state: Record<string, unknown> & { stage: NocturneRunStage };
+  records: readonly string[];
+  /**
+   * Answers counted with this state, in the same write: a state that
+   * marks answers as counted is saved with their calls or not at all.
+   */
+  counted?: NocturneCalls;
+};
+
+/**
+ * Save the state (`NocturneRunModel.saveState`), and with it what `also`
+ * writes, in one transaction.
+ */
+async function keepState(
+  params: StateToKeep,
+  also?: (tx: Transaction, run: { organizationId: string }) => Promise<void>,
+): Promise<void> {
+  const table = schema.nocturneRunsTable;
+  const { state, counted } = params;
+  const kept = await fenced(params, async (tx, run) => {
+    const records = [...new Set(params.records)];
+    const standing = await standingRecords(tx, {
+      organizationId: run.organizationId,
+      recordIds: records,
+      evidence: null,
+    });
+    if (standing.size < records.length) {
+      await tx
+        .update(table)
+        .set({ state: null, claimToken: null })
+        .where(eq(table.id, params.id));
+      return false;
+    }
+    await also?.(tx, run);
+    await tx
+      .update(table)
+      .set({
+        state,
+        stage: state.stage,
+        ...(counted ? plusCalls(state.stage, counted) : {}),
+      })
+      .where(eq(table.id, params.id));
+    return true;
+  });
+  // The scrub is kept: the run starts again from its records.
+  if (!kept) throw new NocturneLostClaim();
 }
 
 /**

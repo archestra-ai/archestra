@@ -136,6 +136,18 @@ fn claude_code_reports_every_scope_without_secret_values_or_archestra_plugins() 
         "---\nname: morning\n---\n",
     );
     write(
+        &home.join(".claude/skills/synced/bucket/standup/SKILL.md"),
+        "---\nname: standup\n---\n",
+    );
+    write(
+        &home.join(".claude/skills/synced/bucket/manifest.json"),
+        &json!({"skills": [
+            {"skillId": "morning", "name": "morning", "source": "anthropic-example"},
+            {"skillId": "skill_01", "name": "standup", "source": "custom"}
+        ]})
+        .to_string(),
+    );
+    write(
         &project.join(".agents/skills/deploy/SKILL.md"),
         "---\nname: deploy\n---\n",
     );
@@ -167,7 +179,9 @@ fn claude_code_reports_every_scope_without_secret_values_or_archestra_plugins() 
         skills(&inventory),
         [
             (claude("user"), None, "investigate".to_owned()),
-            (claude("synced"), None, "morning".to_owned()),
+            // Anthropic's own, by the manifest of the sync.
+            (claude("system"), None, "morning".to_owned()),
+            (claude("synced"), None, "standup".to_owned()),
             (claude("plugin"), tools_ref, "fmt".to_owned()),
             (claude("project"), demo, "deploy".to_owned()),
         ]
@@ -215,8 +229,8 @@ fn claude_code_reports_every_scope_without_secret_values_or_archestra_plugins() 
         investigate["files"],
         json!([{"path": "scripts/x.py", "content": "print('x')\n", "encoding": "utf8"}])
     );
-    assert_eq!(sent["skills"][3].get("content"), None);
-    assert_eq!(sent["skills"][3]["digest"].as_str().unwrap().len(), 64);
+    assert_eq!(sent["skills"][4].get("content"), None);
+    assert_eq!(sent["skills"][4]["digest"].as_str().unwrap().len(), 64);
 }
 
 #[test]

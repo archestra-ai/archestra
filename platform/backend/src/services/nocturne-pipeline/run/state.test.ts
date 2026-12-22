@@ -6,7 +6,7 @@ import {
 } from "@/services/nocturne-pipeline/run/state";
 
 describe("parseRunState", () => {
-  test.each([4, 5, 6, STATE_VERSION])(
+  test.each([4, 5, 6, 7, 8, STATE_VERSION])(
     "reads what a finished run of version %i saw",
     (version) => {
       expect(parseRunState({ version, stage: "done", seen: ["a"] })).toEqual({

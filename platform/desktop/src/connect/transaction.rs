@@ -1423,7 +1423,14 @@ impl AppSession<'_, '_> {
             });
         }
         let (receipt, from_file) = match (receipt::load(&home, &id)?, adopted) {
-            (Some(receipt), _) => (receipt, true),
+            (Some(mut receipt), _) => {
+                if id == super::desktop::CLIENT_ID {
+                    let beside =
+                        super::desktop::profile::credentials_beside(self.engine.env, &receipt.undo);
+                    receipt.undo.extend(beside);
+                }
+                (receipt, true)
+            }
             (None, Some(entries)) if parts.is_none() && !entries.is_empty() => {
                 let all = [
                     Base::ArchestraDir,

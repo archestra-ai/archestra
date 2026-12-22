@@ -858,6 +858,26 @@ fn an_installer_that_ran_after_the_setup_is_taken_over_where_the_setup_is_meant(
     third_party_is_gone(&run);
     assert_eq!(run.parts()[0].1, "done");
 
+    // So did it before the deployment moved to another address.
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    let mut before_the_move = crate::connect::receipt::load(run.env.home(), super::CLIENT_ID)
+        .expect("load")
+        .expect("a receipt");
+    before_the_move.base_url = "https://old.example.com".to_owned();
+    assert!(before_the_move.deployment_id.is_some());
+    before_the_move.save(run.env.home()).expect("save");
+    run.installers_setup(PROFILE_ID);
+    let file = format!("configLibrary/{PROFILE_ID}.json");
+    let mut at_the_old_address = run.json(&file);
+    at_the_old_address["inferenceGatewayBaseUrl"] = json!("https://old.example.com/v1/anthropic/p");
+    at_the_old_address["managedMcpServers"][0]["url"] = json!("https://old.example.com/v1/mcp/g");
+    run.write(&file, &at_the_old_address);
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the refresh at the new address");
+    third_party_is_gone(&run);
+
     // The receipt is of another deployment, and the connect moves Desktop
     // to the one of the installer.
     let run = Run::new();
@@ -900,6 +920,94 @@ fn an_installer_that_ran_after_the_setup_is_taken_over_where_the_setup_is_meant(
     run.connect_taking_over(&plan("all-macos").without_parts(&[Part::Proxy]))
         .expect("the LLM proxy off");
     third_party_is_gone(&run);
+}
+
+/// An installer of the same deployment ran over a setup with the LLM proxy:
+/// what it wrote goes with the setup, a key among the headers too, both
+/// with the LLM proxy off and with a disconnect. A profile under an id of
+/// before goes from the list with its file, and the profile that the
+/// person had before the setup is applied again.
+#[test]
+fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
+    const PROXY: &str = "https://archestra.example.com/v1/anthropic/profile-123";
+    let of_before = super::uuid5_of_url(&format!("archestra-desktop:{PROXY}"));
+    let connected = || {
+        let run = Run::new();
+        run.write(
+            "configLibrary/_meta.json",
+            &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
+        );
+        run.write(
+            &format!("configLibrary/{MINE}.json"),
+            &json!({ "inferenceProvider": "bedrock" }),
+        );
+        run.fake
+            .accepted
+            .lock()
+            .expect("accepted")
+            .push(FRESH.to_owned());
+        run.connect_taking_over(&plan("all-macos"))
+            .expect("connect");
+        run
+    };
+    let tools_only = plan("all-macos").without_parts(&[Part::Proxy]);
+
+    let run = connected();
+    run.installers_setup(PROFILE_ID);
+    run.connect_taking_over(&tools_only)
+        .expect("the LLM proxy off");
+    assert!(run.nowhere(INSTALLER) && run.nowhere(PASSED_ON));
+
+    let run = connected();
+    run.installers_setup(PROFILE_ID);
+    run.disconnect();
+    assert!(run.nowhere(INSTALLER) && run.nowhere(PASSED_ON));
+
+    let earlier_installer = |run: &Run| {
+        run.write(
+            "configLibrary/_meta.json",
+            &json!({
+                "appliedId": of_before,
+                "entries": [
+                    { "id": MINE, "name": "Mine" },
+                    { "id": PROFILE_ID, "name": "Archestra Desktop" },
+                    { "id": of_before, "name": "Archestra Desktop" },
+                ],
+            }),
+        );
+        run.write(
+            &format!("configLibrary/{of_before}.json"),
+            &json!({
+                "inferenceGatewayBaseUrl": PROXY,
+                "inferenceGatewayApiKey": INSTALLER,
+            }),
+        );
+    };
+    let run = connected();
+    earlier_installer(&run);
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("the refresh");
+    assert_eq!(
+        run.json("configLibrary/_meta.json"),
+        json!({
+            "appliedId": PROFILE_ID,
+            "entries": [
+                { "id": MINE, "name": "Mine" },
+                { "id": PROFILE_ID, "name": "Archestra Desktop" },
+            ],
+        })
+    );
+    assert!(run.nowhere(INSTALLER));
+
+    let run = connected();
+    earlier_installer(&run);
+    run.connect_taking_over(&tools_only)
+        .expect("the LLM proxy off");
+    assert_eq!(
+        run.json("configLibrary/_meta.json"),
+        json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] })
+    );
+    assert!(run.nowhere(INSTALLER));
 }
 
 /// The first installers named their profile by an address of the setup,

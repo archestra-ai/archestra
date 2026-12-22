@@ -600,6 +600,9 @@ pub(crate) enum Target {
     Step(String),
     Marketplace(String),
     Secret(String),
+    /// A profile in Claude Desktop's list, by its id: an installer's of
+    /// before can be there beside the setup's.
+    DesktopProfile(PathBuf, String),
 }
 
 impl UndoEntry {
@@ -618,7 +621,7 @@ impl UndoEntry {
             Undo::TomlKey(e) => Target::Json("tomlKey", e.file.clone(), e.at.clone()),
             Undo::TomlKeyRemoved(e) => Target::Json("tomlKeyRemoved", e.file.clone(), e.at.clone()),
             Undo::CodexMarketplace(e) => Target::Marketplace(format!("codex:{}", e.name)),
-            Undo::ClaudeDesktopProfile(e) => Target::File(e.meta.clone()),
+            Undo::ClaudeDesktopProfile(e) => Target::DesktopProfile(e.meta.clone(), e.id.clone()),
             Undo::ClaudeDesktopSecret(e) => Target::Secret(e.account.clone()),
         }
     }
@@ -1036,7 +1039,13 @@ fn undo_json_key(
         |document, _, _| {
             let current = document.get(&e.at);
             let is_replaced = current == e.replaced.value();
-            let holds_wrote = current.is_some_and(|value| value_hash(value) == e.wrote);
+            // Nothing in the setup's own profile of Claude Desktop is the
+            // person's: what an installer wrote over the setup there (it can
+            // hold a key) goes as the setup's value does.
+            let setups_own = e.replaced.value().is_none()
+                && super::desktop::profile::is_the_setups_file(cx.client_id, &e.file);
+            let holds_wrote =
+                setups_own || current.is_some_and(|value| value_hash(value) == e.wrote);
             let mut undone = JsonUndone::default();
             if is_replaced {
                 return Ok((document.clone(), undone));

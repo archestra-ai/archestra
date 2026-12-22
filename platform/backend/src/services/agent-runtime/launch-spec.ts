@@ -38,6 +38,7 @@ import { archestraMarkWithText } from "@/services/archestra-mark";
 import { isGuardrailsV2Active } from "@/services/guardrails-deployment";
 import { MCP_RESOURCE_REFERENCE_PREFIX } from "@/services/identity-providers/enterprise-managed/authorization";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
+import { resolveRunAccountUserId } from "@/services/service-account-delegation";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
 import type {
   AgentRunInput,
@@ -327,6 +328,7 @@ export async function buildAgentRunLaunchSpec(params: {
     : await createProviderBackedVirtualKey({
         organizationId: params.organizationId,
         actor: params.actor,
+        agentId: params.agentId,
         taskId: params.taskId,
         provider: llm.selectedProvider,
         model: llm.selectedModel,
@@ -727,6 +729,7 @@ function claudeCodeCustomHeaders(params: {
 async function createProviderBackedVirtualKey(params: {
   organizationId: string;
   actor: A2AActor;
+  agentId: string;
   taskId: string;
   provider: SupportedProvider;
   model: string;
@@ -747,6 +750,10 @@ async function createProviderBackedVirtualKey(params: {
   const providerApiKey = await bindRunProviderKey({
     organizationId: params.organizationId,
     actor: params.actor,
+    accountUserId: await resolveRunAccountUserId({
+      actor: params.actor,
+      agentId: params.agentId,
+    }),
     provider: params.provider,
     model: params.model,
     companyConnectionId: params.companyConnectionId,

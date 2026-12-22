@@ -68,6 +68,11 @@ pub struct Session {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub first_prompt: usize,
+    /// The skills and /commands that ran in the pieces before this one: the agent goes on
+    /// working by them after a compaction, with no new call to show for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub ran_before: Vec<String>,
 }
 
 /// A compaction of the agent's context: the events before `at` were summed up.
@@ -234,6 +239,15 @@ impl PieceLoads {
     }
 }
 
+/// Adds the skills and /commands `events` run to `ran`, each once, in the order they first ran.
+pub(crate) fn add_skills<'a>(ran: &mut Vec<String>, events: impl IntoIterator<Item = &'a Event>) {
+    for name in events.into_iter().filter_map(Event::skill) {
+        if !ran.iter().any(|r| r == name) {
+            ran.push(name.to_owned());
+        }
+    }
+}
+
 impl Event {
     /// The skill or /command the event runs.
     pub(crate) fn skill(&self) -> Option<&str> {
@@ -372,6 +386,7 @@ impl Session {
     pub fn pieces(&self) -> Vec<Session> {
         let mut out = Vec::new();
         let (mut from, mut start, mut first_prompt) = (0, self.start.clone(), 0);
+        let mut ran = self.ran_before.clone();
         let ends = self
             .compactions
             .iter()
@@ -381,6 +396,8 @@ impl Session {
             let to = to.clamp(from, self.events.len());
             let events = self.events[from..to].to_vec();
             let prompts = events.iter().filter(|e| e.role == Role::User).count();
+            let ran_before = ran.clone();
+            add_skills(&mut ran, &events);
             out.push(Session {
                 id: match n {
                     0 => self.id.clone(),
@@ -394,6 +411,7 @@ impl Session {
                 events,
                 compactions: Vec::new(),
                 first_prompt,
+                ran_before,
             });
             (from, start, first_prompt) = (to, end, first_prompt + prompts);
         }
@@ -1281,6 +1299,25 @@ mod tests {
         assert_eq!(read(""), 1);
         let oversized = format!("{}\n", "x".repeat(MAX_LINE_BYTES + 1));
         assert_eq!(read(&oversized), 0);
+    }
+
+    #[test]
+    fn a_piece_knows_the_skills_that_ran_before_its_compaction() {
+        let skill = |name: &str| Event {
+            role: Role::Tool,
+            text: name.into(),
+            tool: "Skill".into(),
+        };
+        let cut = |at| Compaction { at, time: None };
+        let session = Session {
+            events: vec![skill("review"), skill("deploy"), skill("review")],
+            compactions: vec![cut(1), cut(2)],
+            ..Session::default()
+        };
+        let known: Vec<Vec<String>> = (session.pieces().into_iter())
+            .map(|p| p.ran_before)
+            .collect();
+        assert_eq!(known, [vec![], vec!["review"], vec!["review", "deploy"]]);
     }
 
     #[test]

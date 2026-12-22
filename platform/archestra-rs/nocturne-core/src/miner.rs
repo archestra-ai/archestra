@@ -11,7 +11,7 @@ use crate::hash::fields_hash;
 use crate::prompts::{MINER, Prompt};
 use crate::render::render_events;
 use crate::repo::canonical_repo;
-use crate::session::{Event, Role, Session};
+use crate::session::{Event, Role, Session, add_skills};
 use crate::sink::ContentHash;
 use crate::text::{clip, head, json_object, objects, or_none, python_json, text_of, truthy};
 use crate::{MINER_VERSION, NocturneError, Thresholds};
@@ -680,13 +680,10 @@ fn new_id(letter: char, next: &mut u32) -> String {
 /// The events of `part`, the skills that ran up to its end, and the prompts before it.
 fn events_of(t: &Session, part: Part) -> (Vec<&Event>, Vec<String>, usize) {
     let to = part.to.min(t.events.len());
-    let (mut done, mut out, mut ran) = (0, Vec::new(), Vec::<String>::new());
+    let (mut done, mut out) = (0, Vec::new());
+    let mut ran = t.ran_before.clone();
+    add_skills(&mut ran, &t.events[..to]);
     for (k, e) in t.events[..to].iter().enumerate() {
-        if let Some(name) = e.skill()
-            && !ran.iter().any(|r| r == name)
-        {
-            ran.push(name.to_owned());
-        }
         match k < part.from {
             true => done += usize::from(e.role == Role::User),
             false => out.push(e),

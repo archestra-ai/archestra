@@ -9472,6 +9472,10 @@ describe("rendering runtime text for this client", () => {
       sessionId: "drive-session",
       organizationId,
       callerId: `user:${admin.id}`,
+      // A client names gateway tools with its own prefix.
+      toolIdentity: identityStub({
+        canonicalize: (name) => name.replace(/^mcp__archestra__/, ""),
+      }),
     });
     trustedOf(context).request = {
       tools: stubRequestTools(),
@@ -9496,7 +9500,7 @@ describe("rendering runtime text for this client", () => {
         ...context,
         toolCalls: ["read_file_content", "copy_file"].map((name) => ({
           id: name,
-          name: `drive_prod__${name}`,
+          name: `mcp__archestra__drive_prod__${name}`,
           arguments: { fileId: "F" },
         })),
       });

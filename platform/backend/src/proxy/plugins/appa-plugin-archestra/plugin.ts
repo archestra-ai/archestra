@@ -2412,7 +2412,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           (await unverifiedDriveNote({
             organizationId: session.organization_id,
             userId: callerUserId(session.caller_id),
-            tool: identity.name,
+            // A dispatch target is already canonical; a direct call still
+            // carries the client's prefix, such as `mcp__archestra__`.
+            tool: identity.dispatch
+              ? identity.name
+              : this.canonicalize(binding, call),
           }).catch((err) => {
             // Ancillary prose must not interrupt a ruled batch or its cancellation.
             logger.warn({ err }, "OpenAPPA could not check a Drive connection");

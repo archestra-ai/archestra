@@ -1245,11 +1245,16 @@ fn a_run_that_leaves_no_profile_applied_tells_of_the_persons_own() {
 /// that stays, the person gets both of their own back, or neither.
 #[test]
 fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
-    let said = |own: bool| {
+    let said = |own: bool, mode: &str| {
         let run = Run::new();
         run.connect_taking_over(&plan("mcp-only-macos"))
             .expect("connect");
         run.installers_setup(PROFILE_ID);
+        // An installer without the LLM proxy writes 1p.
+        run.write(
+            "claude_desktop_config.json",
+            &json!({ "deploymentMode": mode }),
+        );
         // The copy can have the mode that an earlier installer wrote.
         run.write(
             "claude_desktop_config.json.before-archestra",
@@ -1268,13 +1273,16 @@ fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
         run.disconnect();
         run.progress.text()
     };
-    let text = said(true);
-    assert!(
-        text.contains(&format!("set appliedId there to {MINE}")),
-        "{text}"
-    );
-    assert!(!text.contains("deploymentMode"), "{text}");
-    let text = said(false);
+    for mode in ["3p", "1p"] {
+        let text = said(true, mode);
+        assert!(
+            text.contains(&format!("set appliedId there to {MINE}"))
+                && text.contains("and set deploymentMode to 3p in"),
+            "{text}"
+        );
+    }
+    assert!(!said(false, "1p").contains("deploymentMode"));
+    let text = said(false, "3p");
     assert!(text.contains("and take deploymentMode out of"), "{text}");
 }
 

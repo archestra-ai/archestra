@@ -405,20 +405,21 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
             document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
         })
     };
-    let rest = match (&applied, &config) {
-        (Some(_), Some(config)) if mode_in(config) => {
-            let mut copy = config.clone().into_os_string();
-            copy.push(BACKUP);
-            match own_before(&library).filter(|_| mode_in(std::path::Path::new(&copy))) {
-                Some((id, name)) => format!(
-                    ", take their ids out of its entries, and set {APPLIED} there to {id}, your profile \"{name}\" from before"
-                ),
-                None => format!(
-                    ", take their ids out of its entries and its {APPLIED}, and take {MODE} out of {}",
-                    config.display()
-                ),
-            }
-        }
+    let own = config.as_ref().and_then(|config| {
+        let mut copy = config.clone().into_os_string();
+        copy.push(BACKUP);
+        own_before(&library).filter(|_| mode_in(std::path::Path::new(&copy)))
+    });
+    let rest = match (&applied, &config, own) {
+        // An installer without the LLM proxy turned that mode off.
+        (Some(_), Some(config), Some((id, name))) => format!(
+            ", take their ids out of its entries, set {APPLIED} there to {id}, your profile \"{name}\" from before, and set {MODE} to {THIRD_PARTY} in {}",
+            config.display()
+        ),
+        (Some(_), Some(config), None) if mode_in(config) => format!(
+            ", take their ids out of its entries and its {APPLIED}, and take {MODE} out of {}",
+            config.display()
+        ),
         _ => format!(", and take their ids out of its entries and its {APPLIED}"),
     };
     Some(format!(

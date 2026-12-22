@@ -22,6 +22,8 @@ const BASE_URL: &str = "https://archestra.example.com";
 const PROFILE_ID: &str = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
 const FRESH: &str = "sk-ant-oat01-fresh-sign-in";
 const INSTALLER: &str = "sk-ant-oat01-of-the-installer";
+/// A key of Archestra that the installer wrote among the profile's headers.
+const PASSED_ON: &str = "arch_key_the_installer_passed_on";
 const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// The person's own profile, applied before the setup.
@@ -269,6 +271,10 @@ impl Run {
                 "inferenceCredentialKind": "static",
                 "inferenceGatewayBaseUrl": "https://archestra.example.com/v1/anthropic/profile-123",
                 "inferenceGatewayApiKey": INSTALLER,
+                "inferenceCustomHeaders": {
+                    "X-Archestra-Agent-Id": "anthropic_claude_desktop",
+                    "X-Archestra-Virtual-Key": PASSED_ON,
+                },
                 "managedMcpServers": [{
                     "name": "prod_gateway",
                     "transport": "http",
@@ -583,7 +589,10 @@ fn a_setup_with_no_llm_proxy_takes_desktop_off_the_installers_third_party_mode()
         run.json("claude_desktop_config.json"),
         json!({ "preferences": { "theme": "dark" } })
     );
+    // No credential of the installer stays in a file, also not in the
+    // profile that is off the list now.
     assert!(run.nowhere(INSTALLER));
+    assert!(run.nowhere(PASSED_ON));
     assert_eq!(
         run.standard_json()["mcpServers"]["prod_gateway"],
         run.local_server()
@@ -614,27 +623,29 @@ fn a_setup_with_no_llm_proxy_takes_desktop_off_the_installers_third_party_mode()
 }
 
 /// A third-party mode with another profile than the setup's is the
-/// person's own: a setup with no LLM proxy leaves it as it is.
+/// person's own: a setup with no LLM proxy leaves the mode and the list as
+/// they are. Only the credentials that the installer wrote into its own
+/// profile go.
 #[test]
 fn a_third_party_mode_of_the_persons_own_stays() {
     let run = Run::new();
     run.installers_setup(MINE);
-    let before = run.files();
+    let meta = run.json("configLibrary/_meta.json");
+    let config = run.json("claude_desktop_config.json");
 
     run.connect_taking_over(&plan("mcp-only-macos"))
         .expect("connect");
-    let third_party = |files: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
-        files
-            .iter()
-            .filter(|(name, _)| name.contains("Claude-3p"))
-            .map(|(name, bytes)| (name.clone(), bytes.clone()))
-            .collect()
-    };
-    assert!(!third_party(&before).is_empty());
-    assert_eq!(third_party(&run.files()), third_party(&before));
+    assert_eq!(run.json("configLibrary/_meta.json"), meta);
+    assert_eq!(run.json("claude_desktop_config.json"), config);
+    assert!(run.nowhere(INSTALLER));
+    assert!(run.nowhere(PASSED_ON));
+    // The rest of the installer's profile is as it was.
+    let left = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(left["inferenceProvider"], "gateway");
 
     run.disconnect();
-    assert_eq!(run.files(), before);
+    assert_eq!(run.json("configLibrary/_meta.json"), meta);
+    assert_eq!(run.json("claude_desktop_config.json"), config);
 }
 
 /// With the LLM proxy, the plan has a step for each place that holds
@@ -665,7 +676,10 @@ fn the_installers_third_party_mode_goes_with_the_setup_that_took_it_over() {
     let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
     assert_eq!(profile.get("inferenceGatewayApiKey"), None);
     assert_eq!(profile["inferenceCredentialKind"], "helper-script");
+    // No credential of the installer is in a file: not in the profile, and
+    // not in the receipt as a value to put back.
     assert!(run.nowhere(INSTALLER));
+    assert!(run.nowhere(PASSED_ON));
 
     run.disconnect();
     let meta = run.json("configLibrary/_meta.json");
@@ -675,17 +689,38 @@ fn the_installers_third_party_mode_goes_with_the_setup_that_took_it_over() {
         run.json("claude_desktop_config.json"),
         json!({ "preferences": { "theme": "dark" } })
     );
-    // The file that the installer made is off the list, and holds nothing
-    // that points at the deployment.
+    // The file that the installer made is off the list, and nothing of a
+    // setup is in it: a disconnect puts no value of the installer back.
+    assert_eq!(
+        run.json(&format!("configLibrary/{PROFILE_ID}.json")),
+        json!({})
+    );
+    assert!(run.nowhere(PASSED_ON));
+}
+
+/// The same with no entry taken over, as a connect makes it where the
+/// installer's profile is on disk and a receipt is not: the profile is the
+/// setup's own file, and a value in the place of a step is never kept as
+/// the person's. The key that the installer wrote among the headers stays
+/// out of the receipt, and a disconnect does not write it back.
+#[test]
+fn a_value_in_the_setups_own_profile_is_never_kept_as_the_persons() {
+    let run = Run::new();
+    run.installers_setup(PROFILE_ID);
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(INSTALLER.to_owned());
+
+    run.connect(&plan("all-macos")).expect("connect");
+    assert!(run.nowhere(PASSED_ON));
+
+    run.disconnect();
+    assert!(run.nowhere(PASSED_ON));
     let left = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
-    for gone in [
-        "inferenceProvider",
-        "inferenceGatewayBaseUrl",
-        "inferenceGatewayApiKey",
-        "managedMcpServers",
-    ] {
-        assert_eq!(left.get(gone), None, "{left}");
-    }
+    assert_eq!(left.get("inferenceCustomHeaders"), None, "{left}");
+    assert_eq!(left.get("inferenceCredentialKind"), None, "{left}");
 }
 
 #[test]
@@ -1046,6 +1081,62 @@ fn an_update_takes_out_the_rules_it_shared_once_no_other_setup_keeps_them() {
     run.disconnect();
     assert!(rules().is_empty());
     assert_eq!(run.files(), before);
+}
+
+/// A newer setup that has no allow rules any more takes the rules of
+/// before out of Claude Code's settings after its commit. Its plan names
+/// no file in Claude Code's folder, and the run still knows the folder of
+/// the setup of before: the edit takes Claude Code's own lock, which a
+/// Claude Code session that saves a rule at that time takes too.
+#[test]
+fn rules_that_a_newer_setup_drops_go_under_claude_codes_own_lock() {
+    let run = Run::new();
+    let settings = run.home.path().join(".claude/settings.json");
+    std::fs::create_dir_all(settings.parent().expect("folder")).expect("folder");
+    std::fs::write(
+        &settings,
+        format!("{:#}\n", json!({ "permissions": { "allow": ["Read"] } })),
+    )
+    .expect("the person's settings");
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+
+    let mut newer = plan("mcp-only-macos");
+    newer
+        .steps
+        .retain(|step| step.id != "claude-desktop.permissions");
+    // Whether Claude Code's lock was held at each write of its settings.
+    let held: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let mut engine = run.engine();
+    engine.options.hooks.before_rename = Some({
+        let (held, settings) = (held.clone(), settings.clone());
+        Arc::new(move |file: &Path| {
+            if file == settings {
+                let lock = settings.with_file_name("settings.json.lock");
+                held.lock().expect("held").push(lock.exists());
+            }
+        })
+    });
+    let mut session = engine.open(app()).expect("open");
+    session
+        .connect(
+            &newer,
+            &ConnectRequest {
+                base_url: BASE_URL.to_owned(),
+                ..ConnectRequest::default()
+            },
+        )
+        .expect("the newer setup");
+    drop(session);
+
+    assert_eq!(*held.lock().expect("held"), [true]);
+    let now: Value =
+        serde_json::from_slice(&std::fs::read(&settings).expect("read")).expect("JSON");
+    assert_eq!(now, json!({ "permissions": { "allow": ["Read"] } }));
+    // The receipt keeps the folder of the setup of before.
+    let receipt = crate::connect::receipt::load(run.home.path(), super::CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    assert!(receipt.paths.get(Base::ClaudeConfigDir).is_some());
 }
 
 /// With no LLM proxy, Desktop has no place for an organization's skills and
@@ -1467,8 +1558,9 @@ fn a_store_that_cannot_be_read_ends_the_run_before_any_sign_in() {
 }
 
 /// The LLM proxy does not answer for a moment. That says nothing of the
-/// Claude subscription that the program keeps: the run ends with the
-/// reason, keeps the subscription, and opens no sign-in for one that works.
+/// Claude subscription that the program keeps: no sign-in opens for one
+/// that works. A setup that is not in place yet ends with the reason, and
+/// keeps the subscription for the next run.
 #[test]
 fn a_check_that_fails_for_another_reason_keeps_the_claude_sign_in() {
     let run = Run::new();
@@ -1479,6 +1571,8 @@ fn a_check_that_fails_for_another_reason_keeps_the_claude_sign_in() {
         .push(FRESH.to_owned());
     run.connect(&plan("all-macos")).expect("connect");
     assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    // Off this computer: the subscription stays, the profile goes.
+    run.disconnect();
 
     run.fake.proxy_down.store(true, Ordering::SeqCst);
     let failed = run
@@ -1491,6 +1585,66 @@ fn a_check_that_fails_for_another_reason_keeps_the_claude_sign_in() {
     run.fake.proxy_down.store(false, Ordering::SeqCst);
     run.connect(&plan("all-macos")).expect("it answers again");
     assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+}
+
+/// Claude Desktop is connected, and the check of its credential fails for
+/// a reason that is not the credential's (the person used up a limit, the
+/// proxy does not answer). Nothing of the LLM proxy changes in such a run:
+/// it goes on, so that a newer setup and the other parts still reach the
+/// person, and says that the check waits. A setup that moves the LLM proxy
+/// to another address is not applied unchecked.
+#[test]
+fn a_connected_desktop_is_updated_while_the_check_of_its_credential_fails() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&plan("all-macos")).expect("connect");
+    let connected = run.files();
+
+    run.fake.proxy_down.store(true, Ordering::SeqCst);
+    // A newer setup, with another value for a key of the profile.
+    let mut newer = plan("all-macos");
+    for step in &mut newer.steps {
+        if let crate::connect::plan::Action::JsonSet(set) = &mut step.action
+            && step.id == "claude-desktop.proxy.model-discovery"
+        {
+            set.value = json!(false);
+        }
+    }
+    run.connect(&newer).expect("the newer setup");
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(profile["modelDiscoveryEnabled"], false);
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    assert_eq!(run.kept().map(|kept| kept.token).as_deref(), Some(FRESH));
+    let said = run.progress.text();
+    assert!(
+        said.contains("Claude Desktop keeps the credential it has"),
+        "{said}"
+    );
+
+    // Another address of the LLM proxy needs its check.
+    let mut moved = plan("all-macos");
+    for step in &mut moved.steps {
+        match &mut step.action {
+            crate::connect::plan::Action::ClaudeDesktopCredential(credential) => {
+                credential.url.push_str("-moved");
+            }
+            crate::connect::plan::Action::JsonSet(set)
+                if step.id == "claude-desktop.proxy.base-url" =>
+            {
+                set.value = json!(format!("{}-moved", set.value.as_str().expect("address")));
+            }
+            _ => {}
+        }
+    }
+    let before = run.files();
+    let failed = run.connect(&moved).expect_err("the proxy is down");
+    assert!(failed.contains("The LLM proxy did not answer"), "{failed}");
+    assert_eq!(run.files(), before);
+    assert_ne!(before, connected);
 }
 
 /// The person signs in to Claude in the browser, and then Claude Desktop

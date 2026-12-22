@@ -59,6 +59,16 @@ pub enum Base {
 }
 
 impl Base {
+    pub const ALL: [Self; 7] = [
+        Self::Home,
+        Self::ArchestraDir,
+        Self::ClaudeConfigDir,
+        Self::ClaudeConfigHome,
+        Self::CodexHome,
+        Self::ClaudeDesktopDir,
+        Self::ClaudeDesktopStandardDir,
+    ];
+
     /// The name of the base in plans and receipts.
     pub fn name(self) -> &'static str {
         match self {
@@ -281,6 +291,13 @@ impl Paths {
 
     pub fn get(&self, base: Base) -> Option<&Path> {
         self.0.get(base.name()).map(PathBuf::as_path)
+    }
+
+    /// The bases these paths hold.
+    pub fn bases(&self) -> impl Iterator<Item = Base> + '_ {
+        Base::ALL
+            .into_iter()
+            .filter(|base| self.0.contains_key(base.name()))
     }
 
     /// The home folder of the setup.

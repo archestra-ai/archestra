@@ -46,12 +46,30 @@ const THIRD_PARTY: &str = "3p";
 /// The ids of the plan's steps that write the same places.
 const PROFILE_STEP: &str = "claude-desktop.profile";
 const MODE_STEP: &str = "claude-desktop.proxy.mode";
-const KEY_STEP: &str = "claude-desktop.proxy.stale-key";
 
-/// What Archestra's installer for Claude Desktop left that holds Desktop
-/// in its third-party mode, as the entries of a setup from before
-/// receipts: the setup's profile as the applied one, the mode, and the
-/// credential that the installer wrote into the profile in the clear.
+/// The keys of the profile where Archestra's installer wrote a credential
+/// in the clear: the one of the LLM proxy, and a key of Archestra among
+/// the headers. Each with the id of the plan's step for the same place.
+const KEYS_OF_THE_INSTALLER: [(&str, &str); 2] = [
+    (DesktopCredential::API_KEY, "claude-desktop.proxy.stale-key"),
+    ("inferenceCustomHeaders", "claude-desktop.proxy.headers"),
+];
+
+/// `file` is the setup's own profile. Archestra made that file, by the
+/// installer or by this program, and nothing in it is the person's: a
+/// value that a step finds in its place is an earlier setup's, which a
+/// disconnect removes and no receipt keeps (it can hold a key).
+pub(crate) fn is_the_setups(cx: &StepCx<'_>, file: &std::path::Path) -> bool {
+    cx.app.client_id == super::CLIENT_ID
+        && desktop_dir(cx.paths)
+            .is_ok_and(|dir| file == dir.join(LIBRARY).join(format!("{PROFILE_ID}.json")))
+}
+
+/// What Archestra's installer for Claude Desktop left that a new setup
+/// must not leave as it is, as the entries of a setup from before
+/// receipts: the credentials that the installer wrote into the setup's
+/// profile in the clear, and what holds Desktop in its third-party mode
+/// (the profile as the applied one, and the mode).
 ///
 /// A connect of an app with no receipt takes them over. A plan with the
 /// LLM proxy has a step for each place. A plan without it has none: the
@@ -59,8 +77,9 @@ const KEY_STEP: &str = "claude-desktop.proxy.stale-key";
 /// on the installer's profile, send its credential, and never read the
 /// local server that such a plan writes.
 ///
-/// Empty: the installer's profile is not the applied one. A third-party
-/// mode with another profile is the person's own.
+/// The mode and the list are the installer's only while its profile is the
+/// applied one: a third-party mode with another profile is the person's
+/// own, and stays.
 pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
     let dir = env.resolve(Base::ClaudeDesktopDir);
     let library = dir.join(LIBRARY);
@@ -70,9 +89,7 @@ pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
             .ok()
             .and_then(|bytes| Document::parse(&bytes).ok())
     };
-    if !read(&meta).is_some_and(|document| is_applied(&document, PROFILE_ID)) {
-        return Vec::new();
-    }
+    let applied = read(&meta).is_some_and(|document| is_applied(&document, PROFILE_ID));
     let entry = |step: &str, undo: Undo| UndoEntry {
         step_id: step.to_owned(),
         part: Some(Part::Proxy),
@@ -93,29 +110,31 @@ pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
             app_own: Vec::new(),
         })
     };
-    let mut entries = vec![entry(
-        PROFILE_STEP,
-        Undo::ClaudeDesktopProfile(DesktopProfileEntry {
-            meta,
-            id: PROFILE_ID.to_owned(),
-            previous_applied: None,
-            created_file: false,
-            created_dirs: Vec::new(),
-        }),
-    )];
-    let profile = library.join(format!("{PROFILE_ID}.json"));
-    let credential =
-        read(&profile).and_then(|document| document.get(&key(DesktopCredential::API_KEY)).cloned());
-    if let Some(value) = credential {
+    let mut entries = Vec::new();
+    if applied {
         entries.push(entry(
-            KEY_STEP,
-            set(profile, DesktopCredential::API_KEY, &value),
+            PROFILE_STEP,
+            Undo::ClaudeDesktopProfile(DesktopProfileEntry {
+                meta,
+                id: PROFILE_ID.to_owned(),
+                previous_applied: None,
+                created_file: false,
+                created_dirs: Vec::new(),
+            }),
         ));
+    }
+    let profile = library.join(format!("{PROFILE_ID}.json"));
+    if let Some(document) = read(&profile) {
+        for (name, step) in KEYS_OF_THE_INSTALLER {
+            if let Some(value) = document.get(&key(name)) {
+                entries.push(entry(step, set(profile.clone(), name, value)));
+            }
+        }
     }
     let config = dir.join(APP_CONFIG);
     let mode = read(&config)
         .and_then(|document| document.get(&key(MODE)).cloned())
-        .filter(|mode| mode.as_str() == Some(THIRD_PARTY));
+        .filter(|mode| applied && mode.as_str() == Some(THIRD_PARTY));
     if let Some(value) = mode {
         entries.push(entry(MODE_STEP, set(config, MODE, &value)));
     }

@@ -6,10 +6,15 @@
 //! The program listens on this computer for the answer of the browser
 //! (`http://localhost:<port>/callback`), with a secret of this run (PKCE),
 //! so a code that someone else caught opens nothing. The credential goes
-//! into Claude Desktop's profile and nowhere else: not to Archestra, not
-//! into a receipt, not into a line of the run.
+//! to the step that asked for it, which keeps it in the credential store
+//! of the system, and nowhere else: not to Archestra, not into a receipt,
+//! not into a line of the run.
+//!
+//! Anything on this computer can connect to the listener. A connection
+//! gets a few seconds and a few kilobytes for its request, so that none
+//! holds the wait past its limit or past a cancel.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -44,6 +49,11 @@ pub(super) const SUBSCRIPTION_PREFIX: &str = "sk-ant-oat";
 /// How long the credential lasts, in seconds: a year, the longest Claude
 /// gives.
 const LIFETIME_SECONDS: u64 = 31_536_000;
+
+/// The longest head of a request that is read, and how long a connection
+/// has to send it. The browser sends a few hundred bytes at once.
+const HEAD_LIMIT: usize = 16 * 1024;
+const HEAD_TIME: Duration = Duration::from_secs(5);
 
 const CANCELLED: &str = "The sign-in to your Claude subscription was cancelled";
 const NOT_FINISHED: &str = "The sign-in to your Claude subscription did not finish in time";
@@ -176,22 +186,16 @@ fn wait_for_code(
 
 /// Reads one request and answers it. `Some`: the request ends the wait,
 /// with the code or with why there is none.
-fn answer(stream: TcpStream, state: &str) -> Option<Result<String, String>> {
+fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String, String>> {
     // The listener does not block; a connection of it must.
     stream.set_nonblocking(false).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .ok()?;
-    let mut reader = BufReader::new(stream);
-    let mut first = String::new();
-    reader.read_line(&mut first).ok()?;
-    // The rest of the request holds nothing the answer depends on.
-    let mut line = String::new();
-    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
-        line.clear();
-    }
-    let mut stream = reader.into_inner();
+    // Only the first line counts: the rest of the request holds nothing
+    // the answer depends on.
+    let head = read_head(&mut stream, HEAD_TIME)?;
+    let first = head.lines().next().unwrap_or_default();
     let mut words = first.split_whitespace();
     let (method, target) = (words.next()?, words.next()?);
     let url = reqwest::Url::parse(&format!("http://localhost{target}")).ok();
@@ -243,6 +247,36 @@ fn answer(stream: TcpStream, state: &str) -> Option<Result<String, String>> {
     }
 }
 
+/// The head of a request: what the connection sends up to the empty line
+/// that ends it. `None`: it did not send that within `time` in all, or
+/// within [`HEAD_LIMIT`] bytes. Such a connection is dropped with no
+/// answer.
+fn read_head(stream: &mut TcpStream, time: Duration) -> Option<String> {
+    let deadline = Instant::now() + time;
+    let mut head: Vec<u8> = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    let ended = |head: &[u8]| {
+        head.windows(4).any(|end| end == b"\r\n\r\n") || head.windows(2).any(|end| end == b"\n\n")
+    };
+    while !ended(&head) {
+        // The time left for the whole head, not for one read: a connection
+        // that sends a byte now and then ends with the others.
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())?;
+        stream.set_read_timeout(Some(left)).ok()?;
+        match stream.read(&mut chunk).ok()? {
+            // Closed: what came is the request.
+            0 => break,
+            read => head.extend_from_slice(&chunk[..read]),
+        }
+        if head.len() > HEAD_LIMIT {
+            return None;
+        }
+    }
+    Some(String::from_utf8_lossy(&head).into_owned())
+}
+
 /// A small page for the browser. Its texts are the program's own.
 fn respond(stream: &mut TcpStream, status: &str, title: &str, text: &str) {
     let page = format!(
@@ -259,6 +293,7 @@ fn respond(stream: &mut TcpStream, status: &str, title: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
+    use std::io::{BufRead, BufReader};
     use std::sync::Mutex;
 
     use super::*;
@@ -343,6 +378,58 @@ mod tests {
             cancel,
             limit,
         }
+    }
+
+    /// A connected pair: the listener's end, and the other program's.
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let port = listener.local_addr().expect("address").port();
+        let other = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let (ours, _) = listener.accept().expect("accept");
+        (ours, other)
+    }
+
+    /// Another program on the computer connects and sends a byte now and
+    /// then, with no end of a line, or sends without end. Its connection
+    /// has the time and the room of one request, and no more: it cannot
+    /// hold the wait for the browser past the limit or past a cancel.
+    #[test]
+    fn a_connection_gets_the_time_and_the_room_of_one_request() {
+        // A request as the browser sends it.
+        let (mut ours, mut other) = pair();
+        write!(
+            other,
+            "GET /callback?code=c HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        )
+        .expect("request");
+        let head = read_head(&mut ours, Duration::from_secs(5)).expect("a head");
+        assert_eq!(head.lines().next(), Some("GET /callback?code=c HTTP/1.1"));
+
+        // A byte now and then, and never the end of the head.
+        let (mut ours, mut other) = pair();
+        let slow = std::thread::spawn(move || {
+            while other.write_all(b"G").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        assert_eq!(read_head(&mut ours, Duration::from_millis(300)), None);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        drop(ours);
+        slow.join().expect("the other program");
+
+        // More than a request holds, with no end.
+        let (mut ours, mut other) = pair();
+        let big = std::thread::spawn(move || {
+            let _ = other.write_all(&vec![b'x'; 4 * HEAD_LIMIT]);
+        });
+        assert_eq!(read_head(&mut ours, Duration::from_secs(5)), None);
+        drop(ours);
+        big.join().expect("the other program");
     }
 
     #[test]

@@ -969,6 +969,16 @@ impl AppSession<'_, '_> {
                 });
             }
         }
+        // The folders of the setup of before too: what the new plan no
+        // longer has there goes after the commit, under the lock of its
+        // folder (Claude Code's own for its settings), and a leftover that
+        // waits in the new receipt is found there by the next run.
+        let bases = bases.into_iter().chain(
+            old_receipt
+                .iter()
+                .flat_map(|old| old.paths.bases())
+                .collect::<Vec<_>>(),
+        );
         let paths = Paths::resolve(
             bases,
             &self.env_of_the_app(),

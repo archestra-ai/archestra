@@ -157,6 +157,21 @@ pub(crate) fn holds(credential: &DesktopCredential, cx: &StepCx<'_>) -> bool {
         })
 }
 
+/// The setup's LLM proxy is in place as the plan has it: the profile names
+/// this program as its helper, at the address of the plan.
+fn in_place(credential: &DesktopCredential, cx: &StepCx<'_>) -> bool {
+    holds(credential, cx)
+        && cx
+            .path(&credential.file)
+            .ok()
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|bytes| Document::parse(&bytes).ok())
+            .is_some_and(|document| {
+                document.get(&[DesktopCredential::BASE_URL.to_owned()])
+                    == Some(&Value::String(credential.url.clone()))
+            })
+}
+
 /// The credential, checked with the LLM proxy.
 fn obtain(
     credential: &DesktopCredential,
@@ -192,15 +207,32 @@ fn obtain(
         })
     };
     let check = |token: &str| check_with(&headers, token);
+    // A check that fails for another reason than the credential (a limit
+    // of the subscription, a proxy that does not answer for a moment) says
+    // nothing of it. Where the setup already has this credential in place,
+    // at this address, the run changes nothing of the LLM proxy: it goes
+    // on with the rest of the plan and says that the check waits, in place
+    // of keeping every update and every other part from the person.
+    let unchanged = in_place(credential, cx);
+    let unchecked = |kept: Kept, reason: String| {
+        cx.progress.line(Line::Warn(format!(
+            "{reason}. Claude Desktop keeps the credential it has: archestra could not check it now."
+        )));
+        kept
+    };
     if let Some(key) = &credential.key {
+        let kept = Kept {
+            token: key.clone(),
+            subscription: false,
+        };
         return match check(key) {
-            Checked::Accepted => Ok(Kept {
-                token: key.clone(),
-                subscription: false,
-            }),
+            Checked::Accepted => Ok(kept),
             Checked::Refused => Err(failed(
                 "The LLM proxy did not take the key of this setup".to_owned(),
             )),
+            Checked::Failed(reason) if unchanged && before == Some(&kept) => {
+                Ok(unchecked(kept, reason))
+            }
             Checked::Failed(reason) => Err(failed(reason)),
         };
     }
@@ -223,10 +255,11 @@ fn obtain(
     // nothing of the subscription: the run ends with that reason, and
     // opens no sign-in for a subscription that works.
     let mut kept = None;
-    for token in stored
+    for (token, of_the_setup) in stored
         .into_iter()
-        .chain(in_profile)
-        .filter(|token| token.starts_with(SUBSCRIPTION_PREFIX))
+        .map(|token| (token, unchanged))
+        .chain(in_profile.map(|token| (token, false)))
+        .filter(|(token, _)| token.starts_with(SUBSCRIPTION_PREFIX))
     {
         match check(&token) {
             Checked::Accepted => {
@@ -234,6 +267,15 @@ fn obtain(
                 break;
             }
             Checked::Refused => {}
+            Checked::Failed(reason) if of_the_setup => {
+                return Ok(unchecked(
+                    Kept {
+                        token,
+                        subscription: true,
+                    },
+                    reason,
+                ));
+            }
             Checked::Failed(reason) => return Err(failed(reason)),
         }
     }

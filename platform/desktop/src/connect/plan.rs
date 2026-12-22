@@ -509,6 +509,8 @@ impl DesktopCredential {
     pub const HELPER_TTL: &str = "inferenceCredentialHelperTtlSec";
     /// Where an installer of before kept the credential, in the clear.
     pub const API_KEY: &str = "inferenceGatewayApiKey";
+    /// Where the profile has the address of the LLM proxy ([`Self::url`]).
+    pub const BASE_URL: &str = "inferenceGatewayBaseUrl";
 }
 
 impl fmt::Debug for DesktopCredential {

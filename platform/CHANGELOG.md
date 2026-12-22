@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.5.8](https://github.com/archestra-ai/archestra/compare/platform-v1.5.7...platform-v1.5.8) (2026-12-22)
+
+
+### Features
+
+* **openappa:** use each member's Google Drive account for private reads (backport release/1.5) ([#12791](https://github.com/archestra-ai/archestra/issues/12791)) ([9a1a2d0](https://github.com/archestra-ai/archestra/commit/9a1a2d07d929f67c678677f4dd6f35f3408026da))
+
+
+### Bug Fixes
+
+* **agent-runtime:** retry when a re-adopted run cannot be reached (backport release/1.5) ([#12835](https://github.com/archestra-ai/archestra/issues/12835)) ([adc1700](https://github.com/archestra-ai/archestra/commit/adc1700ffb9c7dad534278a910ce9f9b7b66184b))
+* **agent-runtime:** upgrade the agent images' sqlite3 and finish OpenCode turns before exit (backport release/1.5) ([#12833](https://github.com/archestra-ai/archestra/issues/12833)) ([a5d347a](https://github.com/archestra-ai/archestra/commit/a5d347af178ce6458657140836d8a56dbb5619df))
+* **agents:** backfill personal gateways for organizations with thousands of members ([#12761](https://github.com/archestra-ai/archestra/issues/12761)) ([18a91f7](https://github.com/archestra-ai/archestra/commit/18a91f7c87713145c17925b749896fcf7ae195cd))
+* **chatops:** stop showing a Slack runtime run as an answer in progress once  (backport release/1.5) ([#12818](https://github.com/archestra-ai/archestra/issues/12818)) ([b543b5d](https://github.com/archestra-ai/archestra/commit/b543b5d697bb65f0b130306b803b44330e1ae0a9))
+* **frontend:** correct agent selection tooltips (backport release/1.5) ([#12717](https://github.com/archestra-ai/archestra/issues/12717)) ([4f6b3d9](https://github.com/archestra-ai/archestra/commit/4f6b3d94a9bfe7d36a756a1ee8b15fa0951c4c10))
+* **frontend:** seed an agent's detail only from lists that hold whole agents (backport release/1.5) ([#12820](https://github.com/archestra-ai/archestra/issues/12820)) ([34cac7e](https://github.com/archestra-ai/archestra/commit/34cac7e9d38529a98e045dfe3f48c2ac674b902b))
+* **incoming-email:** reject non-object Graph notifications instead of answeri (backport release/1.5) ([#12817](https://github.com/archestra-ai/archestra/issues/12817)) ([1525572](https://github.com/archestra-ai/archestra/commit/1525572dbef67d571ea9af7ea9aab204a13b5899))
+* **llm:** sync a provider key when an agent picks a model it lacks (backport release/1.5) ([#12816](https://github.com/archestra-ai/archestra/issues/12816)) ([3a3926f](https://github.com/archestra-ai/archestra/commit/3a3926fd132ce9714b5d3ffc5d77168a9e0d876e))
+* **mcp:** forward the session token on install discovery in passthrough mode (backport release/1.5) ([#12786](https://github.com/archestra-ai/archestra/issues/12786)) ([8ff65f7](https://github.com/archestra-ai/archestra/commit/8ff65f74b72247f3b6985099a10f4348e5b35249))
+* **openappa:** start forked-skill subagents through a checked spawn (backport release/1.5) ([#12824](https://github.com/archestra-ai/archestra/issues/12824)) ([671a1d5](https://github.com/archestra-ai/archestra/commit/671a1d5dc0d352e42810435a64bb66e1d310693f))
+* **proxy:** keep response_format on vLLM chat completion requests (backport release/1.5) ([#12819](https://github.com/archestra-ai/archestra/issues/12819)) ([049424a](https://github.com/archestra-ai/archestra/commit/049424a3dd2c45d0ff4333fda41b640e9b4c0dd2))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump grpc-gateway, mammoth, parse5 and npm's http-cache-semantic (backport release/1.5) ([#12813](https://github.com/archestra-ai/archestra/issues/12813)) ([f9b600e](https://github.com/archestra-ai/archestra/commit/f9b600e5eef27887c24d1b31a17f549a0e4d9d48))
+* **deps:** refresh the OS packages in the release images (release/1.5) ([#12741](https://github.com/archestra-ai/archestra/issues/12741)) ([5ce4362](https://github.com/archestra-ai/archestra/commit/5ce436257b27d20ddd72f3325d9626cc7a020f7d))
+* **deps:** upgrade npm's bundled http-cache-semantics in mcp-server-base (backport release/1.5) ([#12837](https://github.com/archestra-ai/archestra/issues/12837)) ([db5b80a](https://github.com/archestra-ai/archestra/commit/db5b80aee9619a9c8dfb22b5972cf33fe8b11836))
+
 ## [1.5.7](https://github.com/archestra-ai/archestra/compare/platform-v1.5.6...platform-v1.5.7) (2026-12-20)
 
 

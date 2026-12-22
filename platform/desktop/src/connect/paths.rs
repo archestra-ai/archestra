@@ -95,6 +95,9 @@ pub struct Environment {
     /// The folder of the apps of every user (`/Applications` on macOS).
     /// None: only the user's own (`<home>/Applications`) counts.
     system_applications: Option<PathBuf>,
+    /// The user's shell has not said its variables yet
+    /// ([`crate::user_path::pending`]).
+    shell_pending: bool,
 }
 
 impl Environment {
@@ -106,28 +109,51 @@ impl Environment {
             variables: BTreeMap::new(),
             documents: None,
             system_applications: None,
+            shell_pending: false,
         }
     }
 
     /// The home folder given, the variables of this process that a run
     /// reads, and the user's Documents folder as Windows knows it (a folder
-    /// moved to OneDrive too). In a run that the OS started, `PATH` is the
-    /// one of the user's shell ([`crate::user_path::path`]), which it may
-    /// wait for.
+    /// moved to OneDrive too). In a run that the OS started, `PATH` and
+    /// `CODEX_HOME` are those of the user's shell
+    /// ([`crate::user_path::path`]), which it may wait for.
     pub fn of_this_process(home: impl Into<PathBuf>) -> Self {
-        Self::of_this_process_with(home, crate::user_path::path())
+        Self::of_this_process_with(
+            home,
+            crate::user_path::path(),
+            crate::user_path::codex_home(),
+        )
     }
 
     /// [`Self::of_this_process`] with no wait for the user's shell
     /// ([`crate::user_path::path_now`]): for the main thread of the tray
     /// icon, where the menu is built.
     pub fn of_this_process_now(home: impl Into<PathBuf>) -> Self {
-        Self::of_this_process_with(home, crate::user_path::path_now())
+        // Before the values: an answer in between only makes this one late.
+        let shell_pending = crate::user_path::pending();
+        Self {
+            shell_pending,
+            ..Self::of_this_process_with(
+                home,
+                crate::user_path::path_now(),
+                crate::user_path::codex_home_now(),
+            )
+        }
     }
 
-    fn of_this_process_with(home: impl Into<PathBuf>, user_path: Option<OsString>) -> Self {
+    /// Whether the variables of the user's shell are still to come: a
+    /// `CODEX_HOME` of Codex's own is then not known.
+    pub fn shell_pending(&self) -> bool {
+        self.shell_pending
+    }
+
+    fn of_this_process_with(
+        home: impl Into<PathBuf>,
+        mut user_path: Option<OsString>,
+        mut codex_home: Option<OsString>,
+    ) -> Self {
         let mut environment = Self::new(home);
-        let mut user_path = user_path;
         // `XDG_STATE_HOME` and `LOCALAPPDATA`: where the startup guard of
         // an earlier version kept the time of its last refresh.
         // `LOCALAPPDATA` and `XDG_CONFIG_HOME`: where Claude Desktop keeps
@@ -145,6 +171,7 @@ impl Environment {
         ] {
             let value = match name {
                 "PATH" => user_path.take().or_else(|| std::env::var_os(name)),
+                CODEX_HOME => codex_home.take().or_else(|| std::env::var_os(name)),
                 _ => std::env::var_os(name),
             };
             if let Some(value) = value {
@@ -161,6 +188,13 @@ impl Environment {
     /// The same environment with one variable set.
     pub fn with(mut self, name: &str, value: impl Into<OsString>) -> Self {
         self.variables.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// The same environment before the user's shell answered.
+    #[cfg(test)]
+    pub fn with_shell_pending(mut self) -> Self {
+        self.shell_pending = true;
         self
     }
 

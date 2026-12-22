@@ -386,6 +386,11 @@ describe("agent detail", () => {
       data: { data: partialRows },
     },
     {
+      kind: "paginated list whose rows carry no tools",
+      queryKey: ["agents", { limit: 20 }],
+      data: { data: partialRows },
+    },
+    {
       // Tool rows, not agents: one carries the agent's id, so the scan must
       // skip this cache rather than just miss it.
       kind: "gateway's tool rows",

@@ -1106,7 +1106,11 @@ function findCachedAgent(
       (row): row is CachedAgent =>
         typeof row === "object" &&
         row !== null &&
-        (row as { id?: unknown }).id === id,
+        (row as { id?: unknown }).id === id &&
+        // Whatever the list's key says, a row without a tools array is not a
+        // whole agent: seeding from it leaves `agent.tools` undefined for
+        // every reader of the detail until the real response lands.
+        Array.isArray((row as { tools?: unknown }).tools),
     );
     if (agent) return { agent, updatedAt: query.state.dataUpdatedAt };
   }

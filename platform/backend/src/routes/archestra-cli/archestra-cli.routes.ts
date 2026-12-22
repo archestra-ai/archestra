@@ -15,6 +15,7 @@ import { ARCHESTRA_CLI_DOWNLOAD_PREFIX } from "@/routes/route-paths";
 import {
   buildConnectContextFile,
   buildConnectManifest,
+  programVersionOfUserAgent,
 } from "@/services/archestra-cli/connect-manifest";
 import {
   INSTALL_PS1,
@@ -86,6 +87,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const manifest = await buildConnectManifest({
         platform: request.query.platform,
         target: request.query.target ?? null,
+        callerVersion: programVersionOfUserAgent(request.headers["user-agent"]),
       });
       return reply.header("Cache-Control", "no-store").send(manifest);
     },

@@ -30,6 +30,77 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Starts an app of the desktop (ChatGPT), which has no terminal: by its
+/// bundle identifier on macOS (`open -b`), by the program the Store puts in
+/// `%LOCALAPPDATA%\Microsoft\WindowsApps` on Windows. Linux has no such
+/// app. An error: it did not start.
+pub fn open_app(
+    app: &crate::connect::apps::DesktopApp,
+    env: &crate::connect::paths::Environment,
+) -> io::Result<()> {
+    open_app_on_this_system(app, env)
+}
+
+#[cfg(target_os = "macos")]
+fn open_app_on_this_system(
+    app: &crate::connect::apps::DesktopApp,
+    _: &crate::connect::paths::Environment,
+) -> io::Result<()> {
+    // Today's identifier first, then those of earlier versions: the first
+    // that macOS knows starts.
+    let mut last = None;
+    for bundle_id in app.bundle_ids {
+        let status = std::process::Command::new("/usr/bin/open")
+            .args(["-b", bundle_id])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if status.success() {
+            return Ok(());
+        }
+        last = Some(format!("open -b {bundle_id} ended with {status}"));
+    }
+    Err(io::Error::other(last.unwrap_or_else(|| {
+        "the app has no bundle identifier".to_owned()
+    })))
+}
+
+#[cfg(windows)]
+fn open_app_on_this_system(
+    app: &crate::connect::apps::DesktopApp,
+    env: &crate::connect::paths::Environment,
+) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let local = env
+        .var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env.home().join(r"AppData\Local"));
+    let program = local
+        .join(r"Microsoft\WindowsApps")
+        .join(app.windows_program);
+    // A process of its own: the app stays when the tray icon ends.
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    std::process::Command::new(program)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(DETACHED_PROCESS)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn open_app_on_this_system(
+    app: &crate::connect::apps::DesktopApp,
+    _: &crate::connect::paths::Environment,
+) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("{} has no app on this system", app.windows_program),
+    ))
+}
+
 /// Opens a terminal window that runs `command` in `folder`: the name of a
 /// command that the shell finds on `PATH`, or the path of a program file.
 /// An error: no terminal started.

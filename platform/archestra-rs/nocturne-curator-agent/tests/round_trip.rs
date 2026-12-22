@@ -70,7 +70,7 @@ fn input(socket: &Path, root: &Path, commit: &str) -> Value {
         "repo_root": root,
         "corpus_stats": {"n": 4},
         "insights": [{"insight_id": "i-1", "summary": "tests need a db"}],
-        "budgets": {"batch_budget_tokens": 30},
+        "budgets": {"team_people": 2},
         "rejected_feedback": [],
         "dismissed_insight_keys": [],
         "merged_proposals": [],
@@ -562,6 +562,77 @@ fn a_relative_or_missing_evidence_dir_is_invalid_input() {
         assert_eq!(output.status.code(), Some(2), "{evidence}");
         assert!(output.stdout.is_empty());
     }
+}
+
+fn text(content: &str) -> Value {
+    json!({
+        "content": content,
+        "toolCalls": [],
+        "usage": {"inputTokens": 20, "outputTokens": 5}
+    })
+}
+
+#[test]
+fn a_turn_of_text_alone_goes_on_with_every_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let skip = json!([{"insight_id": "i-1", "category": "not_actionable", "detail": "vague"}]);
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![
+            text("One insight is left."),
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-1", "name": "skip_insights", "arguments": {"skipped": skip}}],
+                "usage": {"inputTokens": 20, "outputTokens": 5}
+            }),
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-2", "name": "finish_curation", "arguments": {}}],
+                "usage": {"inputTokens": 20, "outputTokens": 5}
+            }),
+        ],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    personal.as_object_mut().unwrap().remove("repo_root");
+
+    let output = run_agent(&personal);
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(printed["skipped"], skip);
+    let [first, asked_again, _] = requests.as_slice() else {
+        panic!("expected 3 frames, got {requests:#?}");
+    };
+    assert_eq!(asked_again["tools"], first["tools"]);
+    assert_eq!(asked_again["toolChoice"], first["toolChoice"]);
+    let messages = asked_again["messages"].as_array().unwrap();
+    assert_eq!(
+        names(messages, "role"),
+        ["system", "user", "assistant", "user"]
+    );
+    assert_eq!(messages[2]["content"], "One insight is left.");
+}
+
+#[test]
+fn an_agent_that_only_answers_in_text_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![text("Done."), text("Done."), text("Done.")],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    personal.as_object_mut().unwrap().remove("repo_root");
+
+    let output = run_agent(&personal);
+    assert_eq!(relay.join().unwrap().len(), 3);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
 }
 
 #[test]

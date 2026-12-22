@@ -1722,8 +1722,6 @@ async fn curate<L: Llm>(
         "uploaders": ctx.corpus.uploaders,
     });
     let budgets = json!({
-        "batch_budget_tokens": ctx.batch_budget_tokens.0,
-        "max_tokens": ctx.weight.max_tokens,
         "team_people": floor.people(),
     });
     let host = Arc::new(Mutex::new(ScopeHost::new(

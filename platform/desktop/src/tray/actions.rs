@@ -178,6 +178,10 @@ pub trait Desktop {
     fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
         super::terminal::open(command, folder)
     }
+    /// Starts an app of the desktop. An error: it did not start.
+    fn open_app(&self, app: &apps::DesktopApp, env: &Environment) -> std::io::Result<()> {
+        super::terminal::open_app(app, env)
+    }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens, with the step that waits for the person (the code to
     /// compare with the browser, the sign-in).
@@ -1119,7 +1123,7 @@ pub fn waiting_apps(
         return Vec::new();
     }
     let offered = check.offered.as_deref().unwrap_or_default();
-    apps::APPS
+    let waiting = apps::APPS
         .iter()
         .filter(|app| offered.iter().any(|id| id == app.id))
         .filter(|app| match receipt::load(home, app.id) {
@@ -1128,11 +1132,43 @@ pub fn waiting_apps(
                 remembered::load(home, context, app.id).is_none()
                     && crate::connect::legacy::find(app.id, env).is_none()
                     && app.is_found(env, runner)
+                    // An app of the desktop is found by its app, and its
+                    // setup runs a command: with no such command here, the
+                    // connect would fail at every try.
+                    && (app.desktop.is_none() || app.command_found(env, runner))
+                    && !other_holds_the_settings(app, home, context, env)
             }
             Err(_) => false,
         })
         .map(|app| app.id)
+        .collect::<Vec<_>>();
+    // Where both apps of one set of settings wait, the first of the list
+    // (Codex) connects, and the other stays for the person to choose.
+    waiting
+        .iter()
+        .copied()
+        .filter(|id| {
+            apps::shares_settings_with(id, env).is_none_or(|other| {
+                let place = |id: &str| waiting.iter().position(|listed| *listed == id);
+                place(other.id).is_none_or(|first| Some(first) > place(id))
+            })
+        })
         .collect()
+}
+
+/// An app whose setup changes the settings of another app's setup
+/// ([`apps::shares_settings_with`]: Codex and ChatGPT) does not connect on
+/// its own while the other is set up, or was disconnected by the person:
+/// both would change those settings again.
+fn other_holds_the_settings(
+    app: &apps::App,
+    home: &Path,
+    context: &contexts::Context,
+    env: &Environment,
+) -> bool {
+    apps::shared_settings_in_use(app.id, env).is_some()
+        || apps::shares_settings_with(app.id, env)
+            .is_some_and(|other| remembered::load(home, context, other.id).is_some())
 }
 
 /// Connects the [`waiting_apps`] with the sign-in, with no question and no
@@ -2565,13 +2601,24 @@ fn remove(name: &str, seams: &Seams<'_>) {
     }
 }
 
-/// A click on the line of a client: a terminal window that runs the
-/// client's command, in the home folder of the person. Nothing is asked
-/// first, and a client that is not connected opens as it is.
+/// A click on the line of a client: the app itself for an app of the
+/// desktop (ChatGPT), else a terminal window that runs the client's
+/// command, in the home folder of the person. Nothing is asked first, and
+/// a client that is not connected opens as it is.
 fn open_client(id: &str, seams: &Seams<'_>) {
     let Some(app) = apps::find(id) else {
         return;
     };
+    if let Some(desktop) = &app.desktop {
+        if let Err(error) = seams.desktop.open_app(desktop, seams.env) {
+            tracing::warn!(app = id, %error, "a client did not open");
+            seams.desktop.notify(Notice::warning(format!(
+                "{} did not open. Start it from your apps.",
+                app.label
+            )));
+        }
+        return;
+    }
     let Some(program) = app.program(seams.env, seams.runner) else {
         return seams.desktop.notify(Notice::warning(format!(
             "{} was not found on this computer.",
@@ -2847,6 +2894,8 @@ mod tests {
         /// The terminal windows that opened: the program of each, and the
         /// folder it started in.
         terminals: Mutex<Vec<(PathBuf, PathBuf)>>,
+        /// The apps of the desktop that started, by bundle identifier.
+        apps_opened: Mutex<Vec<String>>,
         /// No terminal window opens.
         no_terminal: bool,
         /// The runs that started: the key of each.
@@ -2946,6 +2995,14 @@ mod tests {
                 .unwrap()
                 .push(format!("text:{}", path.display()));
             true
+        }
+
+        fn open_app(&self, app: &apps::DesktopApp, _: &Environment) -> std::io::Result<()> {
+            self.apps_opened
+                .lock()
+                .unwrap()
+                .push(app.bundle_ids[0].to_owned());
+            Ok(())
         }
 
         fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
@@ -3294,6 +3351,29 @@ mod tests {
         );
     }
 
+    /// ChatGPT is an app of the desktop: a click opens the app, never its
+    /// command (`codex`) in a terminal.
+    #[test]
+    fn a_click_on_chatgpt_opens_the_app_not_a_terminal() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let runner = FindsOnly("codex", home.path().join("bin/codex"));
+        let seams = Seams {
+            runner: &runner,
+            ..test.seams(&program, &person)
+        };
+        assert_eq!(
+            perform(&Action::Open { app: "chatgpt" }, &seams),
+            After::Nothing
+        );
+        assert_eq!(*person.apps_opened.lock().unwrap(), ["com.openai.codex"]);
+        assert!(person.terminals.lock().unwrap().is_empty());
+        assert!(person.notices().is_empty());
+        assert!(program.runs().is_empty());
+    }
+
     /// A signed-in computer connects an app that is new on it with the
     /// sign-in, with no question and no approval, and says so once.
     #[test]
@@ -3349,6 +3429,95 @@ mod tests {
             &test.seams(&program, &person)
         ));
         assert_eq!(program.runs().len(), 1);
+    }
+
+    /// ChatGPT is found by its app, and its setup runs Codex: it connects
+    /// on its own only with a Codex to run, the one that ChatGPT carries or
+    /// the person's own.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chatgpt_waits_for_a_connect_only_with_a_codex_to_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = home();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let check = Check {
+            offered: Some(vec!["chatgpt".to_owned()]),
+            ..signing_in_check()
+        };
+        let runner = crate::connect::SystemRunner;
+        // A ChatGPT of before carries no Codex, and none is on `PATH`.
+        let app = home.path().join("Applications/ChatGPT.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).expect("app");
+        assert!(waiting_apps(&test.env, &runner, &check).is_empty());
+        // Today's ChatGPT carries the Codex that it runs.
+        let codex = app.join("Contents/Resources/codex-cli/bin/codex");
+        std::fs::create_dir_all(codex.parent().expect("a folder")).expect("folder");
+        std::fs::write(&codex, "").expect("codex");
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        assert_eq!(waiting_apps(&test.env, &runner, &check), ["chatgpt"]);
+        // The person's own Codex does for a ChatGPT that carries none.
+        std::fs::remove_file(&codex).expect("remove");
+        assert_eq!(
+            waiting_apps(
+                &test.env,
+                &FindsOnly("codex", home.path().join("bin/codex")),
+                &check
+            ),
+            ["chatgpt"]
+        );
+    }
+
+    /// Codex and ChatGPT change the same settings, so one of the two is set
+    /// up at a time: where both wait, Codex connects; ChatGPT never
+    /// connects on its own beside a setup of Codex, or one that the person
+    /// turned off; and a folder that a removed ChatGPT left is no app.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chatgpt_does_not_connect_on_its_own_beside_codex() {
+        let home = home();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let both = Check {
+            offered: Some(vec!["codex".to_owned(), "chatgpt".to_owned()]),
+            ..signing_in_check()
+        };
+        let chatgpt_alone = Check {
+            offered: Some(vec!["chatgpt".to_owned()]),
+            ..signing_in_check()
+        };
+        let codex = FindsOnly("codex", home.path().join("bin/codex"));
+        let app = home.path().join("Applications/ChatGPT.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).expect("app");
+        assert_eq!(waiting_apps(&test.env, &codex, &both), ["codex"]);
+        // A deployment that does not offer Codex: ChatGPT is the one.
+        assert_eq!(waiting_apps(&test.env, &codex, &chatgpt_alone), ["chatgpt"]);
+
+        // Codex is set up.
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        assert!(waiting_apps(&test.env, &codex, &both).is_empty());
+        assert!(waiting_apps(&test.env, &codex, &chatgpt_alone).is_empty());
+
+        // The person disconnected Codex: its settings stay as they left them.
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        let receipt = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("off");
+        assert!(waiting_apps(&test.env, &codex, &both).is_empty());
+        remembered::remove(home.path(), &acme, "codex").expect("forgotten");
+
+        // ChatGPT is gone, and the folder of its data stays.
+        std::fs::remove_dir_all(&app).expect("removed");
+        std::fs::create_dir_all(
+            home.path()
+                .join("Library/Application Support/com.openai.chat"),
+        )
+        .expect("data");
+        assert!(waiting_apps(&test.env, &codex, &chatgpt_alone).is_empty());
     }
 
     /// An app that the person disconnected stays off: the deployment keeps

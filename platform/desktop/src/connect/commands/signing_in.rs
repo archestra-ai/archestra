@@ -112,7 +112,8 @@ fn run(
     } = request;
     let argv = sign_in.argv.as_ref().filter(|argv| !argv.is_empty());
     let check = sign_in.check.as_ref();
-    let asked = |check: &_| ask_app(seams.env, seams.runner, paths, check) == Some(true);
+    let asked =
+        |check: &_| ask_app(seams.env, seams.runner, request.app, paths, check) == Some(true);
     let signs_out = sign_in.sign_out_argv().is_some();
     let runs = argv.is_some() && !request.skip;
     // With no sign-out command, a sign-in that is there already needs no
@@ -134,7 +135,7 @@ fn run(
     if request.skip {
         return (SignedIn::Skipped, None);
     }
-    let command_env = command_env(seams.env, paths);
+    let command_env = command_env(seams.env, paths, request.app);
     let Some(program) = seams.runner.find(&argv[0], &command_env) else {
         return (
             SignedIn::Failed(format!("archestra did not find {}.", argv[0])),

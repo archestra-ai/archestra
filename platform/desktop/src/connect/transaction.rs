@@ -1422,11 +1422,28 @@ impl AppSession<'_, '_> {
                 not_put_back,
             });
         }
+        // The entries of the setup itself come first: how many they are.
+        let mut own = usize::MAX;
+        let goes = |entry: &UndoEntry| {
+            parts.is_none_or(|parts| entry.part.is_some_and(|part| parts.contains(&part)))
+        };
         let (receipt, from_file) = match (receipt::load(&home, &id)?, adopted) {
             (Some(mut receipt), _) => {
+                // What an installer wrote over the setup goes with it. With
+                // only some parts going, the rest of it is found again by
+                // the run that takes the rest of the setup out: a receipt
+                // has no entry for what the setup did not write.
                 if id == super::desktop::CLIENT_ID {
-                    let beside = super::desktop::profile::beside(&receipt);
-                    receipt.undo.extend(beside);
+                    let all_goes = receipt.undo.iter().all(goes);
+                    let beside = super::desktop::profile::installed_beside(
+                        self.engine.env,
+                        None,
+                        Some(&receipt),
+                    );
+                    own = receipt.undo.len();
+                    receipt
+                        .undo
+                        .extend(beside.into_iter().filter(|entry| all_goes || goes(entry)));
                 }
                 (receipt, true)
             }
@@ -1458,13 +1475,7 @@ impl AppSession<'_, '_> {
             _ => return Err(DisconnectError::NotConnected { app: id }),
         };
         let chosen: Vec<usize> = (0..receipt.undo.len())
-            .filter(|&index| {
-                parts.is_none_or(|parts| {
-                    receipt.undo[index]
-                        .part
-                        .is_some_and(|part| parts.contains(&part))
-                })
-            })
+            .filter(|&index| index >= own || goes(&receipt.undo[index]))
             .collect();
         let (commands, file_level): (Vec<usize>, Vec<usize>) = chosen
             .iter()

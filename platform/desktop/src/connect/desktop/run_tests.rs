@@ -1055,6 +1055,96 @@ fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
     assert!(run.nowhere(INSTALLER));
 }
 
+/// A setup with only the local server, and an installer of the same
+/// deployment that ran after it: Desktop is on the setup of that
+/// deployment, and a disconnect takes it off. One of another deployment
+/// stays. An installer's copy of a profile under an id of before goes too,
+/// also when another profile is the applied one.
+#[test]
+fn a_disconnect_takes_out_what_an_installer_of_the_deployment_put_over_the_tools() {
+    const PROXY: &str = "https://archestra.example.com/v1/anthropic/profile-123";
+    let of_before = super::uuid5_of_url(&format!("archestra-desktop:{PROXY}"));
+    let connected = || {
+        let run = Run::new();
+        run.connect_taking_over(&plan("mcp-only-macos"))
+            .expect("connect");
+        run.installers_setup(PROFILE_ID);
+        run
+    };
+
+    let run = connected();
+    run.write(
+        &format!("configLibrary/{of_before}.json.before-archestra"),
+        &json!({
+            "inferenceGatewayBaseUrl": PROXY,
+            "inferenceGatewayApiKey": INSTALLER,
+        }),
+    );
+    run.disconnect();
+    assert!(run.nowhere(INSTALLER) && run.nowhere(PASSED_ON));
+    assert_eq!(
+        run.json("configLibrary/_meta.json"),
+        json!({ "entries": [{ "id": MINE, "name": "Mine" }] })
+    );
+    assert_eq!(
+        run.json("claude_desktop_config.json"),
+        json!({ "preferences": { "theme": "dark" } })
+    );
+
+    let run = connected();
+    let file = format!("configLibrary/{PROFILE_ID}.json");
+    let mut others = run.json(&file);
+    others["inferenceGatewayBaseUrl"] = json!("https://other.example.com/v1/anthropic/p");
+    others["managedMcpServers"][0]["url"] = json!("https://other.example.com/v1/mcp/g");
+    run.write(&file, &others);
+    let meta = run.json("configLibrary/_meta.json");
+    run.disconnect();
+    assert_eq!(run.json(&file), others);
+    assert_eq!(run.json("configLibrary/_meta.json"), meta);
+    assert_eq!(
+        run.json("claude_desktop_config.json")["deploymentMode"],
+        "3p"
+    );
+}
+
+/// With only some parts going, the receipt gets no entry for what an
+/// installer wrote: a part that the setup never had would count as on, and
+/// keep the setup from being disconnected with its last own part.
+#[test]
+fn a_part_that_goes_leaves_no_entry_of_an_installer_in_the_receipt() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&plan("all-macos").without_parts(&[Part::Skills, Part::Plugins]))
+        .expect("connect");
+    let file = format!("configLibrary/{PROFILE_ID}.json");
+    let mut profile = run.json(&file);
+    profile["allowedPluginMarketplaces"] =
+        json!([{ "source": "git", "url": "https://archestra.example.com/skills/t/repo.git" }]);
+    run.write(&file, &profile);
+
+    let receipt = || crate::connect::receipt::load(run.env.home(), super::CLIENT_ID).expect("load");
+    let engine = run.engine();
+    let mut session = engine.open(app()).expect("open");
+    session
+        .disconnect_parts(&[Part::Tools])
+        .expect("the tools off");
+    let left = receipt().expect("the rest");
+    assert!(
+        left.undo
+            .iter()
+            .all(|entry| entry.part != Some(Part::Skills)),
+        "{:?}",
+        left.undo
+    );
+    session.disconnect(None).expect("disconnect");
+    assert!(receipt().is_none());
+    assert!(run.nowhere("https://archestra.example.com/skills/t/repo.git"));
+}
+
 /// A connect that died left keys in the setup's profile, and an installer
 /// wrote the same file after it. The recovery takes back what the dead run
 /// wrote, never what the installer did: Desktop runs on that.

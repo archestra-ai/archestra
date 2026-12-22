@@ -1041,11 +1041,6 @@ impl AppSession<'_, '_> {
                 .filter(|entry| !held.contains(&entry.target()))
                 .cloned(),
         );
-        // Only at the connect that takes an installer's place: a later one
-        // finds the setup's own profile, which the receipt holds.
-        let was_on_another = (id == super::desktop::CLIENT_ID)
-            .then(|| super::desktop::profile::was_on_another(&old_entries[held.len()..]))
-            .flatten();
         let (earlier, swept) = self.earlier_setup(plan, old_receipt.as_ref(), &old_entries);
         let wide;
         let plan = if swept.is_empty() {
@@ -1260,9 +1255,6 @@ impl AppSession<'_, '_> {
                 revoke_token: plan.revoke_token.clone(),
             });
         }
-        if let Some(text) = was_on_another {
-            self.say(Line::Warn(text));
-        }
         if let Some(hook) = &self.engine.options.hooks.before_journal_removal {
             hook(&journal::journal_path(&home, &id));
         }
@@ -1354,6 +1346,11 @@ impl AppSession<'_, '_> {
                 self.say(Line::Warn(error.to_string()));
             }
         }
+        if id == super::desktop::CLIENT_ID
+            && let Some(text) = super::desktop::profile::none_applied_now(&old_entries)
+        {
+            self.say(Line::Warn(text));
+        }
         Ok(ConnectOutcome {
             receipt,
             left_alone,
@@ -1421,6 +1418,11 @@ impl AppSession<'_, '_> {
         let outcome = self.take_out_run(parts, adopted);
         self.open_app();
         let outcome = outcome?;
+        if let Some(before) = &before
+            && let Some(text) = super::desktop::profile::none_applied_now(&before.undo)
+        {
+            self.say(Line::Warn(text));
+        }
         // The setup is gone. One that an installer made is not this
         // program's to take out, and the person hears that it stays.
         if let Some(before) = before

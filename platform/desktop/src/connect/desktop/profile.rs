@@ -395,56 +395,74 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
             format!("{} ({of})", file.display())
         })
         .collect();
-    // Without its profile, that mode would leave Desktop with nothing. The
-    // person can have been in it before the installer, on their own profile.
+    let meta = library.join("_meta.json");
+    let meta = meta.display();
+    // The third-party mode needs a profile: both of the person's own come
+    // back, or both go.
     let config = library.parent().map(|dir| dir.join(APP_CONFIG));
-    let mode = config
-        .filter(|config| {
-            applied.is_some()
-                && read(config).is_some_and(|document| {
-                    document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
-                })
+    let mode_in = |file: &std::path::Path| {
+        read(file).is_some_and(|document| {
+            document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
         })
-        .map(|config| {
-            let config = config.display();
-            format!(
-                ", and in {config} set {MODE} back to its value in {config}{BACKUP}, or take it out if there is none"
-            )
-        })
-        .unwrap_or_default();
+    };
+    let rest = match (&applied, &config) {
+        (Some(_), Some(config)) if mode_in(config) => {
+            let mut copy = config.clone().into_os_string();
+            copy.push(BACKUP);
+            match own_before(&library).filter(|_| mode_in(std::path::Path::new(&copy))) {
+                Some((id, name)) => format!(
+                    ", take their ids out of its entries, and set {APPLIED} there to {id}, your profile \"{name}\" from before"
+                ),
+                None => format!(
+                    ", take their ids out of its entries and its {APPLIED}, and take {MODE} out of {}",
+                    config.display()
+                ),
+            }
+        }
+        _ => format!(", and take their ids out of its entries and its {APPLIED}"),
+    };
     Some(format!(
-        "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. If you do not use it any more, quit Claude Desktop, delete what is listed here, take the same ids out of {}{mode}.",
+        "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. If you do not use it any more, quit Claude Desktop, delete what is listed here, open {meta}{rest}.",
         files.join(", "),
-        library.join("_meta.json").display()
     ))
 }
 
-/// What to tell the person when a connect takes the place of an installer
-/// (`adopted`) that ran while Desktop was on a profile of their own, by the
-/// installer's copy of the list. The profile is still in Desktop's list,
-/// but nothing applies it again: the copy is of the installer's first run,
-/// and does not say what they used last.
-pub(crate) fn was_on_another(adopted: &[UndoEntry]) -> Option<String> {
-    let taken = adopted.iter().find_map(|entry| match &entry.undo {
-        Undo::ClaudeDesktopProfile(profile) if profile.previous_applied.is_none() => Some(profile),
-        _ => None,
-    })?;
-    let library = taken.meta.parent()?;
+/// The profile of the person's own (its id and name) that Desktop was on
+/// before an installer ran, by the installer's copy of the list. Only one
+/// that is still there.
+fn own_before(library: &std::path::Path) -> Option<(String, String)> {
     let before = read(&library.join(format!("_meta.json{BACKUP}")))?;
     let id = before.get(&key(APPLIED))?.as_str()?;
     let profile = read(&library.join(format!("{id}.json"))).filter(|_| super::is_uuid(id))?;
     if id == PROFILE_ID || is_an_id_of_before(id, &profile) {
         return None;
     }
-    let list = read(&taken.meta)?;
+    let list = read(&library.join("_meta.json"))?;
     let listed = list
         .get(&key(ENTRIES))?
         .as_array()?
         .iter()
         .find(|entry| id_of(entry) == Some(id))?;
     let name = listed.get("name").and_then(Value::as_str).unwrap_or(id);
+    Some((id.to_owned(), name.to_owned()))
+}
+
+/// What to tell the person when a run took the setup's profile out (one of
+/// `before`, the entries of the setup until then), no profile is applied
+/// now, and they had one of their own before an installer ran. Nothing
+/// applies it again by itself: the installer's copy is of its first run,
+/// and does not say what they used last.
+pub(crate) fn none_applied_now(before: &[UndoEntry]) -> Option<String> {
+    let meta = before.iter().find_map(|entry| match &entry.undo {
+        Undo::ClaudeDesktopProfile(profile) => Some(&profile.meta),
+        _ => None,
+    })?;
+    if read(meta)?.get(&key(APPLIED)).is_some() {
+        return None;
+    }
+    let (_, name) = own_before(meta.parent()?)?;
     Some(format!(
-        "Before an installer of Archestra ran, Claude Desktop used the profile \"{name}\". It is still in Claude Desktop's list, but archestra does not turn it on again, not at a disconnect either: choose it in Claude Desktop when you want it back."
+        "Before an installer of Archestra ran, Claude Desktop used the profile \"{name}\". It is still in Claude Desktop's list, but it is not applied now, and archestra does not apply it by itself: choose it in Claude Desktop when you want it back."
     ))
 }
 

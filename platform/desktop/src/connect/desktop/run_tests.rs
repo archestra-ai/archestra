@@ -1086,7 +1086,7 @@ fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
         said.contains(&format!(
             "{PROFILE_ID}.json (for https://archestra.example.com)"
         )) && said.contains("An installer of Archestra")
-            && said.contains("set deploymentMode back to its value in"),
+            && said.contains("and take deploymentMode out of"),
         "{said}"
     );
     assert!(!said.contains(INSTALLER) && !said.contains(PASSED_ON));
@@ -1144,7 +1144,7 @@ fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
         "{said}"
     );
     // The profile that Desktop has on is not that installer's.
-    assert!(!said.contains("set deploymentMode back"), "{said}");
+    assert!(!said.contains("deploymentMode"), "{said}");
 }
 
 /// The hosts of a deployment are those of its own places, with the gateway
@@ -1182,13 +1182,18 @@ fn the_hosts_of_a_deployment_are_those_of_its_own_places() {
     assert!(!origins.iter().any(|origin| origin.contains("staging")));
 }
 
-/// Desktop was on a profile of the person's own when an installer ran. The
-/// connect that takes the installer's place does not guess that they want
-/// it back, and tells them where it is.
+/// Desktop was on a profile of the person's own when an installer ran. A
+/// run that leaves it with no profile applied does not guess that they want
+/// theirs back, and tells them where it is.
 #[test]
-fn a_connect_tells_of_the_profile_from_before_an_installer() {
-    let connect = |applied: &str| {
+fn a_run_that_leaves_no_profile_applied_tells_of_the_persons_own() {
+    let installed = |before: &str| {
         let run = Run::new();
+        run.fake
+            .accepted
+            .lock()
+            .expect("accepted")
+            .push(FRESH.to_owned());
         run.installers_setup(PROFILE_ID);
         run.write(
             &format!("configLibrary/{MINE}.json"),
@@ -1196,53 +1201,81 @@ fn a_connect_tells_of_the_profile_from_before_an_installer() {
         );
         run.write(
             "configLibrary/_meta.json.before-archestra",
-            &json!({ "appliedId": applied, "entries": [{ "id": applied, "name": "Mine" }] }),
+            &json!({ "appliedId": before, "entries": [{ "id": before, "name": "Mine" }] }),
         );
-        run.connect_taking_over(&plan("mcp-only-macos"))
-            .expect("the tools alone");
         run
     };
-    let run = connect(MINE);
-    let said = run.progress.text();
-    assert!(said.contains("used the profile \"Mine\""), "{said}");
-    // It is the person's, and still in the list.
+    let told = |run: &Run| {
+        run.progress
+            .text()
+            .matches("used the profile \"Mine\"")
+            .count()
+    };
+
+    // The tools alone take the installer's profile out at once.
+    let run = installed(MINE);
+    for _ in 0..2 {
+        run.connect_taking_over(&plan("mcp-only-macos"))
+            .expect("the tools alone");
+        assert_eq!(told(&run), 1, "{}", run.progress.text());
+    }
     assert_eq!(
-        run.json("configLibrary/_meta.json")["entries"],
-        json!([{ "id": MINE, "name": "Mine" }])
-    );
-    assert!(
-        run.desktop_dir()
-            .join(format!("configLibrary/{MINE}.json"))
-            .exists()
+        run.json("configLibrary/_meta.json"),
+        json!({ "entries": [{ "id": MINE, "name": "Mine" }] })
     );
 
-    // An installer that ran over a setup of Archestra's.
-    let run = connect(PROFILE_ID);
-    assert!(!run.progress.text().contains("used the profile"));
-
-    // With the LLM proxy too, each later connect finds the setup's own
-    // profile, and has nothing to tell.
-    let run = Run::new();
-    run.fake
-        .accepted
-        .lock()
-        .expect("accepted")
-        .push(FRESH.to_owned());
-    run.installers_setup(PROFILE_ID);
-    run.write(
-        &format!("configLibrary/{MINE}.json"),
-        &json!({ "inferenceProvider": "bedrock" }),
-    );
-    run.write(
-        "configLibrary/_meta.json.before-archestra",
-        &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
-    );
-    for _ in 0..3 {
+    // With the LLM proxy, Desktop has the setup's profile until that goes.
+    let run = installed(MINE);
+    for _ in 0..2 {
         run.connect_taking_over(&plan("all-macos"))
             .expect("connect");
     }
-    let said = run.progress.text();
-    assert_eq!(said.matches("used the profile").count(), 1, "{said}");
+    assert_eq!(told(&run), 0, "{}", run.progress.text());
+    run.disconnect();
+    assert_eq!(told(&run), 1, "{}", run.progress.text());
+
+    // An installer that ran over a setup of Archestra's.
+    let run = installed(PROFILE_ID);
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the tools alone");
+    assert_eq!(told(&run), 0);
+}
+
+/// The third-party mode needs a profile. To remove an installer's setup
+/// that stays, the person gets both of their own back, or neither.
+#[test]
+fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
+    let said = |own: bool| {
+        let run = Run::new();
+        run.connect_taking_over(&plan("mcp-only-macos"))
+            .expect("connect");
+        run.installers_setup(PROFILE_ID);
+        // The copy can have the mode that an earlier installer wrote.
+        run.write(
+            "claude_desktop_config.json.before-archestra",
+            &json!({ "deploymentMode": "3p" }),
+        );
+        if own {
+            run.write(
+                &format!("configLibrary/{MINE}.json"),
+                &json!({ "inferenceProvider": "bedrock" }),
+            );
+            run.write(
+                "configLibrary/_meta.json.before-archestra",
+                &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
+            );
+        }
+        run.disconnect();
+        run.progress.text()
+    };
+    let text = said(true);
+    assert!(
+        text.contains(&format!("set appliedId there to {MINE}")),
+        "{text}"
+    );
+    assert!(!text.contains("deploymentMode"), "{text}");
+    let text = said(false);
+    assert!(text.contains("and take deploymentMode out of"), "{text}");
 }
 
 /// With only some parts going, the receipt gets no entry for what an

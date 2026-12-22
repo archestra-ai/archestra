@@ -718,7 +718,7 @@ fn take_messages() {
 /// Builds the menu from the state, shows it at the pointer, and does what
 /// the person picked. A menu whose lines changed while it was open opens
 /// again at the same point, and so does one whose switch turned with a
-/// click that [`open_menu`] did not take ([`Action::keeps_menu_open`]).
+/// click that [`open_menu`] did not take ([`Action::turns_mark`]).
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -729,7 +729,7 @@ fn show_menu(window: HWND) {
     let picked = loop {
         let entries = menu_entries(&shared);
         match popup(window, entries, at) {
-            open_menu::Closed::Picked(action, point) if action.keeps_menu_open() => {
+            open_menu::Closed::Picked(action, point) if action.turns_mark() => {
                 // The open menu shows the end of the run.
                 work(Arc::clone(&shared), move |seams| {
                     actions::perform(&action, seams)
@@ -753,8 +753,8 @@ fn show_menu(window: HWND) {
     }
 }
 
-/// A switch of the open menu turned ([`open_menu`]): its run starts, and
-/// the menu stays open.
+/// A switch of the open menu turned, or a host got its click
+/// ([`open_menu`]): its run starts, and the menu stays open.
 fn turned(action: Action) {
     if let Some(shared) = with_shared(Arc::clone) {
         work(shared, move |seams| actions::perform(&action, seams));
@@ -957,8 +957,9 @@ fn build_menu(
                 // A line with no action is greyed ("Log out" during a
                 // run), but not one with a sign (a host during a run):
                 // Windows 11 draws the bitmap of a greyed line in grey, and
-                // the sign is its colour. With no id, a click on it closes
-                // the menu and does nothing.
+                // the sign is its colour. A click on a line with no action
+                // closes the menu and does nothing, but for a line that
+                // leaves the menu open.
                 let greyed = if model::draws_disabled(action.as_ref(), *icon) {
                     MF_GRAYED
                 } else {
@@ -967,6 +968,11 @@ fn build_menu(
                 append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                // A switch, or a host: the open menu takes the click on
+                // it, and stays open ([`open_menu`]).
+                if model::stays_open(entry) {
+                    open_menu::keep_last(menu);
                 }
                 // A Windows menu draws no second line under an item: it is
                 // a greyed line of its own.

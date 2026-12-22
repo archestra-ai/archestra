@@ -526,11 +526,14 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
         Event::Click(id) => match shared.action_of(id) {
             Some(Action::Quit) => return false,
             Some(action) => {
-                let keeps_open = action.keeps_menu_open();
+                // Only a switch: no desktop opens the menu of the icon
+                // itself on request, so the click on a host leaves it
+                // closed ([`open_again`]).
+                let opens_again = action.turns_mark();
                 work(shared, move |seams| actions::perform(&action, seams));
                 // A run that began shows in the menu.
                 shared.changed();
-                if keeps_open {
+                if opens_again {
                     open_again(shared, conn, id).await;
                 }
             }
@@ -553,12 +556,20 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
     true
 }
 
-/// A switch turned ([`Action::keeps_menu_open`]): the desktop closed the
-/// menu at the click, as every desktop does, and is asked to open the menu
-/// that holds the switch again (`ItemActivationRequested`). A desktop that
-/// does not take the request leaves it closed.
+/// A switch turned ([`Action::turns_mark`]). The desktop draws the
+/// menu and closes it at every click: this program cannot keep it open. It
+/// asks the desktop to open the submenu that holds the switch again
+/// (`ItemActivationRequested`). The panels that draw the menu with
+/// libdbusmenu-gtk take the request; GNOME Shell and KDE Plasma do not,
+/// and leave the menu closed. No desktop opens the menu of the icon itself
+/// on request: a line of that menu (a host) asks for nothing.
 async fn open_again(shared: &Shared, conn: &Connection, id: i32) {
-    let Some(parent) = shared.menu().tree.parent_of(id) else {
+    let Some(parent) = shared
+        .menu()
+        .tree
+        .parent_of(id)
+        .filter(|parent| *parent != freedesktop::ROOT)
+    else {
         return;
     };
     if let Ok(emitter) = SignalEmitter::new(conn, MENU_PATH)

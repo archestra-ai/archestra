@@ -502,11 +502,21 @@ pub enum Action {
 }
 
 impl Action {
-    /// The click only turns a switch of the menu: it opens no window, no
-    /// page and no approval, and the menu shows what it did. The menu
-    /// stays open then, on a system whose menu can.
-    pub fn keeps_menu_open(&self) -> bool {
+    /// The click only turns a switch of the menu, which has a check mark:
+    /// it opens no window, no page and no approval, and the menu shows
+    /// what it did. The mark turns at once, before the run of the switch
+    /// ends.
+    pub fn turns_mark(&self) -> bool {
         matches!(self, Self::ChooseParts { .. } | Self::PeriodicUpload { .. })
+    }
+
+    /// The click connects or disconnects a host: on its line, or on "Try
+    /// again" behind a connect that failed.
+    pub fn moves_host(&self) -> bool {
+        matches!(
+            self,
+            Self::UseContext { .. } | Self::ConnectContext { .. } | Self::DisconnectContext { .. }
+        )
     }
 }
 
@@ -1321,6 +1331,37 @@ fn host_connect(context: &ContextLine) -> Action {
 /// run) is, as a line with no picture is.
 pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
     action.is_none() && !icon.is_some_and(|icon| icon.sign.is_some())
+}
+
+/// A line whose click leaves the menu open, on a system whose menu can
+/// (macOS and Windows; on Linux the desktop draws the menu, and closes it
+/// at every click). The click turns something on or off that the line
+/// itself shows, and the open menu shows what it did: a switch with its
+/// check mark ([`Action::turns_mark`]), and a host with its sign, which
+/// the click connects or disconnects ([`Action::moves_host`]). A connect
+/// that needs the approval in the browser opens its page; the menu then
+/// closes when the system closes it for the browser.
+///
+/// The line is one also while a run is in work and it has no action: a
+/// switch keeps its check mark then, and a host its sign. A click on it
+/// does nothing then, and the menu stays open.
+///
+/// "Try again" behind a host whose connect failed is not one, though it
+/// connects the host: the lines behind the host change at its click
+/// (Cancel comes), and a second click would fall on one of them.
+pub fn stays_open(entry: &Entry) -> bool {
+    let Entry::Item {
+        action, mark, icon, ..
+    } = entry
+    else {
+        return false;
+    };
+    let switch = matches!(mark, Mark::Check(_));
+    let sign = icon.is_some_and(|icon| icon.sign.is_some());
+    match action {
+        Some(action) => (switch && action.turns_mark()) || (sign && action.moves_host()),
+        None => switch || sign,
+    }
 }
 
 /// The words before the name of a host in its line, on a menu with
@@ -2677,6 +2718,28 @@ mod tests {
             .expect("Try again");
         assert!(again.contains("ConnectContext"), "{again}");
         assert!(!again.contains("Disconnect"), "{again}");
+        // Its click closes the menu, on a menu with pictures too: the lines
+        // behind the host change at it. The line of the host itself, which
+        // has the sign, leaves the menu open.
+        let behind = |entries: &[Entry]| {
+            entries.iter().find_map(|entry| match entry {
+                Entry::Submenu { entries, .. } => entries
+                    .iter()
+                    .find(|entry| matches!(entry, Entry::Item { label, .. } if label == TRY_AGAIN))
+                    .cloned(),
+                _ => None,
+            })
+        };
+        let with_signs = State {
+            signs: true,
+            ..failed
+        };
+        let again = behind(&menu(&with_signs)).expect("Try again");
+        assert!(
+            matches!(&again, Entry::Item { action: Some(action), .. } if action.moves_host()),
+            "{again:?}"
+        );
+        assert!(!stays_open(&again));
     }
 
     /// While a run connects or disconnects a host, the MCP bridge follows
@@ -3289,12 +3352,13 @@ mod tests {
         }
     }
 
-    /// A click on a switch of the menu (a part of "Choose what to
-    /// connect") leaves the menu open; every other click opens a
+    /// A click on a host, which connects or disconnects it, and a click on
+    /// a switch of the menu (a part of "Choose what to connect") leave the
+    /// menu open: the menu shows what they did. Every other click opens a
     /// window, a page or a run that the menu cannot show, or ends the tray
-    /// icon, and closes it. The lines with a check mark are those switches.
+    /// icon, and closes it. The lines with a check mark are the switches.
     #[test]
-    fn only_the_switches_leave_the_menu_open() {
+    fn only_the_hosts_and_the_switches_leave_the_menu_open() {
         fn walk(entries: &[Entry], kept: &mut Vec<String>, checked: &mut Vec<String>) {
             for entry in entries {
                 match entry {
@@ -3304,26 +3368,45 @@ mod tests {
                         mark,
                         ..
                     } => {
-                        if action.as_ref().is_some_and(Action::keeps_menu_open) {
+                        // Such a line turns a switch, or moves a host.
+                        if stays_open(entry) {
+                            let action = action.as_ref().expect("no run is in work");
+                            assert!(action.turns_mark() || action.moves_host(), "{label}");
                             kept.push(label.clone());
                         }
                         if matches!(mark, Mark::Check(_)) {
                             checked.push(label.clone());
                         }
                     }
-                    Entry::Submenu { entries, .. } => walk(entries, kept, checked),
-                    _ => {}
+                    Entry::Submenu { entries, .. } => {
+                        assert!(!stays_open(entry));
+                        walk(entries, kept, checked);
+                    }
+                    _ => assert!(!stays_open(entry), "{entry:?}"),
                 }
             }
         }
         let state = State {
+            contexts: Contexts::Ready(vec![
+                context("acme.example.com", true),
+                context("staging.example.com", false),
+            ]),
             account: Account::SignedOut,
+            signs: true,
             ..state()
         };
         let (mut kept, mut checked) = (Vec::new(), Vec::new());
         walk(&menu(&state), &mut kept, &mut checked);
-        assert_eq!(kept, ["LLM proxy", "MCP gateway", "Skills", "Plugins"]);
-        assert_eq!(checked, kept);
+        let switches = ["LLM proxy", "MCP gateway", "Skills", "Plugins"];
+        assert_eq!(
+            kept,
+            [
+                &["acme.example.com", "staging.example.com"][..],
+                &switches[..]
+            ]
+            .concat()
+        );
+        assert_eq!(checked, switches);
         for action in [
             Action::PeriodicUpload {
                 on: true,
@@ -3334,9 +3417,22 @@ mod tests {
                 ask: false,
             },
         ] {
-            assert!(action.keeps_menu_open(), "{action:?}");
+            assert!(action.turns_mark() && !action.moves_host(), "{action:?}");
+        }
+        let name = || "acme.example.com".to_owned();
+        for action in [
+            Action::UseContext { name: name() },
+            Action::ConnectContext { name: name() },
+            Action::DisconnectContext { name: name() },
+        ] {
+            assert!(action.moves_host() && !action.turns_mark(), "{action:?}");
         }
         for action in [
+            Action::Cancel {
+                app: super::super::status::NO_APP,
+            },
+            Action::RemoveContext { name: name() },
+            Action::RevokeContext { name: name() },
             Action::ManageHosts,
             Action::UploadSessions,
             Action::UploadChecked,
@@ -3346,8 +3442,65 @@ mod tests {
             Action::OpenConnectPage,
             Action::Quit,
         ] {
-            assert!(!action.keeps_menu_open(), "{action:?}");
+            assert!(!action.turns_mark() && !action.moves_host(), "{action:?}");
         }
+    }
+
+    /// While a run is in work, a host and a switch do nothing, and they
+    /// stay the lines that leave the menu open: a menu that is open keeps
+    /// them as they are through the run that their click started. A line
+    /// that never leaves the menu open is not one while it has no action
+    /// either.
+    #[test]
+    fn a_run_in_work_keeps_the_lines_that_leave_the_menu_open() {
+        fn walk(entries: &[Entry], kept: &mut Vec<String>) {
+            for entry in entries {
+                match entry {
+                    Entry::Item { label, action, .. } => {
+                        if stays_open(entry) {
+                            // The run took its action.
+                            assert_eq!(*action, None, "{label}");
+                            kept.push(label.clone());
+                        }
+                    }
+                    Entry::Submenu { entries, .. } => walk(entries, kept),
+                    _ => {}
+                }
+            }
+        }
+        let state = State {
+            contexts: Contexts::Ready(vec![
+                context("acme.example.com", true),
+                context("staging.example.com", false),
+            ]),
+            account: Account::SignedIn("ada@example.com".to_owned()),
+            signs: true,
+            busy: true,
+            apps: Vec::new(),
+            bridge: Bridge::Stopped,
+            local: LocalApp::Starting,
+            ..state()
+        };
+        let mut kept = Vec::new();
+        let menu = menu(&state);
+        walk(&menu, &mut kept);
+        assert_eq!(
+            kept,
+            [
+                "acme.example.com",
+                "staging.example.com",
+                "LLM proxy",
+                "MCP gateway",
+                "Skills",
+                "Plugins"
+            ]
+        );
+        // "Open Archestra" while the local app starts has no action, and
+        // is no such line.
+        assert!(menu.iter().any(|entry| matches!(
+            entry,
+            Entry::Item { label, action: None, .. } if label == LOCAL_APP
+        )));
     }
 
     /// "Connect all" stands at the top of the menu, over the line of the

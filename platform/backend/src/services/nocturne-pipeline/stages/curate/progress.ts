@@ -102,7 +102,7 @@ type PinnedInput = Pick<
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
   /** `team_people`: the distinct people a repository change needs, which the sink checks. */
-  budgets: { batch_budget_tokens: number; team_people: number };
+  budgets: { team_people: number };
   dismissed_insight_keys: string[];
 };
 

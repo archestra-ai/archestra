@@ -1402,9 +1402,34 @@ impl AppSession<'_, '_> {
                 put_back: Rollback::default(),
             });
         }
+        let before = (self.app.client_id == super::desktop::CLIENT_ID)
+            .then(|| {
+                receipt::load(self.home(), &self.app.client_id)
+                    .ok()
+                    .flatten()
+            })
+            .flatten();
         let outcome = self.take_out_run(parts, adopted);
         self.open_app();
         let outcome = outcome?;
+        // The setup is gone. One that an installer made is not this
+        // program's to take out, and the person hears that it stays.
+        if let Some(before) = before
+            && !receipt::receipt_path(self.home(), &self.app.client_id).exists()
+        {
+            let files = super::desktop::profile::what_stays(self.engine.env, &before);
+            if !files.is_empty() {
+                let files: Vec<String> = files
+                    .iter()
+                    .map(|file| file.display().to_string())
+                    .collect();
+                self.say(Line::Warn(format!(
+                    "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. {}/disconnect.md?client=claude-desktop says how to remove it.",
+                    files.join(", "),
+                    before.base_url.trim_end_matches('/')
+                )));
+            }
+        }
         self.settle_sessions(sessions);
         Ok(outcome)
     }
@@ -1429,21 +1454,16 @@ impl AppSession<'_, '_> {
         };
         let (receipt, from_file) = match (receipt::load(&home, &id)?, adopted) {
             (Some(mut receipt), _) => {
-                // What an installer wrote over the setup goes with it. With
-                // only some parts going, the rest of it is found again by
-                // the run that takes the rest of the setup out: a receipt
-                // has no entry for what the setup did not write.
-                if id == super::desktop::CLIENT_ID {
-                    let all_goes = receipt.undo.iter().all(goes);
-                    let beside = super::desktop::profile::installed_beside(
-                        self.engine.env,
-                        None,
-                        Some(&receipt),
-                    );
+                // What an installer wrote over the setup's profile goes when
+                // the profile does, whatever part it is of.
+                if id == super::desktop::CLIENT_ID
+                    && receipt.undo.iter().any(|entry| {
+                        matches!(entry.undo, undo::Undo::ClaudeDesktopProfile(_)) && goes(entry)
+                    })
+                {
                     own = receipt.undo.len();
-                    receipt
-                        .undo
-                        .extend(beside.into_iter().filter(|entry| all_goes || goes(entry)));
+                    let over = super::desktop::profile::over_the_setup(&receipt, None);
+                    receipt.undo.extend(over);
                 }
                 (receipt, true)
             }

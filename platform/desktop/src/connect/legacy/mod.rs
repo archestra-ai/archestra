@@ -56,7 +56,8 @@ pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<Lega
 /// that would keep the app from reading the setup of `plan`: a connect
 /// takes these entries over with the rest ([`taken_over`]), but for what
 /// the person installed after the setup of `receipt`, by choice. No line
-/// shows them, and with no setup in a receipt no disconnect takes them out.
+/// shows them, and no disconnect takes them out by themselves: it says that
+/// they stay.
 /// A plan that sets nothing up in their place leaves them: the installer's
 /// setup goes on working until one does.
 fn in_the_way(
@@ -66,9 +67,7 @@ fn in_the_way(
     receipt: Option<&Receipt>,
 ) -> Vec<UndoEntry> {
     match client_id {
-        super::desktop::CLIENT_ID => {
-            super::desktop::profile::installed_beside(env, Some(plan), receipt)
-        }
+        super::desktop::CLIENT_ID => super::desktop::profile::in_the_way(env, plan, receipt),
         _ => Vec::new(),
     }
 }

@@ -1055,56 +1055,126 @@ fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
     assert!(run.nowhere(INSTALLER));
 }
 
-/// A setup with only the local server, and an installer of the same
-/// deployment that ran after it: Desktop is on the setup of that
-/// deployment, and a disconnect takes it off. One of another deployment
-/// stays. An installer's copy of a profile under an id of before goes too,
-/// also when another profile is the applied one.
+/// A setup with only the local server, and an installer that ran after it:
+/// the installer's setup is not this program's. A disconnect leaves it as
+/// it is and says so, with what to follow.
 #[test]
-fn a_disconnect_takes_out_what_an_installer_of_the_deployment_put_over_the_tools() {
-    const PROXY: &str = "https://archestra.example.com/v1/anthropic/profile-123";
-    let of_before = super::uuid5_of_url(&format!("archestra-desktop:{PROXY}"));
-    let connected = || {
-        let run = Run::new();
-        run.connect_taking_over(&plan("mcp-only-macos"))
-            .expect("connect");
-        run.installers_setup(PROFILE_ID);
-        run
-    };
+fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    run.installers_setup(PROFILE_ID);
+    let names = [
+        "configLibrary/_meta.json".to_owned(),
+        "claude_desktop_config.json".to_owned(),
+        format!("configLibrary/{PROFILE_ID}.json"),
+    ];
+    let before: Vec<Value> = names.iter().map(|name| run.json(name)).collect();
+    // A refresh with only notes, as with the program signed out, leaves it
+    // too: Desktop works through it.
+    run.connect_taking_over(&plan("no-grant-subscription-macos"))
+        .expect("only notes");
+    let after: Vec<Value> = names.iter().map(|name| run.json(name)).collect();
+    assert_eq!(after, before);
+    assert!(!run.progress.text().contains("disconnect.md"));
 
-    let run = connected();
+    run.disconnect();
+    let after: Vec<Value> = names.iter().map(|name| run.json(name)).collect();
+    assert_eq!(after, before);
+    let said = run.progress.text();
+    assert!(
+        said.contains(&format!("{PROFILE_ID}.json"))
+            && said.contains("/disconnect.md?client=claude-desktop"),
+        "{said}"
+    );
+    assert!(!said.contains(INSTALLER) && !said.contains(PASSED_ON));
+
+    // With no installer's setup there is nothing to say.
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    run.disconnect();
+    assert!(!run.progress.text().contains("disconnect.md"));
+}
+
+/// The person had Desktop on a profile of their own, and an installer ran
+/// over it. The setup that takes the installer's place gives the person's
+/// profile and mode back when it goes, by the installer's own copies.
+#[test]
+fn what_the_person_had_before_an_installer_comes_back() {
+    let run = Run::new();
+    run.installers_setup(PROFILE_ID);
     run.write(
-        &format!("configLibrary/{of_before}.json.before-archestra"),
-        &json!({
-            "inferenceGatewayBaseUrl": PROXY,
-            "inferenceGatewayApiKey": INSTALLER,
-        }),
+        &format!("configLibrary/{MINE}.json"),
+        &json!({ "inferenceProvider": "bedrock" }),
     );
-    run.disconnect();
-    assert!(run.nowhere(INSTALLER) && run.nowhere(PASSED_ON));
-    assert_eq!(
-        run.json("configLibrary/_meta.json"),
-        json!({ "entries": [{ "id": MINE, "name": "Mine" }] })
+    run.write(
+        "configLibrary/_meta.json.before-archestra",
+        &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
     );
-    assert_eq!(
-        run.json("claude_desktop_config.json"),
-        json!({ "preferences": { "theme": "dark" } })
+    run.write(
+        "claude_desktop_config.json.before-archestra",
+        &json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } }),
     );
+    let back = |run: &Run| {
+        assert_eq!(
+            run.json("configLibrary/_meta.json"),
+            json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] })
+        );
+        assert_eq!(
+            run.json("claude_desktop_config.json"),
+            json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } })
+        );
+        assert!(run.nowhere(INSTALLER));
+    };
+    let installed = run.files();
 
-    let run = connected();
-    let file = format!("configLibrary/{PROFILE_ID}.json");
-    let mut others = run.json(&file);
-    others["inferenceGatewayBaseUrl"] = json!("https://other.example.com/v1/anthropic/p");
-    others["managedMcpServers"][0]["url"] = json!("https://other.example.com/v1/mcp/g");
-    run.write(&file, &others);
-    let meta = run.json("configLibrary/_meta.json");
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("connect");
     run.disconnect();
-    assert_eq!(run.json(&file), others);
-    assert_eq!(run.json("configLibrary/_meta.json"), meta);
-    assert_eq!(
-        run.json("claude_desktop_config.json")["deploymentMode"],
-        "3p"
-    );
+    back(&run);
+
+    for (name, bytes) in &installed {
+        let path = run.home.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(path, bytes).expect("write");
+    }
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the tools alone");
+    back(&run);
+    assert_eq!(run.parts()[0].1, "needs_step");
+}
+
+/// An installer's copy of a profile under an id of before goes with the
+/// setup when it is of the same deployment, and stays when it is of
+/// another one.
+#[test]
+fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&plan("all-macos")).expect("connect");
+    let copy = |run: &Run, address: &str| {
+        let id = super::uuid5_of_url(&format!("archestra-desktop:{address}"));
+        let file = format!("configLibrary/{id}.json.before-archestra");
+        run.write(
+            &file,
+            &json!({ "inferenceGatewayBaseUrl": address, "inferenceGatewayApiKey": INSTALLER }),
+        );
+        run.desktop_dir().join(file)
+    };
+    let own = copy(&run, "https://archestra.example.com/v1/anthropic/p");
+    let others = copy(&run, "https://other.example.com/v1/anthropic/p");
+    run.disconnect();
+    assert!(!own.exists() && others.exists());
 }
 
 /// With only some parts going, the receipt gets no entry for what an
@@ -1140,8 +1210,11 @@ fn a_part_that_goes_leaves_no_entry_of_an_installer_in_the_receipt() {
         "{:?}",
         left.undo
     );
-    session.disconnect(None).expect("disconnect");
-    assert!(receipt().is_none());
+    // The LLM proxy next: the token of the installer goes with the profile,
+    // whatever part it is of.
+    session
+        .disconnect_parts(&[Part::Proxy])
+        .expect("the LLM proxy off");
     assert!(run.nowhere("https://archestra.example.com/skills/t/repo.git"));
 }
 

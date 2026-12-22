@@ -505,7 +505,8 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
   local Cowork plugin auto-allowing internal guardrails tools, registered in
   cowork_plugins/installed_plugins.json and cowork_settings.json.`,
     remove: `${program ? `${program.remove}\n\n### Otherwise, by hand\n\n` : ""}- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
-- Delete configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json.
+- Delete configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json, and its copy with
+  .before-archestra at the end of the name, if it is there.
 - In configLibrary/_meta.json, remove the entry with that id, and remove appliedId if it is that id.
 - In claude_desktop_config.json, set deploymentMode to its value in
   claude_desktop_config.json.before-archestra, or remove the key if the backup has none

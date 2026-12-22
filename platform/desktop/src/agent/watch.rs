@@ -53,6 +53,13 @@ pub struct Observation {
     /// computer is signed in to it.
     #[serde(default)]
     pub proposals: Vec<ObservedProposal>,
+    /// This computer is signed in to it, and the ask for the proposals got
+    /// no answer: Archestra did not give one, or the credential store of
+    /// the system did not give the device key. `proposals` are those of
+    /// the look before, and the agent cannot wait for the proposals to
+    /// apply either: the tray icon asks and waits itself.
+    #[serde(default)]
+    pub proposals_failed: bool,
 }
 
 /// One app of the manifest.
@@ -85,6 +92,7 @@ impl Observation {
             before_the_program: false,
             sign_in: false,
             proposals: Vec::new(),
+            proposals_failed: false,
         }
     }
 }
@@ -94,19 +102,22 @@ impl Observation {
 /// there. Only the agent calls it: the ask for the proposals reads the
 /// device key from the credential store of the system.
 ///
-/// `last`: what the look before found. When the ask for the proposals does
-/// not end in time, the ones that it found at this Archestra stay: the
-/// menu does not lose them for a credential store that waits.
+/// `last`: what the look before found. When the ask for the proposals gets
+/// no answer, the ones that it found at this Archestra stay, and the
+/// observation says so ([`Observation::proposals_failed`]).
 pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) -> Observation {
     let mut observation = observe_manifest(base_url).await;
     if observation.apps.is_some() {
-        observation.proposals = match proposals_in_time(home, base_url).await {
-            Some(found) => found,
-            None => last
-                .filter(|last| last.base_url == base_url)
-                .map(|last| last.proposals.clone())
-                .unwrap_or_default(),
-        };
+        match proposals_in_time(home, base_url).await {
+            Some(found) => observation.proposals = found,
+            None => {
+                observation.proposals_failed = true;
+                observation.proposals = last
+                    .filter(|last| last.base_url == base_url)
+                    .map(|last| last.proposals.clone())
+                    .unwrap_or_default();
+            }
+        }
     }
     observation
 }
@@ -159,8 +170,8 @@ static ASKS_PROPOSALS: AtomicBool = AtomicBool::new(false);
 
 /// [`proposals`], for [`REQUEST_TIMEOUT`] at most, on a thread that may
 /// wait: the watch goes on when the credential store or the grant of a
-/// token does not answer. `None`: not known now (the ask took too long, or
-/// one before it did not end yet).
+/// token does not answer. `None`: not known now (the ask got no answer or
+/// took too long, or one before it did not end yet).
 async fn proposals_in_time(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>> {
     if ASKS_PROPOSALS.swap(true, Ordering::AcqRel) {
         tracing::debug!("an earlier ask for the Nocturne proposals did not end yet");
@@ -174,7 +185,7 @@ async fn proposals_in_time(home: &Path, base_url: &str) -> Option<Vec<ObservedPr
         found
     });
     match tokio::time::timeout(REQUEST_TIMEOUT, asked).await {
-        Ok(Ok(found)) => Some(found),
+        Ok(Ok(found)) => found,
         Ok(Err(error)) => {
             ASKS_PROPOSALS.store(false, Ordering::Release);
             tracing::warn!(%error, "the ask for the Nocturne proposals ended early");
@@ -188,25 +199,31 @@ async fn proposals_in_time(home: &Path, base_url: &str) -> Option<Vec<ObservedPr
 }
 
 /// The person's personal Nocturne proposals not applied yet: none when this
-/// computer is not signed in there, or the ask fails. It never signs in.
-async fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
+/// computer is not signed in there. `None`: it is, and the ask got no
+/// answer. It never signs in.
+async fn proposals(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>> {
     let api = contexts::load(home)
         .ready()
         .ok()
         .and_then(|contexts| contexts.by_address(base_url).cloned())
         .and_then(|context| crate::sessions::api::Api::new(home, &context).ok());
     let Some(api) = api.filter(crate::sessions::api::Api::is_signed_in) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
-    api.nocturne_proposals()
+    let found = api
+        .nocturne_proposals()
         .await
-        .unwrap_or_default()
-        .iter()
-        .map(|proposal| ObservedProposal {
-            label: crate::nocturne::menu_label(proposal),
-            url: proposal.url.clone(),
-        })
-        .collect()
+        .inspect_err(|error| tracing::debug!(%error, "the ask for the Nocturne proposals failed"))
+        .ok()?;
+    Some(
+        found
+            .iter()
+            .map(|proposal| ObservedProposal {
+                label: crate::nocturne::menu_label(proposal),
+                url: proposal.url.clone(),
+            })
+            .collect(),
+    )
 }
 
 /// The last observation, shared with [`super::api`], and a way to ask again

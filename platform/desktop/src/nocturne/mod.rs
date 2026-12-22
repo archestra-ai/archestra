@@ -195,10 +195,12 @@ impl WatchLock {
 /// never writes a change twice.
 ///
 /// It polls only while it holds the lock of the watch, and ends as soon as
-/// an agent with the local API reaches Archestra: that agent waits for the
+/// an agent with the local API sees Archestra
+/// ([`crate::agent::api::sees_archestra`]): that agent waits for the
 /// proposals itself, after this watch let go of the lock. An agent that
-/// cannot reach Archestra (as behind a proxy that only the session of the
-/// tray icon knows) leaves them to this watch, and so does every agent
+/// cannot (behind a proxy that only the session of the tray icon knows, or
+/// with no device key from the credential store) leaves them to this
+/// watch, and so does every agent
 /// while a tray icon from before the local API runs: the watch of that
 /// tray icon, which is this one after an update, does not end for it.
 fn watch(home: &Path) -> ! {
@@ -219,8 +221,7 @@ fn watch(home: &Path) -> ! {
         // Not next to a tray icon from before the local API: the agent
         // leaves the proposals to the watch of that one, and it starts
         // this watch from the program that is installed now.
-        if crate::agent::api::reaches_archestra(home) && !crate::tray::watches_nocturne_itself(home)
-        {
+        if crate::agent::api::sees_archestra(home) && !crate::tray::watches_nocturne_itself(home) {
             tracing::info!("the agent waits for Nocturne proposals: this watch ends");
             std::process::exit(0);
         }
@@ -290,8 +291,10 @@ pub(crate) fn watch_in_agent(
 ///
 /// It lets go of the lock for each pause (no signed-in context, or no
 /// answer of Archestra): a watch of the tray icon, which may reach an
-/// Archestra that the agent does not, takes it then.
+/// Archestra that the agent does not, takes it then. What it applied
+/// itself it keeps over the pauses, with what the file has.
 async fn watch_for_the_agent(home: &Path, applies: &Applies, applied: impl Fn()) {
+    let mut handled = Handled::default();
     loop {
         let lock = loop {
             if !crate::tray::watches_nocturne_itself(home) {
@@ -306,7 +309,7 @@ async fn watch_for_the_agent(home: &Path, applies: &Applies, applied: impl Fn())
             tokio::time::sleep(WATCH_LOCK_RETRY).await;
         };
         // What the holder before this one applied is in the file.
-        let mut handled = Handled::load(home);
+        handled.add_the_file(home);
         loop {
             match watch_once(home, &mut handled, Some(applies)).await {
                 Watched::Applied => applied(),
@@ -624,6 +627,17 @@ impl Handled {
             .map(|file| file.applies)
             .unwrap_or_default();
         Self(applies)
+    }
+
+    /// Adds what the file has and this value does not: another process
+    /// held the lock of the watch meanwhile. What this process applied and
+    /// could not write to the file stays.
+    fn add_the_file(&mut self, home: &Path) {
+        for apply in Self::load(home).0 {
+            if self.outcome(&apply.id, &apply.click).is_none() {
+                self.0.push(apply);
+            }
+        }
     }
 
     /// How the apply of this click of the proposal went, when it was made.
@@ -996,6 +1010,22 @@ mod tests {
         // A file that cannot be read is nothing applied.
         std::fs::write(crate::layout::nocturne_handled_path(home.path()), "{").expect("write");
         assert!(Handled::load(home.path()).0.is_empty());
+
+        // What a process applied and could not write stays when it reads
+        // the file again, beside what another process wrote meanwhile.
+        let mut own = Handled::default();
+        own.0.push(HandledApply {
+            id: "d".to_owned(),
+            click: "running 9".to_owned(),
+            error: None,
+        });
+        let mut other = Handled::default();
+        other.keep(home.path(), "e", "running 10", None);
+        own.add_the_file(home.path());
+        assert_eq!(own.outcome("d", "running 9"), Some(None), "its own");
+        assert_eq!(own.outcome("e", "running 10"), Some(None), "the file's");
+        own.add_the_file(home.path());
+        assert_eq!(own.0.len(), 2, "nothing twice");
     }
 
     fn proposal(id: &str) -> Proposal {

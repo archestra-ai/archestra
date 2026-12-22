@@ -1425,8 +1425,7 @@ impl AppSession<'_, '_> {
         let (receipt, from_file) = match (receipt::load(&home, &id)?, adopted) {
             (Some(mut receipt), _) => {
                 if id == super::desktop::CLIENT_ID {
-                    let beside =
-                        super::desktop::profile::credentials_beside(self.engine.env, &receipt.undo);
+                    let beside = super::desktop::profile::beside(&receipt);
                     receipt.undo.extend(beside);
                 }
                 (receipt, true)

@@ -53,12 +53,28 @@ const MODE_STEP: &str = "claude-desktop.proxy.mode";
 const EARLIER_STEP: &str = "claude-desktop.earlier";
 
 /// The keys of the profile where Archestra's installer wrote a credential
-/// in the clear: the one of the LLM proxy, and a key of Archestra among
-/// the headers. Each with the id of the plan's step for the same place.
-const KEYS_OF_THE_INSTALLER: [(&str, &str); 2] = [
-    (DesktopCredential::API_KEY, "claude-desktop.proxy.stale-key"),
-    ("inferenceCustomHeaders", "claude-desktop.proxy.headers"),
+/// in the clear: the one of the LLM proxy, a key of Archestra among the
+/// headers, and the token in the address of the marketplace. Each with the
+/// id and the part of the plan's step for the same place.
+const KEYS_OF_THE_INSTALLER: [(&str, &str, Part); 3] = [
+    (
+        DesktopCredential::API_KEY,
+        "claude-desktop.proxy.stale-key",
+        Part::Proxy,
+    ),
+    (
+        "inferenceCustomHeaders",
+        "claude-desktop.proxy.headers",
+        Part::Proxy,
+    ),
+    (MARKETPLACES, "claude-desktop.marketplace", Part::Skills),
 ];
+const MARKETPLACES: &str = "allowedPluginMarketplaces";
+
+/// What the installer added to the name of a file for its copy of the file
+/// as it was before. A second run of an installer copied the profile of
+/// the first one so, with its credentials.
+const BACKUP: &str = "before-archestra";
 
 /// `file` is the setup's own profile. Archestra made that file, by the
 /// installer or by this program, and nothing in it is the person's: a
@@ -95,7 +111,7 @@ fn addresses(profile: &Document) -> Vec<String> {
         .map(str::to_owned)
         .into_iter()
         .chain(listed("managedMcpServers"))
-        .chain(listed("allowedPluginMarketplaces"))
+        .chain(listed(MARKETPLACES))
         .collect()
 }
 
@@ -210,8 +226,10 @@ pub(crate) fn in_the_way(
     plan: &Plan,
     receipt: Option<&Receipt>,
 ) -> Vec<UndoEntry> {
+    // A plan that only says what its parts need takes out the setup of the
+    // receipt, and with it what an installer wrote over that.
     if !has_a_setup_for(plan) {
-        return Vec::new();
+        return receipt.map(beside).unwrap_or_default();
     }
     let Some(receipt) = receipt.filter(|receipt| is_set_up_by(&receipt.undo)) else {
         return of_installer(env);
@@ -221,10 +239,7 @@ pub(crate) fn in_the_way(
     let same_deployment = receipt.base_url.trim_end_matches('/')
         == plan.base_url.trim_end_matches('/')
         || (receipt.deployment_id.is_some() && receipt.deployment_id == plan.deployment_id);
-    let had = receipt.undo.iter().find_map(|entry| match &entry.undo {
-        Undo::ClaudeDesktopProfile(had) => Some(had),
-        _ => None,
-    });
+    let had = profile_of(receipt);
     let has_a_profile = plan
         .steps
         .iter()
@@ -282,22 +297,77 @@ fn set(file: std::path::PathBuf, name: &str, value: &Value) -> Undo {
     })
 }
 
-/// The credentials in the clear in the setup's own profile.
-fn credentials_of_installer(env: &Environment) -> Vec<UndoEntry> {
-    let profile = env
-        .resolve(Base::ClaudeDesktopDir)
-        .join(LIBRARY)
-        .join(format!("{PROFILE_ID}.json"));
-    let Some(document) = read(&profile) else {
-        return Vec::new();
-    };
+/// A file of an installer that goes as a whole.
+fn whole(file: std::path::PathBuf) -> Option<UndoEntry> {
+    let bytes = std::fs::read(&file).ok()?;
+    Some(entry(
+        EARLIER_STEP,
+        Undo::File(FileUndo {
+            path: file,
+            replaced: FilePrior::Absent { absent: true },
+            wrote: Some(bytes_hash(&bytes)),
+            created_dirs: Vec::new(),
+        }),
+    ))
+}
+
+/// The installer's copy of a profile of its own, when a credential is in it.
+fn copy_of(library: &std::path::Path, id: &str) -> Option<UndoEntry> {
+    let copy = library.join(format!("{id}.json.{BACKUP}"));
+    let document = read(&copy)?;
     KEYS_OF_THE_INSTALLER
         .iter()
-        .filter_map(|(name, step)| {
-            let value = document.get(&key(name))?;
-            Some(entry(step, set(profile.clone(), name, value)))
+        .any(|(name, _, _)| document.get(&key(name)).is_some())
+        .then(|| whole(copy))
+        .flatten()
+}
+
+/// The credentials in the clear in the setup's own profile, and in the
+/// installer's copy of it.
+fn credentials(library: &std::path::Path) -> Vec<UndoEntry> {
+    let profile = library.join(format!("{PROFILE_ID}.json"));
+    let document = read(&profile);
+    KEYS_OF_THE_INSTALLER
+        .iter()
+        .filter_map(|(name, step, part)| {
+            let value = document.as_ref()?.get(&key(name))?;
+            Some(UndoEntry {
+                part: Some(*part),
+                ..entry(step, set(profile.clone(), name, value))
+            })
         })
+        .chain(copy_of(library, PROFILE_ID))
         .collect()
+}
+
+/// The profile `id` of an installer as the applied one. A profile under an
+/// id of before is no file of a plan: it goes as the installer wrote it,
+/// with the credential in it. `previous`: what was applied before.
+fn applied_profile(library: &std::path::Path, id: &str, previous: Option<&str>) -> Vec<UndoEntry> {
+    let listed = entry(
+        PROFILE_STEP,
+        Undo::ClaudeDesktopProfile(DesktopProfileEntry {
+            meta: library.join("_meta.json"),
+            id: id.to_owned(),
+            previous_applied: previous.map(str::to_owned),
+            created_file: false,
+            created_dirs: Vec::new(),
+        }),
+    );
+    let mut entries = vec![listed];
+    if id != PROFILE_ID {
+        entries.extend(whole(library.join(format!("{id}.json"))));
+        entries.extend(copy_of(library, id));
+    }
+    entries
+}
+
+/// The entry of a receipt for the setup's profile in the list.
+fn profile_of(receipt: &Receipt) -> Option<&DesktopProfileEntry> {
+    receipt.undo.iter().find_map(|entry| match &entry.undo {
+        Undo::ClaudeDesktopProfile(profile) => Some(profile),
+        _ => None,
+    })
 }
 
 /// What Archestra's installer for Claude Desktop left that a new setup
@@ -320,38 +390,12 @@ fn credentials_of_installer(env: &Environment) -> Vec<UndoEntry> {
 fn of_installer(env: &Environment) -> Vec<UndoEntry> {
     let dir = env.resolve(Base::ClaudeDesktopDir);
     let library = dir.join(LIBRARY);
-    let meta = library.join("_meta.json");
     let applied = applied_of_archestra(&library);
     let mut entries = Vec::new();
     if let Some(id) = &applied {
-        entries.push(entry(
-            PROFILE_STEP,
-            Undo::ClaudeDesktopProfile(DesktopProfileEntry {
-                meta,
-                id: id.clone(),
-                previous_applied: None,
-                created_file: false,
-                created_dirs: Vec::new(),
-            }),
-        ));
-        // A profile under an id of before is no file of a plan: it goes as
-        // the installer wrote it, with the credential in it.
-        let file = library.join(format!("{id}.json"));
-        if id != PROFILE_ID
-            && let Ok(bytes) = std::fs::read(&file)
-        {
-            entries.push(entry(
-                EARLIER_STEP,
-                Undo::File(FileUndo {
-                    path: file,
-                    replaced: FilePrior::Absent { absent: true },
-                    wrote: Some(bytes_hash(&bytes)),
-                    created_dirs: Vec::new(),
-                }),
-            ));
-        }
+        entries.extend(applied_profile(&library, id, None));
     }
-    entries.extend(credentials_of_installer(env));
+    entries.extend(credentials(&library));
     let config = dir.join(APP_CONFIG);
     let mode = read(&config)
         .and_then(|document| document.get(&key(MODE)).cloned())
@@ -362,18 +406,36 @@ fn of_installer(env: &Environment) -> Vec<UndoEntry> {
     entries
 }
 
-/// The credentials that an installer wrote into the setup's own profile
-/// after `receipt` had it, and that no entry of the receipt has: a
-/// disconnect of the setup takes them out with it.
-pub(crate) fn credentials_beside(env: &Environment, receipt: &[UndoEntry]) -> Vec<UndoEntry> {
-    let has_the_profile = receipt.iter().any(|entry| {
-        matches!(&entry.undo, Undo::ClaudeDesktopProfile(profile) if profile.id == PROFILE_ID)
-    });
-    if !has_the_profile {
+/// What an installer wrote over the setup of `receipt`, and no entry of
+/// the receipt has: the credentials in the setup's own profile, and a
+/// profile of the same deployment under an id of before that it applied.
+/// It goes with the setup's profile. The places are those of the receipt:
+/// a run can have another folder in its environment.
+pub(crate) fn beside(receipt: &Receipt) -> Vec<UndoEntry> {
+    let Some(had) = profile_of(receipt) else {
         return Vec::new();
-    }
-    let mut entries = credentials_of_installer(env);
-    entries.retain(|entry| receipt.iter().all(|other| other.target() != entry.target()));
+    };
+    let Some(library) = had.meta.parent() else {
+        return Vec::new();
+    };
+    let deployment = origin_of(&receipt.base_url);
+    let of_before = applied_of_archestra(library).filter(|id| {
+        id != PROFILE_ID
+            && deployment.is_some()
+            && read(&library.join(format!("{id}.json"))).is_some_and(|profile| {
+                addresses(&profile)
+                    .iter()
+                    .any(|address| origin_of(address) == deployment)
+            })
+    });
+    let mut entries = of_before.map_or_else(Vec::new, |id| {
+        applied_profile(library, &id, had.previous_applied.as_deref())
+    });
+    entries.extend(credentials(library));
+    entries.retain(|entry| {
+        let target = entry.target();
+        receipt.undo.iter().all(|other| other.target() != target)
+    });
     entries
 }
 

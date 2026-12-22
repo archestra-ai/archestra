@@ -930,6 +930,7 @@ fn an_installer_that_ran_after_the_setup_is_taken_over_where_the_setup_is_meant(
 #[test]
 fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
     const PROXY: &str = "https://archestra.example.com/v1/anthropic/profile-123";
+    const MARKETPLACE: &str = "archestra_skl_of_the_installer";
     let of_before = super::uuid5_of_url(&format!("archestra-desktop:{PROXY}"));
     let connected = || {
         let run = Run::new();
@@ -957,6 +958,41 @@ fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
     run.connect_taking_over(&tools_only)
         .expect("the LLM proxy off");
     assert!(run.nowhere(INSTALLER) && run.nowhere(PASSED_ON));
+
+    // An installer that ran twice copied the profile of its first run. It
+    // can write a marketplace that the setup does not have, with a token.
+    let with_a_copy = |run: &Run| {
+        run.installers_setup(PROFILE_ID);
+        let file = format!("configLibrary/{PROFILE_ID}.json");
+        let mut profile = run.json(&file);
+        run.write(&format!("{file}.before-archestra"), &profile);
+        profile["allowedPluginMarketplaces"] = json!([{
+            "source": "git",
+            "url": format!("https://archestra.example.com/skills/{MARKETPLACE}/repo.git"),
+        }]);
+        run.write(&file, &profile);
+    };
+    let no_credential = |run: &Run| {
+        [INSTALLER, PASSED_ON, MARKETPLACE]
+            .iter()
+            .all(|text| run.nowhere(text))
+    };
+    let run = connected();
+    with_a_copy(&run);
+    run.disconnect();
+    assert!(no_credential(&run));
+
+    // With the LLM proxy and the tools off, the plan has only notes.
+    let run = connected();
+    with_a_copy(&run);
+    run.connect_taking_over(&plan("all-macos").without_parts(&[
+        Part::Proxy,
+        Part::Tools,
+        Part::Skills,
+        Part::Plugins,
+    ]))
+    .expect("only notes");
+    assert!(no_credential(&run));
 
     let run = connected();
     run.installers_setup(PROFILE_ID);
@@ -1008,6 +1044,57 @@ fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
         json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] })
     );
     assert!(run.nowhere(INSTALLER));
+
+    let run = connected();
+    earlier_installer(&run);
+    run.disconnect();
+    assert_eq!(
+        run.json("configLibrary/_meta.json"),
+        json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] })
+    );
+    assert!(run.nowhere(INSTALLER));
+}
+
+/// A connect that died left keys in the setup's profile, and an installer
+/// wrote the same file after it. The recovery takes back what the dead run
+/// wrote, never what the installer did: Desktop runs on that.
+#[test]
+fn a_recovery_leaves_what_an_installer_wrote_after_the_run_that_died() {
+    use crate::connect::{Stop, StopAt};
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    let all = plan("all-macos");
+    let headers = all
+        .steps
+        .iter()
+        .position(|step| step.id == "claude-desktop.proxy.headers")
+        .expect("the headers");
+    run.crash.set(Some(Stop {
+        step: headers,
+        at: StopAt::AfterChange,
+    }));
+    run.connect(&all).expect_err("the run dies");
+    run.crash.set(None);
+    run.installers_setup(PROFILE_ID);
+    let file = format!("configLibrary/{PROFILE_ID}.json");
+    let mut installed = run.json(&file);
+    installed["inferenceGatewayBaseUrl"] = json!("https://other.example.com/v1/anthropic/p");
+    run.write(&file, &installed);
+
+    let engine = run.engine();
+    let session = engine.open(app()).expect("the next run");
+    assert!(session.recovered().is_some());
+    drop(session);
+    // (A value that both wrote the same cannot be told apart.)
+    installed
+        .as_object_mut()
+        .expect("a profile")
+        .remove("inferenceProvider");
+    assert_eq!(run.json(&file), installed);
 }
 
 /// The first installers named their profile by an address of the setup,

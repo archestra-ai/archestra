@@ -843,7 +843,7 @@ pub(crate) fn undo_one(
         undo,
     };
     match &entry.undo {
-        Undo::JsonKey(e) => undo_json_key(e, cx, &reverse, journal),
+        Undo::JsonKey(e) => undo_json_key(e, mode, cx, &reverse, journal),
         Undo::JsonKeyRemoved(e) => {
             if mode == Mode::Disconnect && e.owned {
                 return Ok(Undone::default());
@@ -1018,11 +1018,19 @@ pub(crate) fn blank_of(document: &Document, snapshot: &Snapshot) -> Option<Strin
 
 fn undo_json_key(
     e: &JsonKey,
+    mode: Mode,
     cx: &UndoCx<'_>,
     reverse: &dyn Fn(Undo) -> UndoEntry,
     journal: &mut dyn FnMut(Vec<UndoEntry>) -> Result<(), StepError>,
 ) -> Result<Undone, StepError> {
     let json_error = StepError::json(&e.file);
+    // Nothing in the setup's own profile of Claude Desktop is the person's:
+    // what an installer wrote over the setup there (it can hold a key) goes
+    // with the setup, as the setup's value does. A rollback takes back only
+    // what its run wrote.
+    let setups_own = mode == Mode::Disconnect
+        && e.replaced.value().is_none()
+        && super::desktop::profile::is_the_setups_file(cx.client_id, &e.file);
     let finish = Finish {
         file: &e.file,
         at: &e.at,
@@ -1039,11 +1047,6 @@ fn undo_json_key(
         |document, _, _| {
             let current = document.get(&e.at);
             let is_replaced = current == e.replaced.value();
-            // Nothing in the setup's own profile of Claude Desktop is the
-            // person's: what an installer wrote over the setup there (it can
-            // hold a key) goes as the setup's value does.
-            let setups_own = e.replaced.value().is_none()
-                && super::desktop::profile::is_the_setups_file(cx.client_id, &e.file);
             let holds_wrote =
                 setups_own || current.is_some_and(|value| value_hash(value) == e.wrote);
             let mut undone = JsonUndone::default();
@@ -1093,7 +1096,7 @@ fn undo_json_key(
         |document| {
             document
                 .get(&e.at)
-                .is_none_or(|value| value_hash(value) != e.wrote)
+                .is_none_or(|value| !setups_own && value_hash(value) != e.wrote)
         },
     )
 }

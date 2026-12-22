@@ -288,6 +288,38 @@ pub fn shared_settings_in_use(id: &str, env: &Environment) -> Option<&'static Ap
     set_up.then_some(other)
 }
 
+/// What an app with no setup of its own gets from the setup of the app that
+/// shares its settings ([`shares_settings_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedSetup {
+    /// All of it: the app is connected as the other one is.
+    Whole,
+    /// The app sends its requests to the LLM proxy, and the proxy does not
+    /// see each of its tool calls: a setup of its own makes them direct.
+    ToolCallsUnseen,
+}
+
+/// What `receipt`, the setup of the app that shares the settings of `id`,
+/// gives to `id`.
+///
+/// Both setups write the gateway, the marketplace and the model provider
+/// into the one `config.toml`. They differ in how they make the tool calls
+/// direct for the LLM proxy: ChatGPT's setup does it in `config.toml`, so
+/// Codex gets it too. Codex's does it in the launcher of the shell, which
+/// ChatGPT, started by the system, never runs.
+pub fn shared_setup(id: &str, receipt: &super::receipt::Receipt) -> SharedSetup {
+    let part = super::plan::Part::Proxy;
+    // A receipt of before keeps no parts: its steps say which it has.
+    let proxy = !receipt.off.contains(&part)
+        && (receipt.part_switches().contains(&(part, true))
+            || receipt.undo.iter().any(|entry| entry.part == Some(part)));
+    if id == "chatgpt" && proxy {
+        SharedSetup::ToolCallsUnseen
+    } else {
+        SharedSetup::Whole
+    }
+}
+
 /// Codex's folder as the setup of app `id` changes it: the one its receipt
 /// keeps, when it is set up. Else, for an app of the desktop, Codex's own
 /// folder in the home folder: the system starts that app, not a shell, so

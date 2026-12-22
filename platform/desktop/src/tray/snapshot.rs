@@ -10,16 +10,17 @@ use std::time::Duration;
 use super::actions::Runs;
 use super::model::{
     Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, HostRun, LocalApp,
-    McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
+    McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Shared, Sign, State, Step,
+    setup_sign,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT};
 use crate::bridge::state_file;
-use crate::connect::apps::APPS;
+use crate::connect::apps::{self, APPS, App, SharedSetup};
 use crate::connect::command::CommandRunner;
 use crate::connect::manifest::{self, ManifestError};
 use crate::connect::paths::Environment;
-use crate::connect::receipt::{self, Receipt};
+use crate::connect::receipt::{self, Receipt, ReceiptError};
 use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, Offer, host_of};
@@ -855,12 +856,86 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
     // A run over the clients of the deployment: each client that it works
     // on says so, the others say what they are.
     let operation = sources.runs.statuses().running(NO_APP);
-    APPS.iter()
+    // What each line says while no run works on its app.
+    let resting = |app: &App, loaded: &Result<Option<Receipt>, ReceiptError>| match loaded {
+        Ok(Some(receipt)) => {
+            let of = listed
+                .iter()
+                .find(|context| context.apps.iter().any(|of| of.id == app.id));
+            match of {
+                Some(context) if context.current => AppStatus::Connected,
+                Some(context) => AppStatus::ConnectedElsewhere(crate::contexts::names::shown(
+                    &context.name,
+                    &context.base_url,
+                )),
+                None => AppStatus::ConnectedElsewhere(host_of(&receipt.base_url)),
+            }
+        }
+        // A receipt that cannot be read is a setup: the commands
+        // say what is wrong with it.
+        Err(_) => AppStatus::Connected,
+        Ok(None) if crate::connect::legacy::find(app.id, sources.env).is_some() => {
+            AppStatus::EarlierVersion
+        }
+        Ok(None) => {
+            let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
+            // What the deployment does not let the program
+            // connect comes first: the menu has no line for
+            // it, on this computer or not. Nor while the
+            // deployment has not said what it offers: a line
+            // that shows on a guess goes away again at its answer.
+            let Some(offer) = offer else {
+                return AppStatus::NotKnown;
+            };
+            if names(&offer.page_only) {
+                AppStatus::PageOnly
+            } else if !names(&offer.apps) {
+                AppStatus::Disabled
+            } else if !app.is_found(sources.env, sources.runner) {
+                AppStatus::NotInstalled
+            } else if remembered.iter().any(|kept| kept.id == app.id) {
+                AppStatus::Remembered
+            } else {
+                AppStatus::NotConnected
+            }
+        }
+    };
+    let found: Vec<_> = APPS
+        .iter()
         .map(|app| {
             let loaded = receipt::load(home, app.id);
+            let resting = resting(app, &loaded);
             let setup = match &loaded {
                 Ok(Some(receipt)) => Some(setup_of(app.id, receipt, sources.asked)),
                 _ => None,
+            };
+            Found {
+                app,
+                receipt: loaded.ok().flatten(),
+                resting,
+                setup,
+            }
+        })
+        .collect();
+    let shared: Vec<Option<Shared>> = found
+        .iter()
+        .map(|one| shared_with(one, &found, sources))
+        .collect();
+    found
+        .into_iter()
+        .zip(shared)
+        .map(|(found, shared)| {
+            let Found {
+                app,
+                resting,
+                setup,
+                ..
+            } = found;
+            // Connected through the setup of another client, with none of
+            // its own.
+            let resting = match &shared {
+                Some(Shared::Whole { .. }) => AppStatus::Connected,
+                _ => resting,
             };
             let in_operation = operation.as_ref().and_then(|tracked| {
                 let status = tracked.status();
@@ -873,51 +948,7 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
                     AppStatus::Connecting
                 })
             });
-            // What the line says while no run works on the app.
-            let resting = || match &loaded {
-                Ok(Some(receipt)) => {
-                    let of = listed
-                        .iter()
-                        .find(|context| context.apps.iter().any(|of| of.id == app.id));
-                    match of {
-                        Some(context) if context.current => AppStatus::Connected,
-                        Some(context) => AppStatus::ConnectedElsewhere(
-                            crate::contexts::names::shown(&context.name, &context.base_url),
-                        ),
-                        None => AppStatus::ConnectedElsewhere(host_of(&receipt.base_url)),
-                    }
-                }
-                // A receipt that cannot be read is a setup: the commands
-                // say what is wrong with it.
-                Err(_) => AppStatus::Connected,
-                Ok(None) if crate::connect::legacy::find(app.id, sources.env).is_some() => {
-                    AppStatus::EarlierVersion
-                }
-                Ok(None) => {
-                    let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
-                    // What the deployment does not let the program
-                    // connect comes first: the menu has no line for
-                    // it, on this computer or not. Nor while the
-                    // deployment has not said what it offers: a line
-                    // that shows on a guess goes away again at its answer.
-                    let Some(offer) = offer else {
-                        return AppStatus::NotKnown;
-                    };
-                    if names(&offer.page_only) {
-                        AppStatus::PageOnly
-                    } else if !names(&offer.apps) {
-                        AppStatus::Disabled
-                    } else if !app.is_found(sources.env, sources.runner) {
-                        AppStatus::NotInstalled
-                    } else if remembered.iter().any(|kept| kept.id == app.id) {
-                        AppStatus::Remembered
-                    } else {
-                        AppStatus::NotConnected
-                    }
-                }
-            };
             let operating = in_operation.is_some();
-            let resting = resting();
             let connected_here = resting == AppStatus::Connected;
             let status = match sources.runs.app(app.id).or(in_operation) {
                 // A connect of no single app says "Connecting" of every
@@ -941,12 +972,44 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
                 status,
                 connected_here,
                 setup,
+                shared,
                 run: run_steps(sources.env.home(), sources.runs, app.id),
                 part_run: sources.runs.part(app.id),
                 cancellable: sources.runs.can_cancel(app.id),
             }
         })
         .collect()
+}
+
+/// A client as the files of this computer say it, before the runs.
+struct Found {
+    app: &'static App,
+    receipt: Option<Receipt>,
+    resting: AppStatus,
+    setup: Option<Setup>,
+}
+
+/// What the setup of another client, on the same settings and connected to
+/// the current deployment, gives to `one`, which is on this computer and
+/// has no setup of its own.
+fn shared_with(one: &Found, found: &[Found], sources: &Sources<'_>) -> Option<Shared> {
+    if !matches!(one.resting, AppStatus::NotConnected | AppStatus::Remembered)
+        || !one.app.installed(sources.env, sources.runner)
+    {
+        return None;
+    }
+    let with = apps::shares_settings_with(one.app.id, sources.env)?;
+    let other = found
+        .iter()
+        .find(|other| other.app.id == with.id && other.resting == AppStatus::Connected)?;
+    let receipt = other.receipt.as_ref()?;
+    Some(match apps::shared_setup(one.app.id, receipt) {
+        SharedSetup::Whole => Shared::Whole {
+            with: with.label,
+            sign: other.setup.as_ref().map_or(Sign::On, setup_sign),
+        },
+        SharedSetup::ToolCallsUnseen => Shared::ToolCallsUnseen { with: with.label },
+    })
 }
 
 /// The menu has no line for a client of this status: it is not on this
@@ -1334,6 +1397,7 @@ mod tests {
             status,
             connected_here: false,
             setup: None,
+            shared: None,
             run: run_steps(Path::new("/nowhere"), &runs, id),
             part_run: None,
             cancellable: false,
@@ -1402,6 +1466,7 @@ mod tests {
             status,
             connected_here: false,
             setup: None,
+            shared: None,
             run: Vec::new(),
             part_run: None,
             cancellable: false,
@@ -1536,6 +1601,126 @@ mod tests {
     }
 
     const RUNNING: Status = Status { running: true };
+
+    /// Gives the setup of `app` the LLM proxy, on or off here.
+    fn with_proxy(home: &Path, app: &str, on: bool) {
+        let mut receipt = receipt::load(home, app)
+            .expect("a receipt")
+            .expect("a receipt");
+        receipt.parts = vec![receipt::PartStatus {
+            part: "proxy".to_owned(),
+            label: "LLM proxy".to_owned(),
+            state: receipt::PART_DONE.to_owned(),
+            detail: None,
+        }];
+        receipt.off.clear();
+        if !on {
+            receipt.turn_off(&[crate::connect::plan::Part::Proxy]);
+        }
+        receipt.save(home).expect("a receipt");
+    }
+
+    fn line(home: &Path, id: &str) -> AppLine {
+        read_with(home, RUNNING, None, &Runs::default())
+            .apps
+            .into_iter()
+            .find(|app| app.id == id)
+            .expect("the app")
+    }
+
+    /// ChatGPT's setup is in the settings that Codex reads: Codex is
+    /// connected with none of its own, also with the LLM proxy.
+    #[test]
+    fn codex_is_connected_through_the_setup_of_chatgpt() {
+        let home = home();
+        assert_eq!(line(home.path(), "codex").status, AppStatus::NotConnected);
+        write_receipt(home.path(), "chatgpt", "https://acme.example.com");
+        for proxy in [false, true] {
+            with_proxy(home.path(), "chatgpt", proxy);
+            let codex = line(home.path(), "codex");
+            assert_eq!(codex.status, AppStatus::Connected, "proxy: {proxy}");
+            assert!(codex.connected_here);
+            assert_eq!(codex.setup, None);
+            assert_eq!(
+                codex.shared,
+                Some(Shared::Whole {
+                    with: "ChatGPT",
+                    sign: Sign::On
+                })
+            );
+            // The one that has the setup shares nothing.
+            assert_eq!(line(home.path(), "chatgpt").shared, None);
+        }
+        // A setup of another deployment connects neither one here.
+        write_receipt(home.path(), "chatgpt", "https://staging.example.com");
+        let codex = line(home.path(), "codex");
+        assert_eq!(
+            (codex.status, codex.shared),
+            (AppStatus::NotConnected, None)
+        );
+    }
+
+    /// With a `CODEX_HOME` of its own, Codex does not read what ChatGPT's
+    /// setup wrote.
+    #[test]
+    fn codex_with_a_folder_of_its_own_shares_no_setup() {
+        let home = home();
+        write_receipt(home.path(), "chatgpt", "https://acme.example.com");
+        let env = Environment::new(home.path()).with("CODEX_HOME", home.path().join("work"));
+        let state = read(&Sources {
+            env: &env,
+            runner: &Commands(&["codex"]),
+            bridge: &BridgeAnswer(Cell::new(RUNNING)),
+            runs: &Runs::default(),
+            check: None,
+            asked: &[],
+            signs: false,
+        });
+        let codex = state.apps.iter().find(|app| app.id == "codex").unwrap();
+        assert_eq!(
+            (&codex.status, &codex.shared),
+            (&AppStatus::NotConnected, &None)
+        );
+    }
+
+    /// Codex's setup connects ChatGPT too, but for the LLM proxy: Codex
+    /// makes its tool calls direct in the launcher of the shell, which
+    /// ChatGPT never runs. A ChatGPT that is not installed has no line.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chatgpt_is_connected_through_the_setup_of_codex_unless_the_proxy_is_on() {
+        let home = home();
+        write_receipt(home.path(), "codex", "https://acme.example.com");
+        // The folder of its data that a removed app leaves is no app.
+        std::fs::create_dir_all(
+            home.path()
+                .join("Library/Application Support/com.openai.chat"),
+        )
+        .expect("data");
+        assert_eq!(line(home.path(), "chatgpt").shared, None);
+
+        std::fs::create_dir_all(home.path().join("Applications/ChatGPT.app/Contents/MacOS"))
+            .expect("the app");
+        with_proxy(home.path(), "codex", false);
+        let chatgpt = line(home.path(), "chatgpt");
+        assert_eq!(chatgpt.status, AppStatus::Connected);
+        assert_eq!(
+            chatgpt.shared,
+            Some(Shared::Whole {
+                with: "Codex",
+                sign: Sign::On
+            })
+        );
+
+        with_proxy(home.path(), "codex", true);
+        let chatgpt = line(home.path(), "chatgpt");
+        assert_eq!(chatgpt.status, AppStatus::NotConnected);
+        assert!(!chatgpt.connected_here);
+        assert_eq!(
+            chatgpt.shared,
+            Some(Shared::ToolCallsUnseen { with: "Codex" })
+        );
+    }
 
     /// Each server line opens the catalog item that the state file names.
     /// Two servers of the same name keep their own items; the file of an

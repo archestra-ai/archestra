@@ -1,5 +1,5 @@
+import { describe, expect, test } from "vitest";
 import type { CuratorTurnRecord } from "@/services/nocturne-curator-ipc";
-import { describe, expect, test } from "@/test";
 import type { RunContext } from "../../run/context";
 import { ScopeHost } from "./host";
 import type { ScopeProgress } from "./progress";

@@ -13,6 +13,7 @@ use nocturne_core::feedback::Feedback;
 use nocturne_core::host_tools::{ToolRequest, ToolStep};
 use nocturne_core::lanes::LanePlan;
 use nocturne_core::outcome::{CuratorEnd, Decision, ScopeEnd};
+use nocturne_core::pending::{Basis, PendingRequest, Settled};
 use nocturne_core::person::PersonAlias;
 use nocturne_core::plan::{Plan, PlanRequest, ScopeEvidence};
 use nocturne_core::run::{Command, Event, LaneProgress, RunInsight, StoredInsight};
@@ -110,6 +111,9 @@ fn generate() -> String {
     d.visit::<ScopeEvidenceRequest>();
     d.visit::<ScopeEvidence>();
     d.visit::<RunProposalsRequest>();
+    d.visit::<PendingRequest>();
+    d.visit::<Basis>();
+    d.visit::<Settled>();
     d.visit::<DecisionsRequest>();
     d.visit::<Decision>();
     d.visit::<ToolRequest>();

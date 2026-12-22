@@ -36,6 +36,8 @@ export const SKIP_REASON_LABELS: Record<NocturneSkipReason, string> = {
   // A team's insight needs people; a person's own needs days.
   insufficient_audience: "Too few people or days",
   dismissed: "Dismissed earlier",
+  pending_stands: "An open proposal covers it",
+  withdraw_pending: "Its open proposal was withdrawn",
 };
 
 export const INSIGHT_KIND_LABELS: Record<NocturneInsightKind, string> = {

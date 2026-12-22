@@ -12,6 +12,7 @@ use crate::evidence::one_line;
 use crate::fit::Edit;
 use crate::host_tools::Receipt;
 use crate::partition::InsightId;
+use crate::pending::{Basis, PendingProposal};
 use crate::plan::{RunFacts, prompts_by_piece};
 use crate::run::{EntryRef, RunEntry};
 use crate::sink::{ChangeKind, Destination, Fingerprint, IntentKey, Routed};
@@ -42,17 +43,23 @@ pub enum SkipReason {
     InsufficientAudience,
     /// A person dismissed it.
     Dismissed,
+    /// An earlier run's open proposal answers it still.
+    PendingStands,
+    /// The same, but that proposal no longer helps: it is hidden.
+    WithdrawPending,
 }
 
 impl SkipReason {
     /// Every reason, advertised to the model through serde, so the schema spells each value
     /// the way the decoder reads it.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::AlreadyCovered,
         Self::NoMatchingSink,
         Self::NotActionable,
         Self::InsufficientAudience,
         Self::Dismissed,
+        Self::PendingStands,
+        Self::WithdrawPending,
     ];
 }
 
@@ -63,6 +70,10 @@ pub struct CuratedScope {
     pub key: String,
     pub insights: Vec<InsightId>,
     pub receipts: Vec<Receipt>,
+    /// The earlier runs' open proposals its agent was told of.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub pending: Vec<PendingProposal>,
     /// None while it is not finished.
     pub outcome: Option<ScopeOutcome>,
 }
@@ -155,6 +166,12 @@ pub enum Decision {
         reason: String,
         /// The curator's category; null when it gave none.
         category: Option<SkipReason>,
+    },
+    /// An earlier run's open proposal the agent found no longer helps.
+    #[serde(rename_all = "camelCase")]
+    Withdraw {
+        proposal_id: String,
+        reason: String,
     },
 }
 
@@ -269,7 +286,8 @@ pub fn excerpt(text: &str) -> String {
     }
 }
 
-/// What an ended scope decided: its changes, then why each other insight it curated got none.
+/// What an ended scope decided: its changes, then why each other insight it curated got none,
+/// then the open proposals it withdrew. One of an insight it proposed for is replaced instead.
 /// `scores` by the key of `CuratedScope::routed`.
 pub fn decisions(
     run: &RunFacts,
@@ -292,8 +310,23 @@ pub fn decisions(
             }
         })
     });
+    let skipped = match &scope.outcome {
+        Some(ScopeOutcome::Done { skipped }) => skipped.as_slice(),
+        Some(ScopeOutcome::Failed { .. } | ScopeOutcome::Abstained { .. }) | None => &[],
+    };
+    let withdrawn = scope.pending.iter().filter_map(|p| {
+        let of = |s: &&Skipped| {
+            s.category == SkipReason::WithdrawPending
+                && !proposed.contains(&s.insight_id)
+                && p.insight_ids.contains(&s.insight_id)
+        };
+        Some(Decision::Withdraw {
+            proposal_id: p.proposal_id.clone(),
+            reason: skipped.iter().find(of)?.detail.clone(),
+        })
+    });
     let changes = changes.into_iter().map(|c| Decision::Change(Box::new(c)));
-    changes.chain(why).collect()
+    changes.chain(why).chain(withdrawn).collect()
 }
 
 impl CuratedScope {
@@ -387,7 +420,7 @@ fn change(
         scope: r.audience,
         repo: r.canonical_repo.clone(),
         target: r.destination.target(),
-        body: body(r, score),
+        body: body(run, r, score),
         sessions_n: r.support.supporting,
         sessions_m: r.support.eligible,
         fingerprint: r.fingerprint.clone(),
@@ -414,7 +447,7 @@ fn change(
 }
 
 /// `NocturneProposalBodySchema`.
-fn body(r: &Routed, score: Option<&DecisionScore>) -> Value {
+fn body(run: &RunFacts, r: &Routed, score: Option<&DecisionScore>) -> Value {
     let edits = |edits: &[Edit]| -> Vec<Value> {
         let part = |edit: &Edit| match edit {
             Edit::Append { text } => json!({"old": "", "new": text}),
@@ -446,6 +479,7 @@ fn body(r: &Routed, score: Option<&DecisionScore>) -> Value {
         "budget_tokens": r.budget_tokens,
         "fit": r.fit,
         "handoff": r.handoff,
+        "basis": Basis::of(r, run),
         "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
             "name": r.skill,
             "references": r.references,
@@ -501,13 +535,14 @@ mod tests {
                 key: "k".into(),
                 insights: vec![InsightId("i1".into())],
                 receipts: Vec::new(),
+                pending: Vec::new(),
                 outcome: Some(outcome),
             };
             match decisions(&run, &scope, &BTreeMap::new()).remove(0) {
                 Decision::NoChange {
                     reason, category, ..
                 } => (reason, category),
-                Decision::Change(change) => panic!("{change:?}"),
+                other => panic!("{other:?}"),
             }
         };
         let category = SkipReason::AlreadyCovered;
@@ -520,6 +555,41 @@ mod tests {
             said(ScopeOutcome::Done { skipped }),
             ("AGENTS.md states it".into(), Some(category))
         );
+        let told = CuratedScope {
+            key: "k".into(),
+            insights: vec![InsightId("i1".into())],
+            receipts: Vec::new(),
+            pending: vec![PendingProposal {
+                proposal_id: "p1".into(),
+                insight_ids: vec![InsightId("i1".into())],
+                change: ChangeKind::Rule,
+                target: "AGENTS.md".into(),
+                rationale_excerpt: String::new(),
+                text_excerpt: String::new(),
+            }],
+            outcome: Some(ScopeOutcome::Done {
+                skipped: vec![Skipped {
+                    insight_id: InsightId("i1".into()),
+                    category: SkipReason::WithdrawPending,
+                    detail: "fixed since".into(),
+                }],
+            }),
+        };
+        let withdrawn = |scope: &CuratedScope| {
+            let all = decisions(&run, scope, &BTreeMap::new());
+            all.contains(&Decision::Withdraw {
+                proposal_id: "p1".into(),
+                reason: "fixed since".into(),
+            })
+        };
+        assert!(withdrawn(&told));
+        // A scope that failed decided nothing about it.
+        assert!(!withdrawn(&CuratedScope {
+            outcome: Some(ScopeOutcome::Failed {
+                reason: "timed_out".into()
+            }),
+            ..told
+        }));
         let silent = said(ScopeOutcome::Done {
             skipped: Vec::new(),
         });

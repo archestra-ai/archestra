@@ -206,11 +206,10 @@ describe("openPullRequest", () => {
           edits: [{ old: "", new: "- More.\n" }],
         },
       ]),
-      // Only a setup change edits more than one file.
-      proposal("rule", "AGENTS.md", {
-        additional_files: [
-          additional(".claude/hooks/check.sh", [{ old: "exit 0", new: "x" }]),
-        ],
+      // Another file is edited, never made.
+      proposal("new_skill", ".agents/skills/new/SKILL.md", {
+        edits: [{ old: "", new: "# New\n" }],
+        additional_files: [additional("missing.md", [{ old: "", new: "x" }])],
       }),
       // A new skill's reference file already on the branch.
       proposal("new_skill", ".agents/skills/ci/SKILL.md", {
@@ -241,6 +240,29 @@ describe("openPullRequest", () => {
       ).rejects.toThrow(NocturneSinkError);
       expect(posted).toEqual({ trees: [], commits: [], refs: [], pulls: [] });
     }
+  });
+
+  test("a new skill takes text out of a file that is there in the same pull request", async () => {
+    const posted = serveRepo();
+
+    await openPullRequest({
+      client,
+      repo: "acme/app",
+      proposal: proposal("new_skill", ".agents/skills/new/SKILL.md", {
+        edits: [{ old: "", new: "# New\n" }],
+        additional_files: [
+          additional(".claude/hooks/check.sh", [{ old: "exit 0\n", new: "" }]),
+        ],
+      }),
+    });
+
+    const tree = posted.trees[0] as {
+      tree: Array<{ path: string; content: string }>;
+    };
+    expect(tree.tree.map(({ path, content }) => [path, content])).toEqual([
+      [".agents/skills/new/SKILL.md", "# New\n"],
+      [".claude/hooks/check.sh", "#!/bin/sh\n"],
+    ]);
   });
 
   test("writes a new skill and its reference files as regular files", async () => {

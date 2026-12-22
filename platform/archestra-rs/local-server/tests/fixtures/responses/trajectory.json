@@ -18,7 +18,7 @@
       "input": [
         {
           "role": "user",
-          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"fb91772280d01974776b856d420d88340f9414c8\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"229f7d97-e6a2-4600-8ea7-5e6382762a20\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/229f7d97-e6a2-4600-8ea7-5e6382762a20.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"c8c7dae7-16f5-423e-84c0-b9a6b6e5d8e6\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/c8c7dae7-16f5-423e-84c0-b9a6b6e5d8e6.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"fff618379aa0018474a8adda0efb5292f7a00e6d\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"06c7dada-6e91-4a59-8ed0-62f60db44479\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/06c7dada-6e91-4a59-8ed0-62f60db44479.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"e2bd2a4d-dc7f-44ea-8a7d-021aed1ca86a\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/e2bd2a4d-dc7f-44ea-8a7d-021aed1ca86a.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
         }
       ],
       "output": {
@@ -55,7 +55,7 @@
             "base_text": "# Demo\n\n- Use pnpm.\n",
             "base_hash": "0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a",
             "base_tokens": 5,
-            "remaining_budget_tokens": 645,
+            "remaining_budget_tokens": 1290,
             "remaining_growth_tokens": 160
           }
         }
@@ -71,7 +71,7 @@
           "role": "tool",
           "toolCallId": "r1",
           "name": "resolve_target",
-          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"repo:github.com/acme/nocturne-demo:AGENTS.md\",\n  \"base_text\": \"# Demo\\n\\n- Use pnpm.\\n\",\n  \"base_hash\": \"0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a\",\n  \"base_tokens\": 5,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 160\n}",
+          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"repo:github.com/acme/nocturne-demo:AGENTS.md\",\n  \"base_text\": \"# Demo\\n\\n- Use pnpm.\\n\",\n  \"base_hash\": \"0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a\",\n  \"base_tokens\": 5,\n  \"remaining_budget_tokens\": 1290,\n  \"remaining_growth_tokens\": 160\n}",
           "isError": false
         }
       ],

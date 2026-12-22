@@ -2504,8 +2504,11 @@ function agentRuntimeContainerKey(pod: k8s.V1Pod): string {
   return `${pod.metadata?.name ?? ""}/${status?.containerID ?? ""}`;
 }
 
-/** Only used for read-only completion observations, never workload mutations. */
-function isTransientObservationError(error: unknown): boolean {
+/**
+ * Whether a call to the cluster failed without saying anything about the run.
+ * Only for reads and for steps that are safe to repeat, never other mutations.
+ */
+export function isTransientObservationError(error: unknown): boolean {
   if (isTransientK8sApiError(error)) return true;
   if (error instanceof AgentRuntimeCommandTransportError) return true;
   if (!error || typeof error !== "object") return false;

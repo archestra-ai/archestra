@@ -11,6 +11,7 @@ import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
 import config from "@/config";
+import { isTransientObservationError } from "@/k8s/agent-runtime/manager";
 import {
   describeK8sApiError,
   isK8sNotFoundError,
@@ -1074,10 +1075,14 @@ async function followAgentRun(params: {
 
   try {
     if (params.launchedAt === undefined) {
-      await backend.recoverRun(session);
-      await backend.stageInputs({
+      const inputs = await AgentRunInputModel.findByTaskId(session.taskId);
+      await retryReadoption({
         session,
-        inputs: await AgentRunInputModel.findByTaskId(session.taskId),
+        abortSignal: params.abortSignal,
+        step: async () => {
+          await backend.recoverRun(session);
+          await backend.stageInputs({ session, inputs });
+        },
       });
     }
     await backend.waitUntilRunning({
@@ -1238,6 +1243,48 @@ async function followAgentRun(params: {
         taskId: session.taskId,
         suspended,
       });
+    }
+  }
+}
+
+/**
+ * Reach a run that kept working while no control plane owned it. A command that
+ * times out or loses its connection says nothing about that run, so failing it
+ * here would discard hours of work: try again until the cluster answers. Both
+ * steps are safe to repeat, since the pod's own marker files record what is
+ * already done. A refusal the platform itself raised (an expired workspace, an
+ * interrupted turn) is final.
+ */
+async function retryReadoption(params: {
+  session: AgentRunRecord;
+  abortSignal?: AbortSignal;
+  step: () => Promise<void>;
+}): Promise<void> {
+  const deadline = Date.now() + READOPTION_RETRY_BUDGET_MS;
+  let retryDelayMs = READOPTION_RETRY_BASE_DELAY_MS;
+  for (;;) {
+    try {
+      return await params.step();
+    } catch (error) {
+      if (
+        error instanceof ApiError ||
+        !isTransientObservationError(error) ||
+        params.abortSignal?.aborted ||
+        Date.now() + retryDelayMs > deadline
+      )
+        throw error;
+      logger.warn(
+        {
+          error,
+          sessionId: params.session.id,
+          taskId: params.session.taskId,
+          retryDelayMs,
+        },
+        "Could not reach a re-adopted Agent Runtime run; retrying",
+      );
+      await delayMs(retryDelayMs, params.abortSignal);
+      if (params.abortSignal?.aborted) throw error;
+      retryDelayMs = Math.min(retryDelayMs * 2, READOPTION_RETRY_MAX_DELAY_MS);
     }
   }
 }
@@ -1486,6 +1533,10 @@ export function extractFinalAnswer(transcript: string): string {
 }
 
 const LOG_DRAIN_GRACE_MS = 2_000;
+// Long enough for a node or API server under load to answer again.
+const READOPTION_RETRY_BUDGET_MS = 10 * 60_000;
+const READOPTION_RETRY_BASE_DELAY_MS = 1_000;
+const READOPTION_RETRY_MAX_DELAY_MS = 30_000;
 // A retained PVC may need attachment to a temporary recovery Pod first.
 const OUTPUT_SNAPSHOT_TIMEOUT_MS = 120_000;
 

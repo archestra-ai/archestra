@@ -95,6 +95,7 @@ class RequiredResultTests(unittest.TestCase):
         return subprocess.run(
             ["bash", "-e", "-c", gate_script("on-pull-requests.yml", "desktop-checks-gate")],
             env=os.environ | {
+                "GITHUB_EVENT_NAME": "merge_group",
                 "INPUTS_RESULT": "success", "RUN_CHECKS": "true", "RUN_STATIC": "false",
                 "CHECKS_RESULT": "success", "CLEAN_IMAGE_RESULT": "success",
             } | overrides,
@@ -129,6 +130,15 @@ class RequiredResultTests(unittest.TestCase):
         self.assertEqual(self.desktop(**static).returncode, 0)
         for result in ("failure", "cancelled", "skipped", ""):
             self.assertNotEqual(self.desktop(**static, CHECKS_RESULT=result).returncode, 0)
+
+    def test_desktop_pull_requests_require_the_tests_and_the_clean_image(self):
+        pr = {"GITHUB_EVENT_NAME": "pull_request", "RUN_CHECKS": "false", "RUN_STATIC": "true"}
+        self.assertEqual(self.desktop(**pr).returncode, 0)
+        for variable in ("INPUTS_RESULT", "CHECKS_RESULT", "CLEAN_IMAGE_RESULT"):
+            for result in ("failure", "cancelled", "skipped", ""):
+                with self.subTest(variable=variable, result=result):
+                    self.assertNotEqual(self.desktop(**pr | {variable: result}).returncode, 0)
+        self.assertNotEqual(self.desktop(**pr | {"RUN_STATIC": ""}).returncode, 0)
 
     def frontend(self, **overrides):
         return subprocess.run(

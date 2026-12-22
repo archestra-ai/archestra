@@ -248,7 +248,7 @@ for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'},
                 "backend": ["backend-test-dependencies", "backend-unit-tests"],
                 "full": ["openappa-native-tests", "backend-usage-limits-tests", "backend-connect-setup-tests"],
                 "nightly": ["nightly-frontend-unit-tests"],
-                "desktop": ["desktop-clean-image"],
+                "desktopImage": ["desktop-clean-image"], "desktopGate": ["desktop-checks-gate"],
                 "mixed": ["ci-script-tests", "platform-lint-and-unit-tests", "platform-rust-checks",
                           "ai-labs-rust-checks", "desktop-checks", "helm-chart-linting-and-tests"],
             },
@@ -314,6 +314,7 @@ for (const [event_name, platform, desktop, ci = false, action = 'synchronize', l
   const nightly = event_name === 'schedule';
   const backend = platform || nightly ? 'full' : scope;
   const expected = {platform, desktop, nightly, full: platform || nightly, desktopRust: desktop || nightly,
+    desktopImage: desktop || pr, desktopGate: event_name === 'merge_group' || pr,
     backend: nightly || (event_name === 'merge_group' && backend !== 'skip'), security: ci && !desktop, e2e, placeholder: !e2e,
     capture: e2e && event_name !== 'schedule', musl: e2e && !pr, gate: !pr || e2e,
     migrations: platform || (pr && migration)};
@@ -334,6 +335,41 @@ for (const [event_name, platform, desktop, ci = false, action = 'synchronize', l
 }
 """
         subprocess.run(["node", "-e", program, json.dumps([conditions, requested, migrations])], check=True)
+
+    def test_desktop_pull_requests_run_the_windows_tests_and_the_clean_image(self):
+        source = (ROOT / ".github/workflows/on-pull-requests.yml").read_text()
+        # The jobs of a PR that leaves the program's inputs alone: its gate
+        # must skip, or it would hold every such PR out of the queue.
+        guards = {job: re.search(r"^    if: (.*)$", source.split(f"\n  {job}:\n", 1)[1], re.M).group(1)
+                  for job in ("desktop-checks", "desktop-clean-image", "desktop-checks-gate")}
+        program = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+for (const [job, guard] of Object.entries(JSON.parse(process.argv[1]))) {
+  for (const desktop_static of ['true', 'false', '']) {
+    const context = {github: {event_name: 'pull_request'}, always: () => true,
+      needs: {'changed-inputs': {outputs: {desktop: 'false', desktop_static}}}};
+    assert.equal(vm.runInNewContext(guard.replaceAll('needs.changed-inputs', "needs['changed-inputs']"), context),
+      desktop_static === 'true', `${job} ${desktop_static}`);
+  }
+}
+"""
+        subprocess.run(["node", "-e", program, json.dumps(guards)], check=True)
+
+        step = source.split("      - name: Decide whether the tests run\n", 1)[1].split("\n      # ", 1)[0]
+        script = re.sub(r"^ {10}", "", step.split("        run: |\n", 1)[1], flags=re.M)
+        for event, full, static, systems in (
+            ("pull_request", "false", "true", {"Linux", "Windows"}), ("pull_request", "false", "false", set()),
+            ("merge_group", "false", "true", {"Linux"}), ("merge_group", "true", "true", {"Linux", "Windows", "macOS"}),
+            ("schedule", "true", "false", {"Linux", "Windows", "macOS"}),
+        ):
+            for system in ("Linux", "Windows", "macOS"):
+                with self.subTest(event=event, full=full, static=static, system=system), \
+                        tempfile.NamedTemporaryFile("r") as output:
+                    subprocess.run(["bash", "-e", "-c", script], check=True, env=os.environ | {
+                        "GITHUB_EVENT_NAME": event, "FULL": full, "STATIC": static, "RUNNER_OS": system,
+                        "GITHUB_OUTPUT": output.name})
+                    self.assertEqual(output.read(), f"run={str(system in systems).lower()}\n")
 
     def test_queue_builds_only_native_dependencies_on_cache_miss(self):
         source = (ROOT / ".github/workflows/on-pull-requests.yml").read_text()

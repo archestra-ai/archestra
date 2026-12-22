@@ -766,9 +766,9 @@ jobs:
   # (start at login, tray icon, process handling). Each system builds and
   # tests it, so a change for one cannot break another with no signal. It is
   # a Cargo workspace of its own, apart from platform/archestra-rs.
-  # Lint affected PRs and merge groups, and test them on Linux. Both desktop
-  # and platform releases run the tests on all three operating systems, as
-  # does the nightly run.
+  # Lint affected PRs and merge groups, and test them on Linux; affected PRs
+  # run the tests on Windows too. Both desktop and platform releases run the
+  # tests on all three operating systems, as does the nightly run.
   desktop-checks:
     name: Desktop Checks (${{ matrix.os }})
     needs: [changed-inputs]
@@ -849,15 +849,18 @@ jobs:
         run: rustup component add clippy
 
       # Tests run on every system for desktop and platform releases and
-      # nightly, and on Linux for any other change to the program's inputs,
-      # so a change learns of a broken test before the release PR does.
+      # nightly, and on Linux for any other change to the program's inputs. A
+      # PR with such a change runs them on Windows too, where paths and
+      # timing differ most, so it learns of a broken test before the release
+      # PR does. The queue does not repeat them, to stay short.
       - name: Decide whether the tests run
         id: tests
         env:
           FULL: ${{ github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true' }}
           STATIC: ${{ needs.changed-inputs.outputs.desktop_static == 'true' }}
         run: |
-          if [[ "$FULL" == true || ( "$STATIC" == true && "$RUNNER_OS" == Linux ) ]]; then
+          if [[ "$FULL" == true || ( "$STATIC" == true && ( "$RUNNER_OS" == Linux \
+            || ( "$RUNNER_OS" == Windows && "$GITHUB_EVENT_NAME" == pull_request ) ) ) ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -918,11 +921,12 @@ jobs:
   # Code from each plan fixture in a Debian slim container and takes the
   # setup off again; the checks are in platform/desktop/tests/clean-image.
   # The macOS and Windows runners have Node and Python, so they cannot stand
-  # in for a clean computer.
+  # in for a clean computer. It runs for a release in the queue, and on each PR
+  # that changes the program's inputs: a new plan or step fails here first.
   desktop-clean-image:
     name: Desktop Clean Image (Linux)
     needs: [changed-inputs]
-    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.desktop == 'true'
+    if: needs.changed-inputs.outputs.desktop == 'true' || (github.event_name == 'pull_request' && needs.changed-inputs.outputs.desktop_static == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -980,10 +984,12 @@ jobs:
   desktop-checks-gate:
     name: Desktop Checks
     runs-on: ubuntu-latest
-    # Skip under the required name on PRs. On merge_group, always() makes a
-    # failed, cancelled, or skipped job turn the gate red, except jobs skipped
-    # outside the scope of desktop lint or deferred to nightly and release runs.
-    if: always() && github.event_name == 'merge_group'
+    # On a PR that changes the program's inputs, the gate holds the PR out of
+    # the queue until the Windows tests and the clean image pass; on any other
+    # PR it skips under the required name. always() makes a failed, cancelled,
+    # or skipped job turn the gate red, except jobs that a merge group skips
+    # outside the scope of desktop lint or leaves to PRs, nightly and releases.
+    if: always() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changed-inputs.outputs.desktop_static == 'true'))
     needs: [changed-inputs, desktop-checks, desktop-clean-image]
     permissions: {}
     steps:
@@ -1000,14 +1006,18 @@ jobs:
             echo "::error::Desktop input detection did not succeed (result: $INPUTS_RESULT)."
             exit 1
           fi
-          if [ "$RUN_CHECKS" = "false" ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # Only a PR that changes the program's inputs gets here.
+            [ "$RUN_STATIC" = true ] || exit 1
+          elif [ "$RUN_CHECKS" = "false" ]; then
             [ "$CLEAN_IMAGE_RESULT" = skipped ] || exit 1
             case "$RUN_STATIC:$CHECKS_RESULT" in
-              true:success|false:skipped) echo "Desktop Rust tests run nightly and on release."; exit 0 ;;
+              true:success|false:skipped) echo "PRs run the Windows tests and the clean image; the macOS tests run nightly and on release."; exit 0 ;;
               *) exit 1 ;;
             esac
+          else
+            [ "$RUN_CHECKS" = true ] || exit 1
           fi
-          [ "$RUN_CHECKS" = true ] || exit 1
           if [ "$CHECKS_RESULT" != "success" ] || [ "$CLEAN_IMAGE_RESULT" != "success" ]; then
             echo "::error::The desktop checks did not succeed (macOS, Linux and Windows: $CHECKS_RESULT, clean image: $CLEAN_IMAGE_RESULT)."
             exit 1

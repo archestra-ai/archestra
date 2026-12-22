@@ -198,6 +198,22 @@
       "deployment": "https://archestra.example.com"
     },
     {
+      "id": "claude-desktop.instructions.stale",
+      "part": "tools",
+      "ifOn": [
+        "proxy"
+      ],
+      "type": "jsonRemove",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "organizationInstructions"
+      ],
+      "owned": true
+    },
+    {
       "id": "claude-desktop.marketplace",
       "say": "Adding the \"acme-skills\" marketplace",
       "part": "skills",

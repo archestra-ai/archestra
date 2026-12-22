@@ -95,6 +95,8 @@ describe("buildClaudeDesktopPlan", () => {
       ["claude-desktop.proxy.note", "note", "proxy", {}],
       // In third-party mode: in the profile.
       ["claude-desktop.mcp", "claudeDesktopGateway", "tools", on],
+      // Nothing of an installer of before stays in the profile.
+      ["claude-desktop.instructions.stale", "jsonRemove", "tools", on],
       ["claude-desktop.marketplace", "claudeDesktopMarketplace", "skills", on],
       // Desktop installs a marketplace as a whole: Plugins has a line of
       // its own, and Skills says so where Plugins is off.
@@ -349,6 +351,54 @@ describe("buildClaudeDesktopPlan", () => {
       ["claude-desktop.marketplace", "plugins"],
       ["claude-desktop.marketplace.needs-proxy", "plugins"],
     ]);
+  });
+
+  test("a setup with no tools or no skills takes out what an installer left of them in the profile", () => {
+    const built = plan(context({ mcp: null, skills: null }));
+    expect(
+      built.steps
+        .filter((s) => s.type === "jsonRemove")
+        .map((s) => [s.id, s.part, s.at, s.owned, s.ifOn]),
+    ).toEqual([
+      [
+        "claude-desktop.proxy.stale-key",
+        "proxy",
+        ["inferenceGatewayApiKey"],
+        true,
+        undefined,
+      ],
+      [
+        "claude-desktop.mcp.stale",
+        "proxy",
+        ["managedMcpServers"],
+        true,
+        ["proxy"],
+      ],
+      [
+        "claude-desktop.instructions.stale",
+        "proxy",
+        ["organizationInstructions"],
+        true,
+        ["proxy"],
+      ],
+      [
+        "claude-desktop.marketplace.stale",
+        "proxy",
+        ["allowedPluginMarketplaces"],
+        true,
+        ["proxy"],
+      ],
+    ]);
+    // With instructions of its own, the setup writes the key and removes
+    // nothing there.
+    const withInstructions = plan(
+      context({ runtimeHandoffInstructions: "Hand off." }),
+    );
+    expect(
+      withInstructions.steps.some(
+        (s) => s.id === "claude-desktop.instructions.stale",
+      ),
+    ).toBe(false);
   });
 
   test("no two steps of the plan have one id", () => {

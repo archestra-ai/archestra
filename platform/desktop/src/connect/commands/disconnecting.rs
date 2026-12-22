@@ -78,9 +78,12 @@ pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
 /// its fresh plan, fitted to what is on now, which takes them out with the
 /// rest in its order. Without it, Claude Desktop with the LLM proxy off
 /// would keep a gateway in a profile that it no longer reads, and show its
-/// tools as connected. `None`: another app, no part of it that is on, or a
-/// deployment that gives no plan without an approval; the run then takes
-/// the parts off as for any app.
+/// tools as connected. `None`: the run takes the parts off as for any app.
+/// That is so for another app, for no part of it that is on, for the last
+/// part that connects the app (the app is then disconnected, and its setup
+/// kept), and where no fresh plan comes: from a deployment that gives none
+/// without an approval, or that does not answer now. A person can always
+/// turn a part off.
 fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
     let app = args
         .app
@@ -102,6 +105,13 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
     if going.is_empty() || !super::account::keeps_setups(&home, &origin) {
         return None;
     }
+    // Nothing that connects the app would stay: that is a disconnect of
+    // the app, which the run does as for any app.
+    let stays_connected =
+        removal::connected_parts(&before).any(|part| part.is_resource() && !going.contains(&part));
+    if !stays_connected {
+        return None;
+    }
     let mut noted = before.clone();
     noted.turn_off(&going);
     if let Err(error) = noted.save(&home) {
@@ -118,8 +128,6 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
             yes: true,
             grant_only: true,
             no_open: true,
-            // The person turned a part off: no page opens for what stays.
-            unattended: true,
             ..super::ConnectArgs::default()
         },
         host,
@@ -143,12 +151,15 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
     {
         let _ = before.save(&home);
     }
-    host.terminal.warn(&format!(
-        "{}: {} stays on. The setup could not be fitted to it being off.",
+    // No fresh plan (the deployment does not answer, or the run could not
+    // go on): the part itself still comes off, as for any app.
+    host.terminal.say(&format!(
+        "{}: its setup could not be fitted to {} being off now, so only that comes off. `archestra connect {}` fits the rest later.",
         app.label,
-        names.join(", ")
+        names.join(", "),
+        app.id
     ));
-    Some(Exit::Failed)
+    None
 }
 
 /// Ends every setup for good, for `archestra uninstall`: every app is
@@ -175,6 +186,11 @@ pub fn disconnect_all(host: &mut Host<'_>) -> bool {
         for context in &contexts.contexts {
             for (app, _) in remembered::of_context(home, context) {
                 removal::forget_remembered(home, context, app.id, RevokeWait::COMMAND);
+            }
+            // Only where nothing is connected to it any more: an app that
+            // could not be disconnected still reads what is kept.
+            if out {
+                removal::forget_what_was_kept_for(home, &context.base_url);
             }
         }
     }

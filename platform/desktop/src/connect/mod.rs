@@ -198,7 +198,7 @@ pub struct Options {
     /// the browser and the app. A test gives stand-ins.
     pub desktop: desktop::Desktop,
     /// No person asked for this run (the tray icon's own connect of an app
-    /// that waits, the fresh plan of a part that goes off): a step opens
-    /// no page in the browser for it, and says what the person has to do.
+    /// that waits). It opens no page in the browser and closes no app that
+    /// runs: it fails and says what the person has to do, or waits.
     pub unattended: bool,
 }

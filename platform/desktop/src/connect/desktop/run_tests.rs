@@ -832,6 +832,138 @@ fn a_profile_of_the_installer_goes_with_the_llm_proxy_off_and_no_credential_is_c
     assert!(run.nowhere(INSTALLER));
 }
 
+/// A part goes off, and every step that stays is in place already: only
+/// what goes changes Desktop's settings. Desktop is closed for that too,
+/// and opened again: it would keep the connector until its next start.
+#[test]
+fn desktop_is_closed_when_only_what_goes_changes_its_settings() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    let whole = plan("all-macos");
+    run.connect(&whole.without_parts(&[])).expect("connect");
+    let profile = format!("configLibrary/{PROFILE_ID}.json");
+    assert!(run.json(&profile)["managedMcpServers"].is_array());
+
+    run.fake.running.store(true, Ordering::SeqCst);
+    let (quits, opens) = (
+        run.fake.quits.load(Ordering::SeqCst),
+        run.fake.opens.load(Ordering::SeqCst),
+    );
+    run.connect(&whole.without_parts(&[Part::Tools]))
+        .expect("tools off");
+    assert_eq!(run.json(&profile).get("managedMcpServers"), None);
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), quits + 1);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), opens + 1);
+}
+
+/// An installer of before filled the setup's profile with the LLM proxy, a
+/// gateway, a marketplace and instructions. The person keeps Tools, Skills
+/// and Plugins off: what the installer left of them goes from the profile,
+/// or Desktop would go on using it.
+#[test]
+fn what_an_installer_left_of_parts_that_are_off_goes_from_the_profile() {
+    let run = Run::new();
+    run.write(
+        "configLibrary/_meta.json",
+        &json!({
+            "appliedId": PROFILE_ID,
+            "entries": [{ "id": PROFILE_ID, "name": "Archestra Desktop" }],
+        }),
+    );
+    run.write(
+        &format!("configLibrary/{PROFILE_ID}.json"),
+        &json!({
+            "inferenceProvider": "gateway",
+            "inferenceCredentialKind": "static",
+            "inferenceGatewayBaseUrl": "https://archestra.example.com/v1/anthropic/profile-123",
+            "inferenceGatewayApiKey": INSTALLER,
+            "managedMcpServers": [{
+                "name": "prod_gateway",
+                "transport": "http",
+                "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+                "oauth": { "mode": "dcr" },
+            }],
+            "organizationInstructions": "What the installer wrote.",
+            "allowedPluginMarketplaces": [{
+                "source": "git",
+                "url": "https://archestra.example.com/skill-marketplace/archestra_skl_old/repo.git",
+                "expectedName": "acme-skills",
+            }],
+        }),
+    );
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(INSTALLER.to_owned());
+
+    run.connect(&plan("all-macos").without_parts(&[Part::Tools, Part::Skills, Part::Plugins]))
+        .expect("connect");
+
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(profile["inferenceProvider"], "gateway");
+    assert_eq!(profile["inferenceCredentialKind"], "helper-script");
+    for key in [
+        "managedMcpServers",
+        "organizationInstructions",
+        "allowedPluginMarketplaces",
+        "inferenceGatewayApiKey",
+    ] {
+        assert_eq!(profile.get(key), None, "{key}: {profile}");
+    }
+    let parts: Vec<String> = run.parts().into_iter().map(|part| part.0).collect();
+    assert_eq!(parts, ["proxy"]);
+}
+
+/// A run that no person asked for closes no app. The person may have
+/// opened Claude Desktop since the tray icon looked: its newer setup waits,
+/// and nothing of Desktop changes, whether the newer setup adds something
+/// or only takes something away.
+#[test]
+fn a_run_that_no_person_asked_for_does_not_close_claude_desktop() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    let whole = plan("all-macos");
+    let no_skills = whole.without_parts(&[Part::Skills, Part::Plugins]);
+    let profile = format!("configLibrary/{PROFILE_ID}.json");
+    run.connect(&no_skills).expect("connect");
+    let before = run.files();
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.unattended.set(true);
+
+    // The newer setup adds the marketplace: the run is refused.
+    let refused = run
+        .connect(&whole.without_parts(&[]))
+        .expect_err("Claude Desktop is open");
+    assert!(refused.contains("Claude Desktop is open"), "{refused}");
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 0);
+    assert_eq!(run.files(), before);
+
+    // Closed, the same run goes through.
+    run.fake.running.store(false, Ordering::SeqCst);
+    run.connect(&whole.without_parts(&[]))
+        .expect("the newer setup");
+    assert!(run.json(&profile)["allowedPluginMarketplaces"].is_array());
+
+    // The newer setup only takes the marketplace away: what goes waits in
+    // the same way, and goes at the next run with Desktop closed.
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.connect(&no_skills).expect("what goes waits");
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 0);
+    assert!(run.json(&profile)["allowedPluginMarketplaces"].is_array());
+    run.fake.running.store(false, Ordering::SeqCst);
+    run.connect(&no_skills).expect("the next run");
+    assert_eq!(run.json(&profile).get("allowedPluginMarketplaces"), None);
+}
+
 /// A run that no person asked for (the tray icon's own) opens no sign-in
 /// to Claude: it changes nothing and says what the person has to do. With
 /// the sign-in kept from before, the same run goes through.

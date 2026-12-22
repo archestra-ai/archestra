@@ -151,6 +151,32 @@ fn disconnect(world: &World, claude: &Arc<Claude>, forget: bool) {
     );
 }
 
+/// `archestra disconnect claude-desktop --part <part>`, with what it said.
+fn part_off(world: &World, claude: &Arc<Claude>, part: Part) -> (Exit, String) {
+    let env = world.computer.env(false);
+    let progress = Recorder::default();
+    let mut person = Person::away();
+    let mut host = Host {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &progress,
+        terminal: &mut person,
+        system: &Machine::default(),
+        options: options(claude),
+    };
+    let exit = commands::disconnect(
+        &DisconnectArgs {
+            app: Some("claude-desktop".to_owned()),
+            yes: true,
+            parts: vec![part],
+            ..DisconnectArgs::default()
+        },
+        &mut host,
+    );
+    let said = format!("{}\n{:?}", person.text(), person.warned);
+    (exit, said)
+}
+
 #[test]
 fn the_claude_sign_in_is_asked_once_and_kept_until_the_setup_is_forgotten() {
     let (world, claude) = world();
@@ -215,27 +241,8 @@ fn the_llm_proxy_off_for_claude_desktop_alone_moves_its_gateway_to_the_local_ser
     assert!(home.join(PROFILE).exists());
     assert!(!home.join(OWN).exists());
 
-    let env = world.computer.env(false);
-    let progress = Recorder::default();
-    let mut person = Person::away();
-    let mut host = Host {
-        env: &env,
-        runner: &SystemRunner,
-        progress: &progress,
-        terminal: &mut person,
-        system: &Machine::default(),
-        options: options(&claude),
-    };
-    let exit = commands::disconnect(
-        &DisconnectArgs {
-            app: Some("claude-desktop".to_owned()),
-            yes: true,
-            parts: vec![Part::Proxy],
-            ..DisconnectArgs::default()
-        },
-        &mut host,
-    );
-    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let (exit, said) = part_off(&world, &claude, Part::Proxy);
+    assert_eq!(exit, Exit::Done, "{said}");
 
     assert!(
         !home.join(PROFILE).exists(),
@@ -282,4 +289,116 @@ fn the_llm_proxy_off_for_claude_desktop_alone_moves_its_gateway_to_the_local_ser
     assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
     assert!(!home.join(OWN).exists());
     assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
+}
+
+/// The last part that connects Claude Desktop to Archestra goes off: the
+/// app is disconnected and its setup kept, as for any app. Nothing shows a
+/// Claude Desktop as connected with nothing set up.
+#[test]
+fn the_last_part_of_claude_desktop_off_disconnects_it() {
+    const OWN: &str = "Library/Application Support/Claude/claude_desktop_config.json";
+    let (world, claude) = world();
+    connect(&world, &claude);
+    let home = world.computer.home();
+    let (exit, said) = part_off(&world, &claude, Part::Proxy);
+    assert_eq!(exit, Exit::Done, "{said}");
+    assert!(home.join(OWN).exists());
+
+    // Only the tools connect it now: skills and plugins wait for the LLM
+    // proxy, with nothing written.
+    let (exit, said) = part_off(&world, &claude, Part::Tools);
+    assert_eq!(exit, Exit::Done, "{said}");
+    assert!(
+        said.contains("no other part connects it to Archestra"),
+        "{said}"
+    );
+    assert!(
+        receipt::load(&home, "claude-desktop")
+            .expect("a readable receipt")
+            .is_none(),
+        "{said}"
+    );
+    assert!(!home.join(OWN).exists());
+}
+
+/// The deployment does not answer: a part of Claude Desktop still comes
+/// off, as for any app, and the run says that the rest of its setup is
+/// fitted at the next connect. A person can go back to Claude.ai while
+/// Archestra is down.
+#[test]
+fn a_part_of_claude_desktop_comes_off_while_the_deployment_does_not_answer() {
+    const PROFILE: &str = "Library/Application Support/Claude-3p/configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json";
+    let (world, claude) = world();
+    connect(&world, &claude);
+    let home = world.computer.home();
+    world
+        .mock
+        .answer_refresh_with(StatusCode::SERVICE_UNAVAILABLE, "Archestra is down.");
+
+    let (exit, said) = part_off(&world, &claude, Part::Proxy);
+    assert_eq!(exit, Exit::Done, "{said}");
+    assert!(said.contains("fits the rest later"), "{said}");
+    let kept = receipt::load(&home, "claude-desktop")
+        .expect("a readable receipt")
+        .expect("still connected");
+    assert_eq!(kept.off, [Part::Proxy]);
+    // Desktop no longer routes its model requests through the LLM proxy.
+    let left = std::fs::read(home.join(PROFILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .unwrap_or_default();
+    assert_eq!(left.get("inferenceProvider"), None, "{left}");
+}
+
+/// A first connect that fails after the sign-in to Claude keeps the
+/// subscription for the next try, with no receipt to name it. The end of
+/// the sign-in to the deployment takes it from the store all the same: a
+/// year-long token does not stay behind.
+#[test]
+fn a_claude_sign_in_kept_by_a_connect_that_failed_goes_with_the_logout() {
+    let (world, claude) = world();
+    let home = world.computer.home();
+    // A later step of the setup fails: Claude Code's settings are not a
+    // file that the program can change.
+    std::fs::create_dir_all(home.join(".claude")).expect("folder");
+    std::fs::write(home.join(".claude/settings.json"), "{ not JSON").expect("settings");
+    let args = world.args(ConnectArgs {
+        app: Some("claude-desktop".to_owned()),
+        yes: true,
+        ..ConnectArgs::default()
+    });
+    let mut person = Person::away();
+    let exit = world.connect_with(args, &mut person, &Machine::default(), options(&claude));
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
+    assert!(
+        receipt::load(&home, "claude-desktop")
+            .expect("a readable receipt")
+            .is_none()
+    );
+    // Kept for the next try: the person is not asked again.
+    assert!(has_credential(&home, &world.mock.base_url));
+
+    let env = world.computer.env(false);
+    let progress = Recorder::default();
+    let mut person = Person::away();
+    let mut host = Host {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &progress,
+        terminal: &mut person,
+        system: &Machine::default(),
+        options: options(&claude),
+    };
+    let exit = commands::logout(
+        &commands::LogoutArgs {
+            url: Some(world.mock.base_url.clone()),
+            context: None,
+            host: None,
+            local: true,
+        },
+        &mut host,
+    );
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(!has_credential(&home, &world.mock.base_url));
 }

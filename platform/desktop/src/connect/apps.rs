@@ -37,6 +37,11 @@ pub struct DesktopApp {
     /// Windows: the program that the Store puts in
     /// `%LOCALAPPDATA%\Microsoft\WindowsApps` for the app.
     pub windows_program: &'static str,
+    /// Windows: folders in the home folder that hold the app itself where
+    /// it is not from the Store (Claude Desktop from its per-user
+    /// installer). One of them is the app, as its program from the Store
+    /// is; a folder of its data is not.
+    pub windows_folders: &'static [&'static str],
     /// The folders of the app's command inside the app, from a folder of
     /// apps: ChatGPT carries the Codex that it runs. The commands of the
     /// app's setup look there first, so the setup needs no Codex of the
@@ -128,6 +133,7 @@ pub const APPS: &[App] = &[
         DesktopApp {
             bundle_ids: &["com.openai.codex", "com.openai.chat"],
             windows_program: "chatgpt-desktop.exe",
+            windows_folders: &[],
             command_dirs: &["ChatGPT.app/Contents/Resources/codex-cli/bin"],
         },
     ),
@@ -158,6 +164,7 @@ pub const APPS: &[App] = &[
         DesktopApp {
             bundle_ids: &[super::desktop::BUNDLE_ID],
             windows_program: "claude-desktop.exe",
+            windows_folders: &["AppData/Local/AnthropicClaude"],
             command_dirs: &[],
         },
     ),
@@ -431,21 +438,9 @@ impl App {
         let Some(desktop) = &self.desktop else {
             return true;
         };
-        let platform = approval::platform();
         let own: Vec<manifest::Probe> = self
-            .detect
-            .iter()
-            .filter_map(|probe| match *probe {
-                Probe::App { rel, os } if os.contains(&platform) => {
-                    Some((manifest::APPLICATIONS_BASE, rel))
-                }
-                Probe::Home { rel, os }
-                    if os.contains(&platform) && rel.ends_with(desktop.windows_program) =>
-                {
-                    Some(("home", rel))
-                }
-                _ => None,
-            })
+            .places_of_the_app(desktop, approval::platform())
+            .into_iter()
             .map(|(base, rel)| manifest::Probe::Path {
                 path: ProbePath {
                     base: base.to_owned(),
@@ -454,6 +449,33 @@ impl App {
             })
             .collect();
         manifest::any_found(&own, env, runner)
+    }
+
+    /// Where an app of the desktop itself is on the system `platform`, as
+    /// a base and a path in it: its bundle in a folder of apps, its program
+    /// from the Store, or the folder of its own installer. Not a folder of
+    /// its data.
+    fn places_of_the_app(
+        &self,
+        desktop: &DesktopApp,
+        platform: &str,
+    ) -> Vec<(&'static str, &'static str)> {
+        self.detect
+            .iter()
+            .filter_map(|probe| match *probe {
+                Probe::App { rel, os } if os.contains(&platform) => {
+                    Some((manifest::APPLICATIONS_BASE, rel))
+                }
+                Probe::Home { rel, os }
+                    if os.contains(&platform)
+                        && (rel.ends_with(desktop.windows_program)
+                            || desktop.windows_folders.contains(&rel)) =>
+                {
+                    Some(("home", rel))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Whether the commands of the app's setup can run: the app has no
@@ -654,6 +676,39 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".local/bin")).expect("bin");
         std::fs::write(home.path().join(".local/bin/claude"), "").expect("file");
         assert!(claude.is_found(&env, &runner));
+    }
+
+    /// On Windows, Claude Desktop is the app from the Store or the one of
+    /// its own per-user installer, which setups of before found by its
+    /// folder. A folder of data that a removed app left is neither.
+    #[test]
+    fn claude_desktop_on_windows_is_its_store_program_or_its_installers_folder() {
+        let app = find("claude-desktop").expect("Claude Desktop");
+        let desktop = app.desktop.expect("an app of the desktop");
+        assert_eq!(
+            app.places_of_the_app(&desktop, "windows"),
+            [
+                ("home", "AppData/Local/AnthropicClaude"),
+                (
+                    "home",
+                    "AppData/Local/Microsoft/WindowsApps/claude-desktop.exe"
+                ),
+            ]
+        );
+        assert_eq!(
+            app.places_of_the_app(&desktop, "macos"),
+            [(manifest::APPLICATIONS_BASE, "Claude.app")]
+        );
+        assert!(app.places_of_the_app(&desktop, "linux").is_empty());
+        // ChatGPT has no installer of its own there.
+        let chatgpt = find("chatgpt").expect("ChatGPT");
+        assert_eq!(
+            chatgpt.places_of_the_app(&chatgpt.desktop.expect("an app"), "windows"),
+            [(
+                "home",
+                "AppData/Local/Microsoft/WindowsApps/chatgpt-desktop.exe"
+            )]
+        );
     }
 
     #[test]

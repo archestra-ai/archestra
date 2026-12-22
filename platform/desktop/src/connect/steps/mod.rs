@@ -47,6 +47,7 @@ pub(crate) struct StepCx<'a> {
     /// The person's request to cancel: a sign-in in the browser hears it.
     pub cancel: &'a super::cancel::CancelRequest,
     /// No person asked for this run: a step opens no page in the browser.
+    /// (The run closes no app that runs either.)
     pub unattended: bool,
 }
 
@@ -202,6 +203,16 @@ pub(crate) fn earlier_setup_in_place(step: &Step, cx: &StepCx<'_>) -> bool {
         // A plugin of the setup's marketplace (its reference names it).
         Action::Command(command) if Group::of(step.part) == Some(Group::Marketplace) => {
             command::unkept_present(step, command, cx)
+        }
+        // What Archestra's installer for Claude Desktop left in the
+        // setup's profile: the gateway and the marketplace of this
+        // deployment. With their part off, the run takes them out, or
+        // Desktop would go on using them.
+        Action::ClaudeDesktopGateway(gateway) => json::unkept_value(cx, &gateway.file, &gateway.at)
+            .is_some_and(|current| cx.earlier.names_setup(&current)),
+        Action::ClaudeDesktopMarketplace(marketplace) => {
+            json::unkept_value(cx, &marketplace.file, &marketplace.at)
+                .is_some_and(|current| cx.earlier.names_setup(&current))
         }
         _ => false,
     }

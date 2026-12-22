@@ -843,6 +843,13 @@ impl AppSession<'_, '_> {
         if !services.is_running(&at) {
             return Ok(());
         }
+        // A run that no person asked for closes no app: the person may
+        // have opened it since the tray icon looked.
+        if self.engine.options.unattended {
+            return Err(StepError::Failed(
+                "Claude Desktop is open, and no one asked for this run: its setup waits until Claude Desktop is closed. Nothing of Claude Desktop was changed".to_owned(),
+            ));
+        }
         self.say(Line::Say(
             "Closing Claude Desktop to change its settings".to_owned(),
         ));
@@ -1120,7 +1127,20 @@ impl AppSession<'_, '_> {
         // After the commit: take out what the new plan did not take over.
         let mut left_alone = Vec::new();
         let mut kept = Vec::new();
-        if !leftovers.is_empty() && !journal_gone {
+        // What goes changes the app's settings as a step does: an app that
+        // reads them only at its start is closed for it too. A plan whose
+        // steps are all in place closes nothing by itself.
+        let closed = if leftovers.is_empty() || !journal_gone {
+            Ok(())
+        } else {
+            self.close_app()
+        };
+        if let Err(error) = &closed {
+            self.say(Line::Warn(format!(
+                "Could not remove what the earlier setup left: {error}. archestra tries again next time."
+            )));
+        }
+        if !leftovers.is_empty() && (!journal_gone || closed.is_err()) {
             kept.clone_from(&leftovers);
         } else if !leftovers.is_empty() {
             let cx = run.undo_cx();

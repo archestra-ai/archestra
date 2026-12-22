@@ -192,9 +192,36 @@ function thirdPartySteps(
   grantBaseUrl: string | null,
 ): ConnectStep[] {
   return [
-    ...(ctx.mcp ? toolsSteps(ctx, ctx.mcp, grantBaseUrl) : []),
-    ...(ctx.skills ? skillsSteps(ctx.skills) : []),
+    ...(ctx.mcp
+      ? toolsSteps(ctx, ctx.mcp, grantBaseUrl)
+      : [
+          staleKey("mcp", "managedMcpServers", "proxy"),
+          staleKey("instructions", "organizationInstructions", "proxy"),
+        ]),
+    ...(ctx.skills
+      ? skillsSteps(ctx.skills)
+      : [staleKey("marketplace", "allowedPluginMarketplaces", "proxy")]),
   ];
+}
+
+/**
+ * Takes out a key of the profile that this setup does not write. An
+ * installer of before filled the same profile, and Desktop would go on
+ * using what it left (a gateway, a marketplace, instructions).
+ */
+function staleKey(
+  name: string,
+  key: string,
+  part: "proxy" | "tools",
+): ConnectStep {
+  return {
+    id: `claude-desktop.${name}.stale`,
+    part,
+    type: "jsonRemove",
+    file: PROFILE,
+    at: [key],
+    owned: true,
+  };
 }
 
 /**
@@ -415,6 +442,9 @@ function toolsSteps(
     });
   }
   const instructions = ctx.runtimeHandoffInstructions;
+  if (!instructions) {
+    steps.push(staleKey("instructions", "organizationInstructions", "tools"));
+  }
   if (instructions) {
     if ([...instructions].length > MAX_INSTRUCTIONS) {
       steps.push({

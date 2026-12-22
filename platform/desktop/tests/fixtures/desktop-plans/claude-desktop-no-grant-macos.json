@@ -215,6 +215,38 @@
       "text": "In Claude Desktop, open Settings, then Connectors, and connect \"prod_gateway\". Then turn it on in each conversation under + and Connectors."
     },
     {
+      "id": "claude-desktop.instructions.stale",
+      "part": "tools",
+      "ifOn": [
+        "proxy"
+      ],
+      "type": "jsonRemove",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "organizationInstructions"
+      ],
+      "owned": true
+    },
+    {
+      "id": "claude-desktop.marketplace.stale",
+      "part": "proxy",
+      "ifOn": [
+        "proxy"
+      ],
+      "type": "jsonRemove",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "allowedPluginMarketplaces"
+      ],
+      "owned": true
+    },
+    {
       "id": "claude-desktop.mcp.local",
       "part": "tools",
       "ifOff": [

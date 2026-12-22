@@ -252,6 +252,15 @@ pub fn forget_app(
     disconnect_with(engine, app, adopted, wait, None, taking_off)
 }
 
+/// Nothing that a setup kept for the deployment at `base_url` stays in the
+/// store of this computer: the sign-in to the deployment ends, its context
+/// goes, or the program is uninstalled. A connect of Claude Desktop that
+/// did not end can have kept the person's Claude subscription with no
+/// receipt and no remembered setup to name it, so this asks for neither.
+pub fn forget_what_was_kept_for(home: &Path, base_url: &str) {
+    super::desktop::secret::forget(home, super::desktop::CLIENT_ID, base_url);
+}
+
 /// A context forgets a client for good: the setup that it remembers is
 /// revoked in Archestra, and its file goes. `None`: it remembered none.
 /// The app is not signed out: with its setup off this computer, the app

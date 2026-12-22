@@ -108,6 +108,8 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             exit = Exit::Failed;
         }
     }
+    // Also what a connect that did not end kept for the deployment.
+    crate::connect::removal::forget_what_was_kept_for(&home, &origin);
     if args.local {
         return match grant::forget(&home, &origin) {
             Ok(()) => {
@@ -496,9 +498,6 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
                         yes: true,
                         grant_only: true,
                         no_open: true,
-                        // The person turned a part off: no page opens for
-                        // what stays.
-                        unattended: true,
                         ..ConnectArgs::default()
                     },
                     host,

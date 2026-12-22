@@ -122,7 +122,7 @@ pub struct ConnectArgs {
     /// `--unattended` (the tray icon's own connect of an app that waits;
     /// not in the help): no person asked for the run. A step that would
     /// open a page in the browser (the sign-in to Claude of Claude Desktop)
-    /// fails instead, and says what the person has to do.
+    /// or close an app that runs fails instead, and says why.
     pub unattended: bool,
 }
 

@@ -69,9 +69,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # x/net <0.60.0: HTTP/2 security fixes (CVE-2026-78663/78669/78660/78659).
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
-    # Keep all three security floors in the LAST `go get` before `go mod tidy`:
-    # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
+    # vendor.mod pins grpc-gateway/v2 at 2.27.7; 2.29.0 keeps the go 1.25 directive.
+    # Keep all four security floors in the LAST `go get` before `go mod tidy`:
+    # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, compress, and grpc-gateway versions.
+    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 github.com/grpc-ecosystem/grpc-gateway/v2@v2.29.0 && \
     # Bumped pins can import modules vendor.sum lacks (otel >= 1.47 imports otel/log);
     # tidy records their go.sum entries so `go mod vendor` succeeds.
     go mod tidy && \

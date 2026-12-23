@@ -193,11 +193,25 @@ const SYSTEM_LABEL: &str = "Secret Service of the desktop";
 // The unit tests use the store in memory ([`memory`]).
 #[cfg_attr(test, allow(dead_code))]
 mod os {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
 
     use super::{SERVICE, SecretError};
+
+    /// One Keychain call at a time in this process. Security.framework
+    /// deadlocks when two threads use one item: a read locks the item, then
+    /// the keychain; a write of an item that is there locks the keychain,
+    /// then the item. The stuck write also holds the lock of the keychain
+    /// file, so no program of the user can write to that keychain until this
+    /// process ends. The framework's own notification thread locks only the
+    /// keychain, so it cannot be part of such a cycle.
+    fn one_at_a_time() -> MutexGuard<'static, ()> {
+        static CALL: Mutex<()> = Mutex::new(());
+        CALL.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
@@ -239,6 +253,7 @@ mod os {
     }
 
     pub fn read(account: &str) -> Result<Option<String>, SecretError> {
+        let _call = one_at_a_time();
         match get_generic_password(SERVICE, account) {
             Ok(bytes) => String::from_utf8(bytes)
                 .map(Some)
@@ -249,11 +264,13 @@ mod os {
     }
 
     pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
+        let _call = one_at_a_time();
         set_generic_password(SERVICE, account, secret.as_bytes())
             .map_err(|error| SecretError(error.to_string()))
     }
 
     pub fn delete(account: &str) -> Result<(), SecretError> {
+        let _call = one_at_a_time();
         match delete_generic_password(SERVICE, account) {
             Ok(()) => Ok(()),
             Err(error) if error.code() == NOT_FOUND => Ok(()),
@@ -653,10 +670,116 @@ mod os {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use security_framework::os::macos::keychain::SecKeychain;
+
+    use super::os;
+
     /// A test binary is signed ad hoc, as a plain `cargo build` is: its new
     /// sign-ins go to the file, never to the Keychain.
     #[test]
     fn a_build_no_team_signed_is_not_known_to_the_keychain() {
-        assert!(!super::os::knows_this_program());
+        assert!(!os::knows_this_program());
+    }
+
+    /// Set in the process that [`threads_use_one_item_at_the_same_time`]
+    /// starts.
+    const ON_OWN_KEYCHAIN: &str = "ARCHESTRA_TEST_ON_OWN_KEYCHAIN";
+
+    /// The real calls, on a keychain made for this test under a `HOME` of its
+    /// own, never on the login keychain. In a process of its own: a deadlock
+    /// ends only with the process.
+    #[test]
+    fn threads_use_one_item_at_the_same_time() {
+        if std::env::var_os(ON_OWN_KEYCHAIN).is_some() {
+            return use_one_item_from_many_threads();
+        }
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path().canonicalize().expect("home");
+        for folder in ["Library/Keychains", "Library/Preferences"] {
+            std::fs::create_dir_all(home.join(folder)).expect("folder");
+        }
+        let keychain = home.join("Library/Keychains/test.keychain-db");
+        let keychain = keychain.to_str().expect("path");
+        security(&home, &["create-keychain", "-p", "test", keychain]);
+        security(&home, &["default-keychain", "-s", keychain]);
+        security(&home, &["list-keychains", "-s", keychain]);
+        // No lock after a time or at sleep: nothing asks for the password.
+        security(&home, &["set-keychain-settings", keychain]);
+        security(&home, &["unlock-keychain", "-p", "test", keychain]);
+
+        let mut child = Command::new(std::env::current_exe().expect("test program"))
+            .args([
+                "--exact",
+                "grant::secrets::tests::threads_use_one_item_at_the_same_time",
+                "--nocapture",
+            ])
+            .env("HOME", &home)
+            .env(ON_OWN_KEYCHAIN, "1")
+            .spawn()
+            .expect("start");
+        let end = Instant::now() + Duration::from_secs(120);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("wait") {
+                break status;
+            }
+            if Instant::now() > end {
+                child.kill().expect("kill");
+                child.wait().expect("wait");
+                panic!("the Keychain calls wait for each other");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(status.success(), "{status}");
+    }
+
+    fn security(home: &Path, args: &[&str]) {
+        let status = Command::new("/usr/bin/security")
+            .args(args)
+            .env("HOME", home)
+            .status()
+            .expect("security");
+        assert!(status.success(), "security {}: {status}", args[0]);
+    }
+
+    fn use_one_item_from_many_threads() {
+        let home = std::env::var("HOME").expect("HOME");
+        let default = Command::new("/usr/bin/security")
+            .arg("default-keychain")
+            .output()
+            .expect("security");
+        assert!(
+            String::from_utf8_lossy(&default.stdout).contains(&format!("\"{home}/")),
+            "the default keychain is not the one of this test"
+        );
+        // Never a dialog on the screen of the person who runs the tests.
+        let _quiet = SecKeychain::disable_user_interaction().expect("no dialogs");
+        const ACCOUNT: &str = "threads_use_one_item_at_the_same_time";
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        os::read(ACCOUNT).expect("read");
+                    }
+                });
+                scope.spawn(|| {
+                    for round in 0..100 {
+                        os::write(ACCOUNT, &format!("value {round}")).expect("write");
+                    }
+                });
+            }
+            scope.spawn(|| {
+                for _ in 0..20 {
+                    os::delete(ACCOUNT).expect("delete");
+                }
+            });
+        });
+        os::write(ACCOUNT, "last").expect("write");
+        assert_eq!(os::read(ACCOUNT).expect("read").as_deref(), Some("last"));
+        os::delete(ACCOUNT).expect("delete");
+        assert_eq!(os::read(ACCOUNT).expect("read"), None);
     }
 }

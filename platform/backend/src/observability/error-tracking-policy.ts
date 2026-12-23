@@ -4,6 +4,7 @@ import {
   getDbResourceExhaustionErrorCode,
   getNonDatabaseConnectionTarget,
   isDbStatementTimeoutError,
+  isDbUnstorableTextError,
 } from "@/database/retry";
 import { extractVaultErrorMessage } from "@/secrets-manager/utils";
 import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
@@ -76,6 +77,11 @@ export function classifyErrorForTracking(
       tags: { error_type: "db_transient", db_error_code: transientDbErrorCode },
     };
   }
+
+  // Text with a NUL character, which PostgreSQL cannot store, came with the
+  // request. The error handler answers 400 whichever route it reached, so it
+  // is a client error like the 4xx ones below, which carry their status.
+  if (isDbUnstorableTextError(error)) return { report: false };
 
   // Statement timeouts (PostgreSQL canceling a query that exceeded
   // statement_timeout) happen under database load or against a slow query

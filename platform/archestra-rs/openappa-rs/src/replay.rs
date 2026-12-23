@@ -24,7 +24,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "15525eb7d2b8bf84033fb6c6a2838626d6b5b41b:archestra-live-v4";
+    "3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e:archestra-live-v4";
 /// `OPENAPPA_VALIDATIONS_MAX` in `shared/openappa-validations.ts` is the same limit.
 const MAX_FILES: usize = 128;
 const MAX_FILE_BYTES: usize = 256 * 1024;
@@ -619,8 +619,8 @@ mod tests {
         );
     }
 
-    /// A block with no remedy gives the agent no reasons; the report lists them from the
-    /// recorded cause, and `error` stays exactly the agent's text.
+    /// A block with no remedy gives the agent only a plain sentence; the report lists the reasons
+    /// from the recorded cause, and `error` stays exactly the agent's text.
     #[tokio::test]
     async fn a_blocked_mismatch_with_no_remedy_lists_the_reasons_of_its_recorded_cause() {
         let response = run(request(

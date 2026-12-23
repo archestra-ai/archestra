@@ -5,8 +5,9 @@ import { z } from "zod";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import ToolModel from "@/models/tool";
 import { ApiError } from "@/types";
-import { DRIVE_ACCOUNT, WORKSPACE_BATTERY } from "./battery-target";
+import { DRIVE_CHECKS, WORKSPACE_BATTERY } from "./battery-target";
 import { openappaDeclarations } from "./declarations";
+import { isDriveRead } from "./google-drive-reach";
 import { parsePolicyToml, toolEntries } from "./policy-text";
 
 export const DRIVE_SCOPES = [
@@ -46,19 +47,19 @@ export async function requireDriveCatalog(
       "Use the official Google Drive MCP catalog with a Google OAuth client for this organization.",
     );
 
-  const { tools, reads } = await (contract ??= driveContract());
+  const { tools, rules } = await (contract ??= driveContract());
   const synced = await ToolModel.findSyncedByCatalogId(catalogId);
   const remaining = new Set(tools);
   const prefixes = new Set<string>();
   for (const tool of synced) {
     const { serverName, toolName } = parseFullToolName(tool.name);
-    const read = reads.get(toolName);
+    const rule = rules.get(toolName);
     if (
       !serverName ||
       tool.clonedPendingDiscovery ||
       tool.rawName !== toolName ||
       !remaining.delete(toolName) ||
-      (read && !compatibleSchema(read.schema, tool.parameters))
+      (rule && !compatibleSchema(toolName, rule.schema, tool.parameters))
     ) {
       throw new ApiError(
         400,
@@ -73,16 +74,17 @@ export async function requireDriveCatalog(
       "Sync the full Google Drive tool list under one server name before attaching the battery.",
     );
   }
-  return { reads, prefix: [...prefixes][0] };
+  return { rules, prefix: [...prefixes][0] };
 }
 
-// === The bundled target owns the list of reads and the accepted arguments. ===
+// === The bundled target owns the list of open tools and their arguments. ===
 
 let contract: ReturnType<typeof driveContract> | undefined;
 
 const Schema = z.object({
   type: z.literal("object"),
-  properties: z.record(z.string(), z.object({ type: z.string() })),
+  // Drive MCP leaves out the type of an argument that takes an object.
+  properties: z.record(z.string(), z.object({ type: z.string().optional() })),
   required: z.array(z.string()).optional(),
 });
 const Target = z.object({
@@ -90,7 +92,7 @@ const Target = z.object({
     tool: z.array(
       z.object({
         name: z.string().startsWith(`mcp/${WORKSPACE_BATTERY}/`),
-        annotator: z.literal(DRIVE_ACCOUNT),
+        annotator: z.enum(DRIVE_CHECKS),
         parameters: z.record(z.string(), z.unknown()),
       }),
     ),
@@ -107,27 +109,35 @@ async function driveContract() {
     entry.name.slice(prefix.length),
   );
   const { policy } = Target.parse(parsePolicyToml(battery.multiUser.policy));
-  const reads = new Map(
-    policy.tool.map(({ name, parameters }) => [
+  const rules = new Map(
+    policy.tool.map(({ name, annotator, parameters }) => [
       name.slice(prefix.length),
       {
+        annotator,
         schema: Schema.parse(parameters),
         args: z.fromJSONSchema(parameters),
       },
     ]),
   );
-  return { tools, reads };
+  return { tools, rules };
 }
 
 // Documentation, examples and enum descriptions can vary. Field names,
-// primitive types and required arguments must agree with the battery.
-function compatibleSchema(expected: z.infer<typeof Schema>, input: unknown) {
+// primitive types and required arguments must agree with the battery. A write
+// can have more arguments, such as ones that share the file: the policy
+// refuses a call that uses them.
+function compatibleSchema(
+  tool: string,
+  expected: z.infer<typeof Schema>,
+  input: unknown,
+) {
   const actual = Schema.safeParse(input);
   if (!actual.success) return false;
   const { properties, required } = actual.data;
   return (
-    Object.keys(properties).length ===
-      Object.keys(expected.properties).length &&
+    (!isDriveRead(tool) ||
+      Object.keys(properties).length ===
+        Object.keys(expected.properties).length) &&
     Object.entries(expected.properties).every(
       ([name, field]) => properties[name]?.type === field.type,
     ) &&

@@ -512,9 +512,10 @@ class OpenAppaSessionModel {
   }
 
   /**
-   * Maps each requested offer id to the operation id of the denied call that
-   * issued it in this session. Sibling offers of one denied call share the
-   * same operation id.
+   * Maps each requested offer id to the operation id of the denied call it is
+   * for. All offers for one denied call share the same operation id, also one
+   * that opened only after another was ruled on: a remedy's receipt holds it,
+   * and names the call.
    */
   static async deniedCallOperationsByOfferId(params: {
     organizationId: string;
@@ -560,13 +561,18 @@ class OpenAppaSessionModel {
     for (const row of rows) {
       const decision = openPlainJson(row.decision);
       if (!decision || typeof decision !== "object") continue;
-      const offers = (decision as { offers?: unknown }).offers;
+      const { offers, blocked_call: blockedCall } = decision as {
+        offers?: unknown;
+        blocked_call?: { operation?: unknown };
+      };
       if (!Array.isArray(offers)) continue;
+      const denied = blockedCall?.operation;
+      const operationId = typeof denied === "string" ? denied : row.operationId;
       for (const offer of offers) {
         if (!offer || typeof offer !== "object") continue;
         const offerId = (offer as { offer_id?: unknown }).offer_id;
         if (typeof offerId === "string" && wanted.has(offerId)) {
-          result.set(offerId, row.operationId);
+          result.set(offerId, operationId);
         }
       }
     }

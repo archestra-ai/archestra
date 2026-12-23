@@ -10,6 +10,7 @@ import {
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { openappaActor } from "@/openappa/actor";
+import { NO_REMEDY_PLAN_HINT } from "@/openappa/no-remedy-plan-hint";
 import { recallYellSession } from "@/openappa/yell-session";
 import { CURSOR_DISCONNECT_UNTIL_HEADER } from "@/services/agent-connection-setup/payloads/cursor-guardrails-hook";
 import {
@@ -806,7 +807,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
       tool_input: { command: "echo no-remedy" },
     });
     expect(denied.json().user_message).toBe(
-      `${NO_REMEDY_RULING}\n\n[appa] This ruling offers no remedy plan. Explain the ruling to the user and STOP this blocked action. Do not retry the same call, directly or through a wrapper.`,
+      `${NO_REMEDY_RULING}${NO_REMEDY_PLAN_HINT}`,
     );
   });
 

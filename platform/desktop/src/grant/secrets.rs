@@ -201,13 +201,14 @@ mod os {
 
     use super::{SERVICE, SecretError};
 
-    /// One Keychain call at a time in this process. Security.framework
-    /// deadlocks when two threads use one item: a read locks the item, then
-    /// the keychain; a write of an item that is there locks the keychain,
-    /// then the item. The stuck write also holds the lock of the keychain
-    /// file, so no program of the user can write to that keychain until this
-    /// process ends. The framework's own notification thread locks only the
-    /// keychain, so it cannot be part of such a cycle.
+    /// One Keychain call at a time in this process. Security.framework can
+    /// deadlock when two threads use one item: a read or an update locks the
+    /// item, then the keychain; an add of an item that is there, which each
+    /// write tries first, or a delete locks the keychain, then the item. A
+    /// stuck write also holds the lock of the keychain file, so no program
+    /// of the user can write to that keychain until this process ends. The
+    /// framework's own notification thread never locks an item, so it cannot
+    /// be part of such a cycle.
     fn one_at_a_time() -> MutexGuard<'static, ()> {
         static CALL: Mutex<()> = Mutex::new(());
         CALL.lock().unwrap_or_else(PoisonError::into_inner)
@@ -685,8 +686,8 @@ mod tests {
         assert!(!os::knows_this_program());
     }
 
-    /// Set in the process that [`threads_use_one_item_at_the_same_time`]
-    /// starts.
+    /// The path of the test's keychain, set in the process that
+    /// [`threads_use_one_item_at_the_same_time`] starts.
     const ON_OWN_KEYCHAIN: &str = "ARCHESTRA_TEST_ON_OWN_KEYCHAIN";
 
     /// The real calls, on a keychain made for this test under a `HOME` of its
@@ -694,8 +695,8 @@ mod tests {
     /// ends only with the process.
     #[test]
     fn threads_use_one_item_at_the_same_time() {
-        if std::env::var_os(ON_OWN_KEYCHAIN).is_some() {
-            return use_one_item_from_many_threads();
+        if let Ok(keychain) = std::env::var(ON_OWN_KEYCHAIN) {
+            return use_one_item_from_many_threads(&keychain);
         }
         let home = tempfile::tempdir().expect("home");
         let home = home.path().canonicalize().expect("home");
@@ -718,7 +719,7 @@ mod tests {
                 "--nocapture",
             ])
             .env("HOME", &home)
-            .env(ON_OWN_KEYCHAIN, "1")
+            .env(ON_OWN_KEYCHAIN, keychain)
             .spawn()
             .expect("start");
         let end = Instant::now() + Duration::from_secs(120);
@@ -745,16 +746,26 @@ mod tests {
         assert!(status.success(), "security {}: {status}", args[0]);
     }
 
-    fn use_one_item_from_many_threads() {
-        let home = std::env::var("HOME").expect("HOME");
-        let default = Command::new("/usr/bin/security")
-            .arg("default-keychain")
+    /// The keychains that `security` lists for this process.
+    fn keychains(command: &str) -> Vec<String> {
+        let output = Command::new("/usr/bin/security")
+            .arg(command)
             .output()
             .expect("security");
-        assert!(
-            String::from_utf8_lossy(&default.stdout).contains(&format!("\"{home}/")),
-            "the default keychain is not the one of this test"
-        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| line.trim().trim_matches('"').to_owned())
+            .collect()
+    }
+
+    fn use_one_item_from_many_threads(keychain: &str) {
+        // A new item goes to the default keychain; a read and a delete look
+        // in every keychain of the list.
+        assert!(keychain.ends_with("/test.keychain-db"), "{keychain}");
+        assert_eq!(keychains("default-keychain"), [keychain]);
+        let mut searched = keychains("list-keychains");
+        searched.retain(|path| path != "/Library/Keychains/System.keychain");
+        assert_eq!(searched, [keychain]);
         // Never a dialog on the screen of the person who runs the tests.
         let _quiet = SecKeychain::disable_user_interaction().expect("no dialogs");
         const ACCOUNT: &str = "threads_use_one_item_at_the_same_time";

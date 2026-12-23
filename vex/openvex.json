@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-21T09:42:22Z",
-  "version": 726,
+  "timestamp": "2026-12-23T16:52:21Z",
+  "version": 727,
   "statements": [
     {
       "vulnerability": {
@@ -5216,6 +5216,25 @@
       "timestamp": "2026-12-14T08:45:54Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and the wcurl script that runs it); the library is the separate libcurl4t64 package. curl's advisory for CVE-2026-11856 states that the command-line tool is not affected."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-119170"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/python-3.12@3.12.16-r7?os_name=alpine&os_version=3.23"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-23T16:52:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships CPython 3.12.16. CVE-2026-119170 is a regression in how hashlib enforces FIPS-approved algorithms when OpenSSL runs in FIPS mode; it was introduced in CPython 3.14.10 and fixed in 3.14.11, and the CVE record states that only Python 3.14.10 is affected and all other versions are not (https://osv.dev/vulnerability/CVE-2026-119170, python/cpython#160923). The 3.12 branch never received the change, so the vulnerable code is not in this image. Scanners that report every version below 3.14.11 as affected are reading the range without its introduced bound."
     },
     {
       "vulnerability": {

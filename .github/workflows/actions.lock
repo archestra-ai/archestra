@@ -148,7 +148,9 @@ workflows:
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
     '.github/workflows/nightly-releases.yml':
         - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
         - 'archestra-ai/.github@v1.50.0'
+        - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
     '.github/workflows/on-commits-to-main.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'

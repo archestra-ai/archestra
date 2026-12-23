@@ -23,7 +23,8 @@ subject, so a second failure of the same test updates the same pull request.
 Environment: KIND, SOURCE_RUN_ID (the failed workflow run), FAILED_JOBS_FILE
 (a JSON list of {name, url, step} for its failed jobs), SUBJECT and
 PASSING_RUN_ID (for a kind with a subject: what it fixes, and a later run of
-the same workflow that passed), SLACK_CHANNEL and
+the same workflow that passed), RELEASE_FIXER_OWNS_MAIN ("true" when the
+Release Fixer agent fixes main's scan findings tonight), SLACK_CHANNEL and
 SLACK_THREAD_TS (the alert, both optional), BASE_URL (the API), PUBLIC_URL
 (the token audience and the link to the run), SERVICE_ACCOUNT_ID, AGENT_ID,
 and the runner's ACTIONS_ID_TOKEN_REQUEST_URL and
@@ -164,6 +165,19 @@ KINDS = {
     },
 }
 
+# Appended to release-image-cves when the Release Fixer agent has main tonight
+# (release-fixer.py owns-main). A finding main shares is fixed on main and
+# backported, so the split is by finding, not by branch: two agents that each
+# fixed the same package on main would open the same pull request twice.
+MAIN_JOB = "Scan main "
+MAIN_TAKEN = (
+    "The Release Fixer agent has `main` tonight: it fixes every finding `main` has, there and on the release lines, "
+    "through backport labels. So fix only what `main` does not have: compare each flagged package with the version "
+    "on `origin/main`, and when `main` ships an affected version too, leave that finding alone, open no pull request "
+    "for it and name it in your reply as Release Fixer's. A finding only a release line has is yours; its fix goes "
+    "to that line directly."
+)
+
 
 def main(env):
     kind = env.get("KIND", "")
@@ -184,10 +198,15 @@ def main(env):
     if passing_run_id and not RUN_ID.fullmatch(passing_run_id):
         raise Failure(f"{passing_run_id!r} is not a workflow run ID.")
     jobs = failed_jobs(env.get("FAILED_JOBS_FILE", ""))
+    main_taken = kind == "release-image-cves" and env.get("RELEASE_FIXER_OWNS_MAIN") == "true"
+    if main_taken:
+        jobs = [job for job in jobs if not job[1].startswith(MAIN_JOB)]
+        if not jobs:
+            raise Failure("Only main's images failed, and the Release Fixer agent takes those.")
     for key, variable in [("SERVICE_ACCOUNT_ID", "CI_FIXER_SERVICE_ACCOUNT_ID"), ("AGENT_ID", "CI_FIXER_AGENT_ID")]:
         if not UUID.fullmatch(env.get(key, "")):
             raise Failure(f"Set the {variable} repository variable (an output of archestra/automation in archestra-ai/infra).")
-    run_url = start_run(env, message=message(kind, run_id, jobs, channel, thread_ts, subject, passing_run_id))
+    run_url = start_run(env, message=message(kind, run_id, jobs, channel, thread_ts, subject, passing_run_id, main_taken))
     print(f"Started the CI Fixer agent for {kind} (run {run_id}): {run_url}")
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a") as output:
@@ -231,7 +250,7 @@ def plain(value):
     return " ".join(re.sub(r"[`\r\n\t]", " ", str(value or "")).split())[:200]
 
 
-def message(kind, run_id, jobs, channel, thread_ts, subject="", passing_run_id=""):
+def message(kind, run_id, jobs, channel, thread_ts, subject="", passing_run_id="", main_taken=False):
     spec = KINDS[kind]
     # The agent runs the Lobster image, whose bootstrap reads a first line of
     # `Repository: <repo>` as a request for a managed checkout that pushes to
@@ -253,6 +272,7 @@ def message(kind, run_id, jobs, channel, thread_ts, subject="", passing_run_id="
         *(f"- `{name}` (job {job}): failed at `{step}`" for job, name, step in jobs),
         "",
         spec["task"],
+        *(["", MAIN_TAKEN] if main_taken else []),
     ]
     return "\n".join(lines) + "\n"
 

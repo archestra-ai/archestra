@@ -229,13 +229,15 @@ pub async fn load_offer_review(
             // The reviewed call is the one this receipt admitted or blocked:
             // its host context, or the semantic input of a receipt that
             // predates context. A remedy's receipt names the call in its answer.
+            // The entry's own arguments come first: an input sanitizer can
+            // rewrite the call, and the approval releases the rewritten one.
             let row = client.query_opt(
                 &format!(
                     "SELECT entry->>'text' AS text, \
                      (entry->'scope')::text AS scope, \
                      entry->>'hint' AS hint, \
                      COALESCE(o.decision->'{BLOCKED_CALL}'->>'tool', o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
-                     COALESCE(o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
+                     COALESCE(entry->'arguments', o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
                      FROM openappa_operations o \
                      CROSS JOIN LATERAL jsonb_array_elements(o.decision->'review') AS entry \
                      WHERE o.organization_id=$1 AND o.session_id=$2 AND o.status='complete' \
@@ -463,7 +465,10 @@ fn review_in(
             session_id: session_id.to_owned(),
             text: review["text"].as_str().unwrap_or_default().to_owned(),
             tool: source["tool"].as_str().map(str::to_owned),
-            arguments: source.get("arguments").map(Value::to_string),
+            arguments: review
+                .get("arguments")
+                .or_else(|| source.get("arguments"))
+                .map(Value::to_string),
             scope: review.get("scope").map(Value::to_string),
             hint: review["hint"].as_str().map(str::to_owned),
             deployment: String::new(),
@@ -699,6 +704,7 @@ pub(crate) fn with_next_offers(
             authority: review.authority.clone(),
             hint: review.hint.clone(),
             scope: review.scope.clone(),
+            arguments: review.arguments.clone(),
         })
         .collect();
     if !reviews.is_empty() {
@@ -1953,6 +1959,7 @@ mod review_tests {
             authority: Some("human-approval".to_owned()),
             hint: Some("Check the order.".to_owned()),
             scope: Some(Vec::new()),
+            arguments: None,
         }];
         let refused = RemedyOutcome::Declined {
             presentation: RemedyPresentation {
@@ -1996,19 +2003,21 @@ mod review_tests {
     }
 
     #[test]
-    fn a_review_stored_before_typed_scope_leaves_it_unknown() {
+    fn a_review_stored_before_its_typed_fields_reads_the_call_instead() {
         let input = json!({ "context": { "tool": "send_email", "arguments": {} } });
         let old = json!({ "review": [{ "offer_id": "o1", "text": "approve?" }] });
         let typed = json!({ "review": [{
             "offer_id": "o2", "text": "approve?", "authority": "operator", "scope": [],
-            "hint": "Check the recipient.",
+            "hint": "Check the recipient.", "arguments": { "to": "rewritten" },
         }] });
         let receipts = [(input.clone(), old), (input, typed)];
 
         let old = review_in(receipts.clone(), "o1", "s").unwrap();
         assert_eq!((old.scope, old.hint), (None, None));
+        assert_eq!(old.arguments.as_deref(), Some("{}"), "the call's own");
         let typed = review_in(receipts, "o2", "s").unwrap();
         assert_eq!(typed.scope.as_deref(), Some("[]"));
         assert_eq!(typed.hint.as_deref(), Some("Check the recipient."));
+        assert_eq!(typed.arguments.as_deref(), Some(r#"{"to":"rewritten"}"#));
     }
 }

@@ -5,7 +5,7 @@ import {
   type OAuthRefreshOutcome,
   refreshFailureToServerFields,
 } from "@/services/oauth-refresh-classification";
-import type { InternalMcpCatalog } from "@/types";
+import type { InternalMcpCatalog, McpServer } from "@/types";
 
 /** The host's OAuth refresh, which this layer cannot import. */
 export type RefreshGrant = (params: {
@@ -17,8 +17,10 @@ export type RefreshGrant = (params: {
 
 export type PersonalCredential =
   | { kind: "key"; key: string }
-  /** They have no working connection of their own, and connecting makes one. */
+  /** They have no connection of their own, and connecting makes one. */
   | { kind: "not_connected" }
+  /** Their own connection no longer signs in, and connecting again renews it. */
+  | { kind: "expired" }
   /** Connecting again would not help: the server's setup gives no one key. */
   | { kind: "unusable"; reason: string };
 
@@ -34,13 +36,10 @@ export async function personalCredential(params: {
   refreshGrant?: RefreshGrant;
 }): Promise<PersonalCredential> {
   const { catalogId, organizationId, refreshGrant } = params;
-  const [personal, catalog] = await Promise.all([
-    McpServerModel.getUserPersonalServersForCatalog(params.userId, catalogId),
+  const [connections, catalog] = await Promise.all([
+    personalConnections(params),
     InternalMcpCatalogModel.findById(catalogId),
   ]);
-  const connections = personal.filter(
-    (server) => !server.teamId && !server.createdByServiceAccountId,
-  );
   const [connection, ...others] = connections;
   if (!catalog || !connection) return { kind: "not_connected" };
   if (others.length > 0)
@@ -48,7 +47,7 @@ export async function personalCredential(params: {
   if (catalog.oauthConfig?.grant_type === "client_credentials")
     return unusable("the server signs in as an application, not as a person");
   if (connection.reinstallRequired || connection.oauthRefreshError)
-    return { kind: "not_connected" };
+    return { kind: "expired" };
   const { secretId } = connection;
   if (!secretId) return unusable("the person's connection stores no key");
   const secret = await storedSecret(secretId);
@@ -71,9 +70,23 @@ export async function personalCredential(params: {
     const failure = outcome && refreshFailureToServerFields(outcome);
     if (!failure) throw new Error("the member's grant could not be renewed");
     await McpServerModel.recordOAuthRefreshFailure(connection.id, failure);
-    return { kind: "not_connected" };
+    return { kind: "expired" };
   }
   return connectionKey(catalog, await storedSecret(secretId));
+}
+
+/** The member's own connections to an MCP server. A battery's check needs exactly one. */
+export async function personalConnections(params: {
+  catalogId: string;
+  userId: string;
+}): Promise<McpServer[]> {
+  const personal = await McpServerModel.getUserPersonalServersForCatalog(
+    params.userId,
+    params.catalogId,
+  );
+  return personal.filter(
+    (server) => !server.teamId && !server.createdByServiceAccountId,
+  );
 }
 
 // === Internal ===

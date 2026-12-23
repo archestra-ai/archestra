@@ -9,6 +9,13 @@ export declare function admitPeerMessage(input: string, policy: DispatchPolicy):
  */
 export declare function analyzeOpenappaPolicy(current: ComposePolicyInput | undefined | null, proposed: ComposePolicyInput): Promise<string>
 
+/** What a battery calls one variable it reads. */
+export interface BatteryCredentialNote {
+  variable: string
+  label: string
+  description?: string
+}
+
 export interface BatteryExternal {
   kind: string
   name: string
@@ -17,6 +24,8 @@ export interface BatteryExternal {
   tokenEnv: Array<string>
   /** The variables it reads with the value of the person the session acts for. */
   principalTokenEnv: Array<string>
+  /** The one of `tokenEnv` that serves a person without a value of their own. */
+  principalTokenFallback?: string
   /** Whether it acts for that person, with or without their credential. */
   principal: boolean
 }
@@ -53,6 +62,8 @@ export interface BatteryPackage {
   externals: Array<BatteryExternal>
   benefit?: string
   setup?: string
+  /** What the battery calls the variables it reads, for the person who supplies them. */
+  credentialNotes: Array<BatteryCredentialNote>
   files: Array<BatteryFileInput>
   /** What a multi-user deployment composes, when the battery declares targets. */
   multiUser?: BatteryTargetView
@@ -72,6 +83,11 @@ export interface BatteryTargetView {
   optionalCredentials: Array<string>
   /** The variables each person supplies their own value for, apart from `credentials`. */
   principalCredentials: Array<string>
+  /**
+   * The `credentials` variable that serves a person who supplied no value of their own,
+   * by the variable of `principalCredentials`.
+   */
+  principalFallbacks: Record<string, string>
   externals: Array<BatteryExternal>
   annotators: Array<string>
   routedAnnotators: Array<string>

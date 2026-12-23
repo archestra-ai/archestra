@@ -13,7 +13,7 @@ enterprise: "Guardrails"
 
 # Git Sync
 
-Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
+Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. It also lets you upload [custom batteries](#custom-batteries) (`batteries/`). Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
 
 ## How Sync Works
 
@@ -29,7 +29,7 @@ Sync runs both ways between Archestra and your repository:
 
 ## Custom Batteries
 
-[Your own batteries](/docs/agents/guardrails/policies#your-own-batteries) live in the `batteries/` folder of the policy repository, one folder for each battery:
+[Your own batteries](/docs/agents/guardrails/policies#write-your-own-battery) live in the `batteries/` folder of the policy repository, one folder for each battery:
 
 ```text
 appa.toml
@@ -41,9 +41,9 @@ batteries/
 traces/
 ```
 
-Open a pull request with the folder. Archestra checks the battery together with the rest of the policy, and says in the pull request what is wrong, if anything. Merge it, and the battery is active after the next sync. The merge is the approval, so protect the branch if a second person must review the scripts.
+Open a pull request with the folder, merge it, and the battery will be available for use after the next sync.
 
-`appa.toml` includes all the folders with one line. Archestra adds it when you connect a new repository. In a repository that you connected earlier, add it to the `include` list yourself:
+If you already enabled Git sync, add this line to the `include` section of `appa.toml`, unless it is already there:
 
 ```toml
 include = [

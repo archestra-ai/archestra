@@ -1010,15 +1010,17 @@ version = 2
       expect(lastError).toBeNull();
       const { batteries } =
         await openappaBatteriesService.policyDeclarations(organizationId);
+      const rules = (
+        parsePolicyToml(content)?.policy as
+          | { tool: Array<{ name: string; annotator?: string }> }
+          | undefined
+      )?.tool;
       return {
         status: batteries.find(({ name }) => name === "google-workspace")
           ?.status,
         // The first rule of a tool decides.
-        checksWrites: (
-          parsePolicyToml(content)?.policy as {
-            tool: Array<{ name: string; annotator?: string }>;
-          }
-        ).tool.find(({ name }) => name.endsWith("create_file"))?.annotator,
+        checksWrites: rules?.find(({ name }) => name.endsWith("create_file"))
+          ?.annotator,
       };
     };
     const enforced = await drive();

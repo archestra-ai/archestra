@@ -20,7 +20,7 @@
 - **Chat and channel restrictions:** Archestra allows Google Drive, Docs, Sheets, and Slides calls only in private chats. Calls are refused in shared chats, project chats, scheduled runs, and Slack, MS Teams, email, or webhook conversations.
 - **Existing files (`drive.file`):** Google's `drive.file` scope grants write access only to files the agent created, not files created by people.
 - **New files in company accounts:** if Google shares new files with the whole organization by default, agents cannot save private data to them. If your organization keeps new files private by default, ask the APPA Keeper to add `new files: private` to the `hint` of `google-workspace.drive-account`.
-- **External OAuth consent screen:** Google signs external test users out every 7 days until the app is published, and the battery treats any connected Google account as belonging to that user.
+- **External OAuth consent screen:** Google signs external test users out every 7 days until the app is published. The battery accepts a personal Google account whose address differs from the work address. With the service account key, a company account must be the user's own.
 
 ### Troubleshooting
 

@@ -94,6 +94,28 @@ describe("POST /api/oauth-clients/:id/federated-credentials", () => {
     expect((await create(VALID)).statusCode).toBe(400);
   });
 
+  test("needs management of the service account a bound client acts as", async ({
+    makeUser,
+    makeMember,
+    makeServiceAccount,
+  }) => {
+    caller = await makeUser();
+    await makeMember(caller.id, organizationId, { role: "member" });
+    const account = await makeServiceAccount(organizationId);
+    oauthClientId = (
+      await ManagedOauthClientModel.create({
+        organizationId,
+        name: "bound evals",
+        scopes: ["llm:proxy"],
+        serviceAccountId: account.id,
+        authorId: caller.id,
+      })
+    ).oauthClient.id;
+
+    const refused = await create(VALID);
+    expect(refused.statusCode, refused.body).toBe(403);
+  });
+
   test.each([
     { name: "a private issuer", body: { issuer: "https://10.0.0.5" } },
     {

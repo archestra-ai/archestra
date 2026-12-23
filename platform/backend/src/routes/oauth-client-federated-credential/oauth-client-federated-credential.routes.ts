@@ -6,6 +6,7 @@ import { z } from "zod";
 import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
+import { requireOauthServiceAccountManagement } from "@/services/oauth-service-account";
 import { assertPublicIssuer } from "@/services/workload-identity/federated-token";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
@@ -24,7 +25,8 @@ const TAGS = ["OAuth Clients"];
  * client assertion of a client credentials grant, instead of the client
  * secret. Reading them takes read on the client; changing them takes update,
  * as rotating its secret does, since each one lets someone else sign in as
- * the client.
+ * the client. On a client bound to a service account, adding or changing one
+ * also takes the account's management.
  */
 const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
   fastify,
@@ -89,6 +91,11 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         organizationId: request.organizationId,
       });
       if (!client) throw new ApiError(404, "OAuth client not found");
+      await requireBoundAccountManagement({
+        serviceAccountId: client.serviceAccountId,
+        organizationId: request.organizationId,
+        userId: request.user.id,
+      });
       if (client.grantType !== "client_credentials")
         throw new ApiError(
           400,
@@ -144,6 +151,16 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         id: oauthClientId,
         action: "update",
       });
+      const client = await ManagedOauthClientModel.findById({
+        id: oauthClientId,
+        organizationId: request.organizationId,
+      });
+      if (!client) throw new ApiError(404, "OAuth client not found");
+      await requireBoundAccountManagement({
+        serviceAccountId: client.serviceAccountId,
+        organizationId: request.organizationId,
+        userId: request.user.id,
+      });
       if (request.body.issuer) assertPublicIssuer(request.body.issuer);
       if (request.body.name)
         await assertNameFree({
@@ -198,6 +215,24 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
 export default oauthClientFederatedCredentialRoutes;
 
 // === Internal helpers
+
+/**
+ * A credential that signs in as a client bound to a service account acts as
+ * that account, so adding or changing one takes the account's management, as
+ * binding the client and rotating its secret do.
+ */
+async function requireBoundAccountManagement(params: {
+  serviceAccountId: string | null;
+  organizationId: string;
+  userId: string;
+}): Promise<void> {
+  if (!params.serviceAccountId) return;
+  await requireOauthServiceAccountManagement({
+    serviceAccountId: params.serviceAccountId,
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
+}
 
 async function assertNameFree(params: {
   oauthClientId: string;

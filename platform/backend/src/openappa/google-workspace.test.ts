@@ -7,7 +7,7 @@ import {
   GOOGLE_DRIVE_MCP_URL,
 } from "@archestra/shared";
 import type { ElicitResult } from "@modelcontextprotocol/sdk/types.js";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import mcpClient from "@/clients/mcp-client";
 import type { McpElicitationHandler } from "@/clients/mcp-elicitation";
 import config from "@/config";
@@ -124,6 +124,8 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
   let suspended = false;
   let staffed = true;
   let hired = false;
+  // A company so large that its list does not end while Guardrails waits.
+  let vast = false;
   // The Directory's answer once the organization has used up its quota.
   let limited = false;
   // Google can save a new file and still answer with an error.
@@ -252,7 +254,8 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         token_type: "Bearer",
       });
     }),
-    http.get(`${directory}/users`, ({ request }) => {
+    http.get(`${directory}/users`, async ({ request }) => {
+      if (vast) await delay("infinite");
       const query = new URL(request.url).searchParams;
       if (query.get("customer") !== "C123")
         return new HttpResponse(null, { status: 403 });
@@ -906,12 +909,15 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         (await reading(tool, { fileId: "editors", ...args })).delta,
       ).toEqual({ audience });
     // Guardrails waits a few seconds for an answer, so a check asks the
-    // Directory once about each person, and lists the company for a big group.
-    for (const [fileId, members, most] of [
-      ["crew", crew, crew.length],
-      ["crowd", crowd, 1],
+    // Directory once about each person. For a big group it also reads the
+    // company's list, which saves lookups, and does not wait for its end.
+    for (const [fileId, members, most, size] of [
+      ["crew", crew, crew.length, "small"],
+      ["crowd", crowd, crowd.length - 1, "small"],
+      ["crowd", crowd, crowd.length, "vast"],
     ] as const) {
       hired = fileId === "crowd";
+      vast = size === "vast";
       const before = lookups.length;
       expect(
         (await reading("read_file_content", { fileId })).delta,
@@ -925,7 +931,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         [alice.email, ...members].sort(),
       );
     }
-    hired = false;
+    hired = vast = false;
     // A search that only looks up a name shows nothing that Drive holds.
     const named = {
       query: "title = 'Partner update'",

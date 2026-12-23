@@ -58,7 +58,16 @@ export async function workspaceDirectory(install: BatteryInstall) {
   };
   let roster: Promise<string[]> | undefined;
   const everyone = () => (roster ??= activeUsers(token, customerId));
-  let grouped = 0;
+  // The list of a large Workspace can take longer than a check may. So it is
+  // read beside the lookups of a big group, and saves those not yet made.
+  const listed = new Set<string>();
+  let expanding = 0;
+  const readList = once(async () => {
+    for await (const users of activeUserPages(token, customerId)) {
+      for (const user of users) listed.add(user);
+      if (!expanding) return;
+    }
+  });
   return {
     activeUser,
     everyone,
@@ -68,20 +77,18 @@ export async function workspaceDirectory(install: BatteryInstall) {
     activeMembers: once(async (group): Promise<string[] | null> => {
       const addresses = await groupAddresses(token, group).catch(outsider);
       if (!addresses) return null;
-      grouped += addresses.size;
-      const listed = new Set(grouped > MOST_LOOKUPS ? await everyone() : []);
+      expanding++;
+      // The lookups answer for each member, so a failed list costs nothing.
+      if (addresses.size > BIG_GROUP) readList("").catch(() => {});
       let outside = false;
-      const members = new Set<string>();
-      for (const user of await allOf([...addresses], async (address) => {
+      const users = await allOf([...addresses], async (address) => {
         if (outside || listed.has(address)) return address;
         const active = await activeUser(address);
         outside ||= !active;
         return active;
-      })) {
-        if (!user) return null;
-        members.add(user);
-      }
-      return [...members];
+      }).finally(() => expanding--);
+      const members = users.filter((user) => user !== null);
+      return members.length === users.length ? [...new Set(members)] : null;
     }),
   };
 }
@@ -142,8 +149,8 @@ const ROOT = "https://admin.googleapis.com/admin/directory/v1";
 const TIMEOUT_MS = 4000;
 /** Requests in flight for the members of one group. */
 const LOOKUPS = 20;
-/** For more people than this, one list of the Workspace costs less. */
-const MOST_LOOKUPS = 100;
+/** In a small Workspace, one page of its list saves most lookups of such a group. */
+const BIG_GROUP = 100;
 const MEMBER_PREFIX = `${WORKSPACE_BATTERY}:`;
 const FILE_PREFIX = "file/";
 const AudienceRequest = z.object({
@@ -178,6 +185,7 @@ const ServiceAccount = z.object({
 const About = z.object({
   user: z.object({ emailAddress: z.email(), permissionId: z.string().min(1) }),
 });
+const USER_FIELDS = "id,primaryEmail,customerId,suspended,archived";
 const User = z.object({
   id: z.string().min(1),
   primaryEmail: z.email(),
@@ -255,18 +263,26 @@ async function directory(install: BatteryInstall) {
   return { customerId: account.customer_id, token };
 }
 
-async function activeUsers(token: string, customerId: string) {
-  const members = new Set<string>();
-  for await (const page of pages(token, "users", {
+async function* activeUserPages(token: string, customerId: string) {
+  const query = {
     customer: customerId,
     maxResults: "500",
-  })) {
-    for (const user of Users.parse(page).users ?? []) {
-      if (user.customerId !== customerId)
-        throw new Error("Different Workspace customer");
-      if (!user.suspended && !user.archived) members.add(user.primaryEmail);
-    }
+    fields: `kind,nextPageToken,users(${USER_FIELDS})`,
+  };
+  for await (const page of pages(token, "users", query)) {
+    const users = Users.parse(page).users ?? [];
+    if (users.some((user) => user.customerId !== customerId))
+      throw new Error("Different Workspace customer");
+    yield users
+      .filter((user) => !user.suspended && !user.archived)
+      .map((user) => user.primaryEmail);
   }
+}
+
+async function activeUsers(token: string, customerId: string) {
+  const members = new Set<string>();
+  for await (const users of activeUserPages(token, customerId))
+    for (const user of users) members.add(user);
   // No readers would pass every check on who may see a company file.
   if (!members.size) throw new Error("The Directory lists no active user");
   return [...members];
@@ -313,7 +329,7 @@ async function allOf<Value>(
 }
 
 async function lookupUser(token: string, email: string) {
-  const url = `${ROOT}/users/${encodeURIComponent(email)}?fields=id,primaryEmail,customerId,suspended,archived`;
+  const url = `${ROOT}/users/${encodeURIComponent(email)}?fields=${USER_FIELDS}`;
   const body = await getGoogleJson(url, token, { missingUser: true });
   return body === undefined ? null : User.parse(body);
 }

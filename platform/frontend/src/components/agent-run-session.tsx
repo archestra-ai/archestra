@@ -36,7 +36,10 @@ import {
   AgentRunLogs,
   type AgentRunLogsHandle,
 } from "@/components/agent-run-logs";
-import { AgentRunOpenappaReview } from "@/components/agent-run-openappa-review";
+import {
+  AgentRunOpenappaReview,
+  AgentRunOpenappaReviewError,
+} from "@/components/agent-run-openappa-review";
 import { AgentRunSchedulePanel } from "@/components/agent-run-schedule-panel";
 import {
   AgentRunState,
@@ -73,6 +76,7 @@ import { WorkspaceRetention } from "@/components/workspace-retention";
 import { runStatusMarks } from "@/lib/agent-run-status-marks";
 import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
+  useAgentRunOpenappaReview,
   useCancelAgentRun,
   useContinueAgentRun,
   useDeleteAgentRun,
@@ -185,6 +189,11 @@ export function AgentRunChatSession({
   // to attach without granting ownership actions.
   const isOwner = run?.viewerRole === "owner";
   const canAttach = run?.canAttach ?? isOwner;
+  // Only someone who may attach to a live run may answer its approvals.
+  const reviewQuery = useAgentRunOpenappaReview(run?.taskId ?? "", {
+    enabled: Boolean(run && run.endedAt === null && canAttach),
+  });
+  const pendingReview = reviewQuery.data ?? null;
 
   if (!query.isPending && !run) {
     // Sit in the same centered terminal-box placement the attach loader
@@ -656,9 +665,22 @@ export function AgentRunChatSession({
               </InlineNoticeText>
             </InlineNotice>
           )}
-          {run && live && (
+          {/* A pending approval takes the status strip's place: the run is
+              waiting on exactly that. */}
+          {run && live && pendingReview ? (
+            <AgentRunOpenappaReview
+              taskId={run.taskId}
+              review={pendingReview}
+            />
+          ) : run && live ? (
             <AgentRunLiveness run={run} urgentOnly={mobileRunHeader} />
-          )}
+          ) : null}
+          {run && live && canAttach && reviewQuery.isLoadingError ? (
+            <AgentRunOpenappaReviewError
+              retrying={reviewQuery.isFetching}
+              onRetry={() => reviewQuery.refetch()}
+            />
+          ) : null}
           {isOwner && !live && run?.workspace && !mobileRunHeader && (
             <InlineNotice
               variant={run.state === "TASK_STATE_FAILED" ? "error" : "neutral"}
@@ -677,9 +699,6 @@ export function AgentRunChatSession({
                 </>
               )}
             </InlineNotice>
-          )}
-          {run && live && canAttach && (
-            <AgentRunOpenappaReview taskId={run.taskId} />
           )}
           {showLiveTerminal ? (
             <AgentRunTerminal

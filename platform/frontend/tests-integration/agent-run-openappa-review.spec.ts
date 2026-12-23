@@ -32,8 +32,13 @@ test("the run owner answers the review the run waits on", async ({
   await page.goto(`/chat/runs/${taskId}`);
   const card = page.getByRole("region", { name: "Approval needed" });
   await expect(card).toContainText("tracker__create_issue");
-  await expect(card).toContainText("Hello");
-  await expect(card).toContainText("Everyone can read the issue");
+  await expect(card).toContainText("title: Hello");
+  // What approving also accepts sits with the full arguments.
+  await expect(card).not.toContainText("Everyone can read the issue");
+  await card.getByRole("button", { name: "Details" }).click();
+  await expect(
+    page.getByRole("region", { name: "Approval details" }),
+  ).toContainText("Everyone can read the issue");
 
   const posted = page.waitForRequest(
     (call) => call.method() === "POST" && call.url().endsWith(reviewUrl),

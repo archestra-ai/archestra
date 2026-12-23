@@ -295,8 +295,15 @@ export function useContinueAgentRun() {
   });
 }
 
+export type AgentRunOpenappaReview = NonNullable<
+  archestraApiTypes.GetAgentRunOpenappaReviewResponses["200"]
+>;
+
 /** The approval a live run waits on, or null. */
-export function useAgentRunOpenappaReview(taskId: string) {
+export function useAgentRunOpenappaReview(
+  taskId: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: [...agentRunQueryKey(taskId), "openappa-review"],
     queryFn: async () => {
@@ -306,7 +313,7 @@ export function useAgentRunOpenappaReview(taskId: string) {
       throwOnApiError(error, { toastOnError: false });
       return data ?? null;
     },
-    enabled: !!taskId,
+    enabled: enabled && !!taskId,
     refetchInterval: 2_000,
   });
 }

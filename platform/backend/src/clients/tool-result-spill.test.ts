@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { SkillSandboxModel } from "@/models";
+import { SkillSandboxModel, ToolModel } from "@/models";
 import { executionSandboxRegistry } from "@/skills-sandbox/execution-sandbox-registry";
 import { SKILL_SANDBOX_HOME } from "@/skills-sandbox/runtime-image";
 import { afterAll, beforeEach, describe, expect, test } from "@/test";
@@ -11,7 +11,7 @@ import {
   MAX_TOOL_RESULT_CONTEXT_BYTES,
   readCappedToolResult,
 } from "@/utils/tool-result-cap";
-import { capChatToolResult } from "./tool-result-spill";
+import { capChatToolResult, saveEmbeddedFiles } from "./tool-result-spill";
 
 interface SpillContext {
   organizationId: string;
@@ -218,6 +218,38 @@ describe("capChatToolResult", () => {
   );
 
   sandboxTest(
+    "names the sandbox tool as the agent's tool list does",
+    async ({ spillContext: context }) => {
+      const declaredName = await assignedRunCommandName(context.agentId);
+      expect(declaredName).toBe("archestra__run_command");
+
+      const { notice, fileLine } = await sandboxNotices(context);
+
+      expect(notice).toContain(`inspect it with ${declaredName} (`);
+      expect(fileLine).toContain(`open it with ${declaredName}.`);
+    },
+  );
+
+  sandboxTest(
+    "names the sandbox tool under a white-labeled deployment's prefix",
+    async ({ spillContext: context }) => {
+      (
+        config.enterpriseFeatures as { fullWhiteLabeling: boolean }
+      ).fullWhiteLabeling = true;
+      await ToolModel.syncArchestraBuiltInCatalog({
+        organization: { appName: "Acme Copilot", iconLogo: null },
+      });
+      const declaredName = await assignedRunCommandName(context.agentId);
+      expect(declaredName).toBe("acme_copilot__run_command");
+
+      const { notice, fileLine } = await sandboxNotices(context);
+
+      expect(notice).toContain(`inspect it with ${declaredName} (`);
+      expect(fileLine).toContain(`open it with ${declaredName}.`);
+    },
+  );
+
+  sandboxTest(
     "truncates without creating a sandbox when the result exceeds the upload limit",
     async ({ spillContext: context }) => {
       const originalLimit = config.skillsSandbox.artifactBytesLimit;
@@ -326,6 +358,41 @@ describe("capChatToolResult", () => {
 });
 
 // === Helpers ===
+
+/** The name the agent's model is given for the sandbox command tool. */
+async function assignedRunCommandName(agentId: string): Promise<string> {
+  const tools = await ToolModel.getMcpToolsByAgent(agentId);
+  const tool = tools.find(({ name }) => name.endsWith("__run_command"));
+  if (!tool) throw new Error("expected the agent to have run_command");
+  return tool.name;
+}
+
+/** What the model reads for an oversized result and for a returned file. */
+async function sandboxNotices(context: SpillContext) {
+  const capped = await capChatToolResult({
+    result: "x".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES * 2),
+    hookFeedback: null,
+    context,
+    toolCallId: "call-oversized",
+  });
+  if (typeof capped !== "string") throw new Error("expected a text result");
+  const [file] = await saveEmbeddedFiles({
+    content: [
+      {
+        type: "resource",
+        resource: {
+          uri: "file:///report.pdf",
+          mimeType: "application/pdf",
+          blob: Buffer.from("%PDF-1.7").toString("base64"),
+        },
+      },
+    ],
+    context,
+    toolCallId: "call-file",
+  });
+  if (file.type !== "text") throw new Error("expected a text block");
+  return { notice: capped.slice(0, 500), fileLine: file.text };
+}
 
 async function sandboxUploads(sandboxId: string) {
   return db

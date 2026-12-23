@@ -57,6 +57,44 @@ describe("getAllArchestraMcpTools", () => {
     }
   });
 
+  test("sandbox and file tools name each other in full, under the deployment's prefix", () => {
+    config.enterpriseFeatures.fullWhiteLabeling = true;
+    archestraMcpBranding.syncFromOrganization({
+      appName: "Acme Copilot",
+      iconLogo: null,
+    });
+    const groups = new Set(["skill_sandbox", "files"]);
+    const tools = getAllArchestraMcpTools().filter((tool) => {
+      const shortName = archestraMcpBranding.getToolShortName(tool.name);
+      return (
+        shortName && groups.has(ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME[shortName])
+      );
+    });
+    const textOf = (name: string) => {
+      const tool = tools.find((candidate) => candidate.name === name);
+      return JSON.stringify([
+        tool?.description,
+        tool?.inputSchema,
+        tool?.outputSchema,
+      ]);
+    };
+
+    expect(textOf("acme_copilot__upload_file")).toContain(
+      "write it with acme_copilot__run_command instead",
+    );
+    // Any other spelling is a tool the model was not given.
+    const shortNames = tools
+      .map((tool) => archestraMcpBranding.getToolShortName(tool.name))
+      .join("|");
+    const wrongName = new RegExp(
+      `archestra__|(?<![A-Za-z_])(?:${shortNames})(?![A-Za-z_])`,
+    );
+    const offenders = tools
+      .filter((tool) => wrongName.test(textOf(tool.name)))
+      .map((tool) => tool.name);
+    expect(offenders).toEqual([]);
+  });
+
   test("advertises no pattern a provider refuses as a regex", () => {
     // OpenAI fails every request from an agent holding a tool whose schema has
     // a pattern it refuses, not just the call: a Unicode property escape such
@@ -113,7 +151,7 @@ describe("executeArchestraTool", () => {
       expect(result.isError).toBe(true);
       const text = JSON.stringify(result.content);
       expect(text).toContain(
-        "Call archestra__execute_remedy_plan directly, not through run_tool",
+        "Call archestra__execute_remedy_plan directly, not through archestra__run_tool",
       );
 
       // A decorated suffix alone has no platform provenance. It can belong to
@@ -128,7 +166,7 @@ describe("executeArchestraTool", () => {
         mockContext,
       );
       expect(JSON.stringify(decorated.content)).not.toContain(
-        "Call archestra__execute_remedy_plan directly, not through run_tool",
+        "Call archestra__execute_remedy_plan directly, not through archestra__run_tool",
       );
 
       // OpenCode-style decorations likewise require a persisted platform-tool
@@ -142,7 +180,7 @@ describe("executeArchestraTool", () => {
         mockContext,
       );
       expect(JSON.stringify(opencode.content)).not.toContain(
-        "Call archestra__execute_remedy_plan directly, not through run_tool",
+        "Call archestra__execute_remedy_plan directly, not through archestra__run_tool",
       );
 
       // Another server's tool that shares the short name is not the

@@ -64,7 +64,7 @@
     "searchText": "connect existing GitHub repository or GitLab project as guardrails policy source, sync OpenAPPA policy file appa.toml path, GitHub App or GitLab access token, branch tag commit ref, sync interval minutes hourly daily, replace current policy, policy as code gitops, pull requests for policy edits"
   },
   "copy_file": {
-    "definitionHash": "236268aae8ff8b4fa8c439e5d360d7052a321c6fca8c690a7eb326032d0a94ac",
+    "definitionHash": "94bdf681b7b1b12f7bd565f78b8f0b224398d2c15e1d3e5aac2cf3f1cd55eb98",
     "searchText": "copy file between chat and open app, transfer attachment into app file store, export app output to chat files panel, open file in app, save app result, download, project files, rename destination, overwrite existing file"
   },
   "create_agent": {
@@ -172,7 +172,7 @@
     "searchText": "delete federated credential, revoke workload sign in, stop admitting agents, remove trust policy from service account or OAuth client"
   },
   "delete_file": {
-    "definitionHash": "afebd00071980284aec287cfd493175f5967f59f4b6b63bc36a6c32042846028",
+    "definitionHash": "d07aa8ac07e971adaef516cd0ce62cbe7480b6b091d0453573dc5010dc6e0204",
     "searchText": "delete file permanently, remove saved persistent file by id, ref, or filename, erase project file, clean up uploaded document, chat files, project_id, discard stored file"
   },
   "delete_hook": {
@@ -268,7 +268,7 @@
     "searchText": "disable pause turn off webhook trigger, stop agent runs from incoming webhook events"
   },
   "download_file": {
-    "definitionHash": "288a2f866713e9f8db0860a2d31fa5d92167510219dd2a8671eb52610a21de3a",
+    "definitionHash": "c30f69c415f3dfa3301d8ed12cc7ae4f88a47b9459be5bfcad3244bb61054335",
     "searchText": "save sandbox file to persistent conversation files, export container output, persist generated file, copy file from sandbox disk, make file downloadable for user, attachments, overwrite existing file, MIME type, binary or text output"
   },
   "edit_agent": {
@@ -280,7 +280,7 @@
     "searchText": "edit app HTML, modify web app code, find and replace text, rewrite full document, replace HTML from saved file, swap embedded image with chat attachment, update app version, merge concurrent edits, fix bug, change UI layout"
   },
   "edit_file": {
-    "definitionHash": "859f0ca077168b6928627b38b644dab01492f07936f21292db7224975044092d",
+    "definitionHash": "ffd495f3f3f790128617926b433af73b538358dbe66675b7df842a1c1fee8536",
     "searchText": "edit text file find and replace snippet, replace exact string, replace all occurrences, modify persistent file content in place, update document text, fix typo, patch code, project files, file id or filename"
   },
   "edit_mcp_config": {
@@ -788,11 +788,11 @@
     "searchText": "read Slack channel messages or Jira issue comments as agent bot, check channel history since last report, read replies in thread, see what team said, find earlier report, catch up on alerts channel, scheduled run reads feedback, ticket discussion"
   },
   "read_file": {
-    "definitionHash": "1535e309dbe3ed33ac75f5b6c9af310511be91c5c2d71f0e631675f944d73383",
+    "definitionHash": "637b6fd5f04e61b7c026164aa8e1e5c51683d396c0686340c52d593b54a68dd6",
     "searchText": "read persistent file contents by id or filename, view text with numbered lines, view images PNG JPEG WebP GIF inline, paginate large files offset limit line range, open project files instructions.md, show saved document, display file content"
   },
   "read_file_raw": {
-    "definitionHash": "6cdcdbc288178fb5b1d8b4bc5e7bb6e6c5c59842fc925cd85f9d2605afdb5d7f",
+    "definitionHash": "7c9edc1ca7b1813e5f97b19b9bcc0af53449df0798a6a4ceda70cbb1ba7652fc",
     "searchText": "read raw file bytes base64 encoded binary content download stored persistent file by id or filename images PDFs archives 3D models text exact contents retrieve open file data for parsing"
   },
   "read_peer_message": {
@@ -848,7 +848,7 @@
     "searchText": "restore historical app version, rollback app, revert to previous version, undo changes, version history, new head version, optimistic concurrency base version, app id, recover older HTML app"
   },
   "run_command": {
-    "definitionHash": "bc93be9221647f5c0c18eea763fa33d423ef0ad85318bdc7e822b0256089f7c9",
+    "definitionHash": "68cf235ab0d2a7eac1391e8163743f3951daea1296b1757c95d3656589892a4d",
     "searchText": "run shell command bash terminal execute script sandbox container Debian Linux, run Python code, install packages uv, process attached files, persistent working directory, timeout, fresh sandbox, stdout stderr exit code, data analysis, code execution"
   },
   "run_openappa_policy_tests": {
@@ -864,7 +864,7 @@
     "searchText": "run invoke call execute any tool by name with arguments, dispatch MCP gateway third-party tools, delegate to another agent, dynamic tool access, scaffold interactive app, build create app, proxy tool call"
   },
   "save_file": {
-    "definitionHash": "0b709f303cb35abd6101edfa73dab99dca1d18ce6c10790ea5b5ce12d7e13a71",
+    "definitionHash": "518b526760eb80345f6b15fcdb6fce79844e65482dc94984492f80e9fc4b9949",
     "searchText": "save file, write inline text or base64 content to persistent conversation files, create note or summary document, store snippet, overwrite replace existing file, filename, MIME type, save to project files, upload binary attachment"
   },
   "scaffold_app": {
@@ -872,7 +872,7 @@
     "searchText": "create new interactive app, build custom UI, dashboard, form, tracker, game, starter template HTML, scaffold web app, assign MCP tools, sharing permissions grants users teams roles, iframe camera microphone geolocation clipboard, emoji icon, labels, link to project"
   },
   "search_files": {
-    "definitionHash": "73cc14fa0a2d33b43f524f58d4a9b36a3cd15048a9a98eba3f9b5d66ba2224b9",
+    "definitionHash": "1dcdaeed0cc14dff0f106eebb4268780ce44c580fd623f7e1d6154b1ecfdc426",
     "searchText": "list search files by filename substring, find file name, browse conversation chat files, app files, project files, file metadata, get file reference for reading, editing, deleting, copying, uploading to sandbox, locate saved documents attachments"
   },
   "search_private_mcp_registry": {
@@ -1068,7 +1068,7 @@
     "searchText": "edit workload identity provider, rename, change issuer, rotate signing keys, switch JWKS source, revoke issued tokens"
   },
   "upload_file": {
-    "definitionHash": "4ee4d243e8865cf0c40673e4996d70fa8ab0805ec68add042604022520b52505",
+    "definitionHash": "a0311407e2462f33b4d8bba6c21235e7dfa46aae807b45be95f42e1c9cec5a8a",
     "searchText": "upload file to sandbox container, write file at path, copy chat attachment, inline base64 bytes, inline text content, persistent saved files, stage input data for code execution, new fresh sandbox or specific sandbox id"
   },
   "validate_app": {

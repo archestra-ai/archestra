@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { TOOL_RUN_COMMAND_SHORT_NAME } from "@archestra/shared";
 import type { ContentBlock } from "@modelcontextprotocol/sdk/types.js";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import logger from "@/logging";
 import { executionSandboxRegistry } from "@/skills-sandbox/execution-sandbox-registry";
@@ -62,7 +64,12 @@ export async function capChatToolResult(params: {
     data: Buffer.from(text, "utf8"),
     mimeType: "text/plain",
   });
-  const content = capToolResultText({ text, path, suffix });
+  const content = capToolResultText({
+    text,
+    path,
+    suffix,
+    inspectTool: archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
+  });
   if (typeof result === "string") return content;
   const marker: CappedToolResult = {
     totalChars: text.length,
@@ -114,7 +121,7 @@ export async function saveEmbeddedFiles(params: {
     saved.push({
       type: "text",
       text: path
-        ? `[File ${facts} is saved in the sandbox at ${path} — open it with run_command.]`
+        ? `[File ${facts} is saved in the sandbox at ${path} — open it with ${archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME)}.]`
         : `[File ${facts} could not be saved to a sandbox, so it cannot be opened.]`,
     });
   }

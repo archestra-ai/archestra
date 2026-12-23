@@ -239,6 +239,28 @@ export function refusalGuidance(action: RefusalAction): string {
 }
 
 /**
+ * What the host adds when the only thing missing is the person's own
+ * connection. They can repair that themselves, so it sends them there and not
+ * to an administrator. Null when anything else is missing too.
+ */
+export function ownConnectionGuidance(params: {
+  missingFact: z.infer<typeof MissingFactSchema> | undefined;
+  executed: boolean;
+}): string | null {
+  const unobtained = params.missingFact?.unobtained ?? [];
+  if (
+    unobtained.length === 0 ||
+    unobtained.some((item) => item.class !== "principal_credential_missing")
+  )
+    return null;
+  const connect =
+    "Tell the user to connect their own account to this MCP server in the MCP registry.";
+  return params.executed
+    ? `\n\n[appa] The call already ran, so its output is withheld. Do not make the call again: it would run again. ${connect}`
+    : `\n\n[appa] Stop. ${connect} The call can be made again once they have.`;
+}
+
+/**
  * What the host adds to output the runtime withheld from a call that already
  * ran: a check it could not finish says so, and never asks for the call
  * again, which would repeat what it did.

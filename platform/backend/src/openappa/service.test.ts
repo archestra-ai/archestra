@@ -2010,6 +2010,43 @@ describe("APPA feature boundary", () => {
     }
   });
 
+  test("a person without a connection is sent to connect it, and to an administrator only when more is missing", async () => {
+    const feedbackFor = async (...classes: string[]) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: "[appa] this call was not checked.",
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "after_repair",
+          missing_fact: {
+            refused: "call",
+            tool: "mcp/custom/tool",
+            retry: "after_repair",
+            unobtained: classes.map((name) => ({
+              role: "annotator",
+              external: "custom.readers",
+              class: name,
+              status: null,
+            })),
+          },
+        }),
+      );
+      const [decision] = await evaluateToolCalls(
+        session,
+        [{ id: "call_custom", name: "custom__tool", arguments: {} }],
+        { canonicalize: (name) => name },
+      );
+      return decision?.kind === "deny" ? decision.feedback : null;
+    };
+    const own = await feedbackFor("principal_credential_missing");
+    expect(own).toContain("connect their own account");
+    expect(own).not.toContain("administrator");
+    expect(
+      await feedbackFor("principal_credential_missing", "malformed"),
+    ).toContain("administrator");
+  });
+
   test.each([
     {
       stated: {

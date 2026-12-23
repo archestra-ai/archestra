@@ -109,6 +109,7 @@ import {
   archestraAnnotatorMissingFactNotice,
   MissingFactSchema,
   NoRefusalOutcomeFields,
+  ownConnectionGuidance,
   type RefusalAction,
   type RefusalOutcome,
   RefusalOutcomeFields,
@@ -2203,13 +2204,20 @@ export async function evaluateToolCalls(
               : null;
           const unjudged =
             isUnjudgedMissingFact && archestraAnnotatorNotice === null
-              ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
+              ? (ownConnectionGuidance({
+                  missingFact:
+                    "missing_fact" in decision
+                      ? decision.missing_fact
+                      : undefined,
+                  executed: options.executed === true,
+                }) ??
+                (options.executed ? withheldOutputGuidance : refusalGuidance)(
                   refusalAction({
                     outcome,
                     offers: undefined,
                     review: undefined,
                   }),
-                )
+                ))
               : undefined;
           return {
             kind: "deny" as const,

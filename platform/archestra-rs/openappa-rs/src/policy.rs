@@ -22,9 +22,10 @@ use std::{
 
 use crate::errors::{BindingFailure, Fault};
 
-/// The consult budget every external of a hosted policy gets. Fixed for v0: the
-/// helper bridge derives its own deadline from it.
-pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(5000);
+/// The consult budget of every external of a hosted policy that states none. Longer than
+/// `HELPER_DEADLINE_MS` of the backend's helper bridge, so that a slow battery script surfaces
+/// there as a timeout.
+pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(12_000);
 
 pub(crate) fn defaults() -> HostDefaults {
     HostDefaults {
@@ -81,26 +82,6 @@ pub(crate) fn compile(
 ) -> Result<Config, Fault> {
     let mut config = Config::hosted(content, defaults(), lookup)
         .map_err(|error| Fault::binding(config_failure(&error), error))?;
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    if let Ok(base) = std::env::var(HELPERS_URL_ENV) {
-        for check in DRIVE_CHECKS {
-            if let Some(Transport::Url(endpoint)) = config.externals.annotators.get(check)
-                && let Some(url) = helper_url(&base, check, &endpoint.url)
-            {
-                config.enable_consult_principal(ExternalRole::Annotator, check, &url);
-            }
-        }
-        if let Some(binding) = config.externals.audience.get(WORKSPACE_AUDIENCE)
-            && let AudienceImplementation::Transport(Transport::Url(endpoint)) =
-                &binding.implementation
-            && let Some(url) = helper_url(&base, WORKSPACE_AUDIENCE, &endpoint.url)
-        {
-            config.enable_consult_principal(ExternalRole::AudienceSource, WORKSPACE_AUDIENCE, &url);
-        }
-    }
-    // SPDX-SnippetEnd
     if let Ok(base) = std::env::var(HELPERS_URL_ENV) {
         enable_acting_helpers(&mut config, &base);
     }
@@ -204,18 +185,15 @@ fn helper_url(base: &str, name: &str, url: &str) -> Option<String> {
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
-/// The host answers these with the member's own grant: whose Drive a call uses,
-/// whether a search only looks up a name, who can open one file, and who can
-/// read what a new file lands in. An organization's label rules are on the first.
+/// The battery's checks: whose Drive a call uses, whether a search only looks up a
+/// name, who can open one file, and who can read what a new file lands in. An
+/// organization's label rules are on the first.
 const DRIVE_CHECKS: [&str; 4] = [
     "google-workspace.drive-account",
     "google-workspace.drive-search",
     "google-workspace.file-readers",
     "google-workspace.drive-readers",
 ];
-/// The readers of one file also come from the member's own grant.
-const WORKSPACE_AUDIENCE: &str = "google-workspace";
-
 /// What a `review` label rule requires before a call runs.
 const LABEL_REVIEW: &str = "google-workspace-review";
 // SPDX-SnippetEnd
@@ -434,7 +412,7 @@ fn workspace_target(batteries: &[ResolvedBattery]) -> Option<&str> {
         .as_deref()
 }
 
-/// Keep the Drive checks host-owned and scope the starter's approver only
+/// Keep the Drive checks the battery's own and scope the starter's approver only
 /// while Drive reads are present. The engine rejects exceptions for absent tags.
 fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> Result<(), String> {
     for check in DRIVE_CHECKS {
@@ -477,8 +455,11 @@ fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> R
     Ok(())
 }
 
+/// The rule for a company whose new files are private until somebody shares them.
+const NEW_FILES_PRIVATE: &str = "new files: private";
+
 /// A root may repeat the battery's account check to give it a `hint`: the
-/// organization's rules for sensitivity labels, with the mark that a `review`
+/// organization's rules for sensitivity labels and new files, with the mark that a `review`
 /// rule asks for. The other checks get both, so a rule covers a file however
 /// Claude touches it.
 fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
@@ -526,9 +507,9 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
         .ok_or(format!("Add the label rules to {rules_check} as its hint."))?
         .to_owned();
     for line in hint.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if !is_label_rule(line) {
+        if line != NEW_FILES_PRIVATE && !is_label_rule(line) {
             return Err(format!(
-                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. This line is not one: {line}"
+                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. If your company keeps new files private, write \"{NEW_FILES_PRIVATE}\". This line is not one of these: {line}"
             ));
         }
     }
@@ -900,14 +881,12 @@ fn bind_document(
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    // These annotators have no command. Only the bundled target gets the host's
-    // Drive checks; an uploaded package has a hash in its entry spelling.
     let routed = routed_annotators(&document);
-    let drive_checks: Vec<&str> = DRIVE_CHECKS
-        .into_iter()
-        .filter(|check| battery.entry == WORKSPACE_ENTRY && routed.iter().any(|name| name == check))
-        .collect();
-    if !drive_checks.is_empty() {
+    if battery.entry == WORKSPACE_ENTRY
+        && DRIVE_CHECKS
+            .iter()
+            .any(|check| routed.iter().any(|name| name == check))
+    {
         // Archestra's Observe and automatic approvers must respect the same
         // audience boundary as the authored policy's authorities.
         let tools = document
@@ -920,17 +899,6 @@ fn bind_document(
                 .and_then(toml::Value::as_array_mut)
                 .ok_or("expected Google Drive tool tags")?
                 .push("enforced".into());
-        }
-        use crate::fragments::table_entry;
-        let annotators = table_entry(table_entry(&mut document, "externals")?, "annotators")?;
-        for check in drive_checks {
-            annotators.insert(
-                check.into(),
-                toml::Value::Table(toml::Table::from_iter([
-                    ("url".into(), format!("{}/{check}", binding.url_base).into()),
-                    ("token_env".into(), binding.token_env.clone().into()),
-                ])),
-            );
         }
     }
     // SPDX-SnippetEnd
@@ -949,6 +917,7 @@ fn bind_document(
                 let acts = acts_for_principal(entry);
                 entry.remove("principal");
                 entry.remove("principal_token_env");
+                entry.remove("principal_token_fallback");
                 if !is_url_segment(name) {
                     return Err(format!(
                         "battery {}: external {name:?} cannot be addressed over the helper bridge",
@@ -1813,19 +1782,14 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             url.replace(id, "checked"),
             format!("{url}/other"),
             format!("{url}?other=true"),
-            format!("{base}/{id}/google-workspace"),
+            format!("{base}/{id}/another-helper"),
         ] {
             assert_eq!(helper_url(base, check, &other), None);
         }
-        let readers_of_a_file = format!("{base}/{id}/{WORKSPACE_AUDIENCE}");
-        assert_eq!(
-            helper_url(base, WORKSPACE_AUDIENCE, &readers_of_a_file).as_deref(),
-            Some(readers_of_a_file.as_str())
-        );
     }
 
     #[test]
-    fn workspace_requires_the_host_account_check_and_a_private_audience() {
+    fn workspace_requires_its_own_checks_and_a_private_audience() {
         let workspace = crate::batteries::bundled()
             .unwrap()
             .iter()
@@ -1885,7 +1849,7 @@ permits = {{ audience_missing = ["public"] }}
             let check = &effective["externals"]["annotators"][name];
             assert_eq!(
                 check["url"].as_str(),
-                Some(format!("{url_base}/{name}").as_str())
+                Some(format!("{url_base}/{name}?principal").as_str())
             );
             assert_eq!(check["token_env"].as_str(), Some(BRIDGE_TOKEN_ENV));
         }
@@ -1928,11 +1892,13 @@ permits = {{ audience_missing = ["public"] }}
             )
         };
         assert!(without("label A: blocked").is_ok());
+        assert!(without("new files: private\\nlabel A: self").is_ok());
         assert!(without("label A: review").is_err_and(|error| error.contains("to marks")));
         for bad in [
             "label AbC1: private",
             "label Confidential: self please",
             "AbC1: self",
+            "new files: public",
         ] {
             assert!(
                 compose(&ruled(bad), &batteries).is_err_and(|error| error.contains(bad)),

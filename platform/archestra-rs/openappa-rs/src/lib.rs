@@ -26,6 +26,7 @@ mod peer;
 mod policy;
 pub mod remedy;
 mod replay;
+mod repository_batteries;
 mod retained_refusal;
 mod sealed;
 mod session;
@@ -56,9 +57,10 @@ use crate::{
     },
     remedy::{
         OutputSource, RemedyAct, authoritative_unexecuted_response, decision_text,
-        inherited_result, proposed_recorded_call, recorded_call, remedy_operation, remedy_request,
-        render_remedy_outcome, runtime_refusal, stored_approved_output, unknown_result_response,
-        with_approved_output, with_presentation_offers, with_refusal_outcomes,
+        inherited_result, next_offers, proposed_recorded_call, recorded_call, remedy_operation,
+        remedy_request, render_remedy_outcome, runtime_refusal, stored_approved_output,
+        unknown_result_response, with_approved_output, with_next_offers, with_presentation_offers,
+        with_refusal_outcomes,
     },
     session::{
         SessionKey, check_session_identity, import_source, mark_busy_hold, operation_key,
@@ -1466,10 +1468,11 @@ impl State {
                 session_id: input.session_id.clone(),
                 parent_id: input.parent_id.clone(),
                 root: root.clone(),
-                tool: recorded.tool,
-                spelling: recorded.spelling,
-                dispatch: recorded.dispatch,
+                tool: recorded.tool.clone(),
+                spelling: recorded.spelling.clone(),
+                dispatch: recorded.dispatch.clone(),
             };
+            let next = next_offers(&outcome);
             let unanswered = match &outcome {
                 RemedyOutcome::Refused {
                     reason: RemedyRefusal::Unanswered { class, .. },
@@ -1494,6 +1497,10 @@ impl State {
                     control_tool: &control_tool,
                 },
             )?;
+            let response = match &next {
+                Some(presentation) => with_next_offers(response, presentation, &recorded)?,
+                None => response,
+            };
             if unanswered && result_key.is_none() {
                 // An untracked remedy is keyed by its arguments, so a completed receipt would
                 // answer an identical retry with this notice instead of running it. The attempt

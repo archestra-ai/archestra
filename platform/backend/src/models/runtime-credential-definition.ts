@@ -1,7 +1,7 @@
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import { defaultCredentialGrants } from "@archestra/shared";
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import db, { schema, withDbTransaction } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type {
   InsertRuntimeCredentialDefinition,
   RuntimeCredentialDefinition,
@@ -88,6 +88,11 @@ export default class RuntimeCredentialDefinitionModel {
     definition: InsertRuntimeCredentialDefinition;
     /** Explicit starting audience; omitted applies the default for its kind. */
     initialPermissionGrants?: ResourcePermissionGrant[];
+    /** Runs in the insert's transaction, e.g. to write the row's labels. */
+    onCreated?: (
+      created: RuntimeCredentialDefinition,
+      tx: Transaction,
+    ) => Promise<void>;
   }): Promise<RuntimeCredentialDefinition> {
     // The access policy is written with the row it governs, so a failure
     // cannot leave a credential nobody can manage.
@@ -119,6 +124,7 @@ export default class RuntimeCredentialDefinitionModel {
         authorId: CreatedByModel.id(created, created.createdBy) ?? null,
       });
       // SPDX-SnippetEnd
+      await params.onCreated?.(created, tx);
       return created;
     });
   }

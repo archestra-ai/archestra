@@ -1,5 +1,16 @@
-import { describe, expect, test, vi } from "vitest";
+import { X509Certificate } from "node:crypto";
+import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
+import {
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  type MockInstance,
+  test,
+  vi,
+} from "vitest";
 import IncomingEmailSubscriptionModel from "@/models/incoming-email-subscription";
+import { jwksValidator } from "@/services/jwks-validator";
 import type { IncomingEmail } from "@/types";
 import {
   MAX_ATTACHMENT_SIZE,
@@ -1605,26 +1616,154 @@ describe("parseWebhookNotification", () => {
 
 describe("validateWebhookRequest", () => {
   const CLIENT_STATE = "expected-client-state";
+  const TENANT_ID = "84bd8158-6d4d-4958-8b9f-9d6445542f95";
+  const GRAPH_PUBLISHER = "0bf30f3b-4a52-48df-9a82-234910c4a086";
+  const config = { ...validConfig, tenantId: TENANT_ID };
+  const V1_ISSUER = `https://sts.windows.net/${TENANT_ID}/`;
+  const V2_ISSUER = `https://login.microsoftonline.com/${TENANT_ID}/v2.0`;
 
-  const mockActiveSubscription = () =>
-    vi
-      .spyOn(IncomingEmailSubscriptionModel, "getActiveSubscription")
-      .mockResolvedValue({ clientState: CLIENT_STATE } as Awaited<
-        ReturnType<typeof IncomingEmailSubscriptionModel.getActiveSubscription>
-      >);
+  let signingKey: CryptoKey;
+  let otherKey: CryptoKey;
+  let jwk: JWK;
+  let fetchMock: MockInstance<typeof fetch>;
 
-  test("accepts notifications that all carry the subscription's client state", async () => {
-    mockActiveSubscription();
-    const provider = new OutlookEmailProvider(validConfig);
+  beforeAll(async () => {
+    const keys = await generateKeyPair("RS256");
+    signingKey = keys.privateKey;
+    otherKey = (await generateKeyPair("RS256")).privateKey;
+    jwk = { ...(await exportJWK(keys.publicKey)), kid: "k1", use: "sig" };
+  });
 
-    const isValid = await provider.validateWebhookRequest(
-      {
-        value: [{ clientState: CLIENT_STATE }, { clientState: CLIENT_STATE }],
-      },
+  beforeEach(() => {
+    jwksValidator.clearCache();
+    fetchMock = vi.spyOn(globalThis, "fetch");
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/common/discovery/keys")) {
+        return Response.json({ keys: [jwk] });
+      }
+      if (url.includes("/example.com/v2.0/.well-known/")) {
+        return Response.json({ issuer: V2_ISSUER });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.spyOn(
+      IncomingEmailSubscriptionModel,
+      "getActiveSubscription",
+    ).mockResolvedValue({ clientState: CLIENT_STATE } as Awaited<
+      ReturnType<typeof IncomingEmailSubscriptionModel.getActiveSubscription>
+    >);
+  });
+
+  const signToken = (
+    overrides: {
+      claims?: Record<string, unknown>;
+      issuer?: string;
+      audience?: string;
+      expiresAt?: number;
+      key?: CryptoKey;
+    } = {},
+  ) =>
+    new SignJWT(overrides.claims ?? { ver: "2.0", azp: GRAPH_PUBLISHER })
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setSubject("publisher")
+      .setIssuer(overrides.issuer ?? V2_ISSUER)
+      .setAudience(overrides.audience ?? config.clientId)
+      .setExpirationTime(
+        overrides.expiresAt ?? Math.floor(Date.now() / 1000) + 3600,
+      )
+      .sign(overrides.key ?? signingKey);
+
+  const validate = (
+    value: unknown[],
+    validationTokens?: unknown,
+    providerConfig = config,
+  ) =>
+    new OutlookEmailProvider(providerConfig).validateWebhookRequest(
+      { value, validationTokens },
       {},
     );
+  const NOTIFICATION = { clientState: CLIENT_STATE };
 
-    expect(isValid).toBe(true);
+  test("accepts notifications with the client state and a token Microsoft signed", async () => {
+    await expect(
+      validate([NOTIFICATION, NOTIFICATION], [await signToken()]),
+    ).resolves.toBe(true);
+  });
+
+  test("accepts Entra's v1 tokens, which name the publisher in appid", async () => {
+    const token = await signToken({
+      issuer: V1_ISSUER,
+      claims: { ver: "1.0", appid: GRAPH_PUBLISHER },
+    });
+    await expect(validate([NOTIFICATION], [token])).resolves.toBe(true);
+  });
+
+  test("accepts a tenant configured by its domain", async () => {
+    await expect(
+      validate([NOTIFICATION], [await signToken()], {
+        ...config,
+        tenantId: "example.com",
+      }),
+    ).resolves.toBe(true);
+  });
+
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+    ["empty", []],
+    ["not strings", [42]],
+    ["not a token", ["not-a-jwt"]],
+  ])(
+    "rejects the right client state when the tokens are %s",
+    async (_label, validationTokens) => {
+      await expect(validate([NOTIFICATION], validationTokens)).resolves.toBe(
+        false,
+      );
+    },
+  );
+
+  test.each<[string, Parameters<typeof signToken>[0]]>([
+    ["for another app", { audience: "another-app" }],
+    [
+      "from another tenant",
+      {
+        issuer:
+          "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
+      },
+    ],
+    ["expired", { expiresAt: Math.floor(Date.now() / 1000) - 3600 }],
+    [
+      "held by another app in the tenant",
+      { claims: { ver: "2.0", azp: "11111111-1111-4111-8111-111111111111" } },
+    ],
+    [
+      "naming the publisher in the other version's claim",
+      { claims: { ver: "2.0", appid: GRAPH_PUBLISHER } },
+    ],
+  ])("rejects a token %s", async (_label, overrides) => {
+    await expect(
+      validate([NOTIFICATION], [await signToken(overrides)]),
+    ).resolves.toBe(false);
+    // The same setup accepts a good token, so it is this one that is refused.
+    await expect(validate([NOTIFICATION], [await signToken()])).resolves.toBe(
+      true,
+    );
+  });
+
+  test("rejects a token signed by someone else", async () => {
+    await expect(
+      validate([NOTIFICATION], [await signToken({ key: otherKey })]),
+    ).resolves.toBe(false);
+  });
+
+  test("rejects a batch where only one of the tokens is valid", async () => {
+    await expect(
+      validate(
+        [NOTIFICATION],
+        [await signToken(), await signToken({ key: otherKey })],
+      ),
+    ).resolves.toBe(false);
   });
 
   test.each([
@@ -1632,39 +1771,91 @@ describe("validateWebhookRequest", () => {
     ["a string", "notification"],
     ["a number", 42],
     ["an array", [CLIENT_STATE]],
+    ["missing its client state", {}],
+    ["carrying the wrong client state", { clientState: "forged" }],
   ])(
-    "rejects a notification that is %s instead of throwing",
+    "rejects a batch with a notification that is %s, without fetching keys",
     async (_label, notification) => {
-      mockActiveSubscription();
-      const provider = new OutlookEmailProvider(validConfig);
-
       await expect(
-        provider.validateWebhookRequest({ value: [notification] }, {}),
+        validate([NOTIFICATION, notification], [await signToken()]),
       ).resolves.toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
     },
   );
+});
 
-  test("rejects a batch where a later notification has the wrong client state", async () => {
-    mockActiveSubscription();
+describe("subscriptions", () => {
+  const withGraph = (graph: Record<string, unknown>) => {
     const provider = new OutlookEmailProvider(validConfig);
+    // @ts-expect-error - accessing private property for testing
+    provider.graphClient = { api: vi.fn().mockReturnValue(graph) };
+    return provider;
+  };
 
-    const isValid = await provider.validateWebhookRequest(
-      { value: [{ clientState: CLIENT_STATE }, { clientState: "forged" }] },
-      {},
+  test("asks Graph to sign notifications, and stores what Graph created", async () => {
+    const post = vi.fn(async (body: { expirationDateTime: string }) => ({
+      id: "sub-1",
+      expirationDateTime: body.expirationDateTime,
+    }));
+    const store = vi
+      .spyOn(IncomingEmailSubscriptionModel, "create")
+      .mockResolvedValue({ id: "row-1" } as Awaited<
+        ReturnType<typeof IncomingEmailSubscriptionModel.create>
+      >);
+    const provider = withGraph({ post });
+
+    await provider.createSubscription("https://example.com/hook");
+
+    const body = post.mock.calls[0][0] as unknown as Record<string, string>;
+    expect(body).toMatchObject({
+      includeResourceData: true,
+      encryptionCertificateId: expect.any(String),
+      resource:
+        "/users/agents@example.com/mailFolders/inbox/messages?$select=receivedDateTime",
+    });
+    // Graph refuses a day or more when it includes message data.
+    expect(Date.parse(body.expirationDateTime) - Date.now()).toBeLessThan(
+      24 * 60 * 60 * 1000,
     );
-
-    expect(isValid).toBe(false);
+    const certificate = new X509Certificate(
+      Buffer.from(body.encryptionCertificate, "base64"),
+    );
+    expect(certificate.verify(certificate.publicKey)).toBe(true);
+    expect(certificate.publicKey.asymmetricKeyDetails?.modulusLength).toBe(
+      2048,
+    );
+    expect(store).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscriptionId: "sub-1",
+        clientState: body.clientState,
+      }),
+    );
   });
 
-  test("rejects a batch where a later notification has no client state", async () => {
-    mockActiveSubscription();
-    const provider = new OutlookEmailProvider(validConfig);
+  test.each([
+    ["signed", async () => ({ includeResourceData: true }), true],
+    ["unsigned", async () => ({ includeResourceData: false }), false],
+    [
+      "gone from Graph",
+      async () => {
+        throw Object.assign(new Error("gone"), { statusCode: 404 });
+      },
+      false,
+    ],
+  ])("tells whether a subscription is %s", async (_label, get, expected) => {
+    await expect(
+      withGraph({ get }).isSubscriptionSigned("sub-1"),
+    ).resolves.toBe(expected);
+  });
 
-    const isValid = await provider.validateWebhookRequest(
-      { value: [{ clientState: CLIENT_STATE }, null] },
-      {},
+  test("does not call a subscription unsigned because Graph is unavailable", async () => {
+    const provider = withGraph({
+      get: async () => {
+        throw Object.assign(new Error("busy"), { statusCode: 503 });
+      },
+    });
+    await expect(provider.isSubscriptionSigned("sub-1")).rejects.toThrow(
+      "busy",
     );
-
-    expect(isValid).toBe(false);
   });
 });

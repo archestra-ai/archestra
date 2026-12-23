@@ -155,7 +155,7 @@ export function PermissionButton({
           </span>
         </Button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-72">
+      <TooltipContent className="max-w-64">
         {!hasPermission && !isPending ? (
           <div>
             <span className="font-medium">Missing permissions</span>

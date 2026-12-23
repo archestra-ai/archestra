@@ -250,19 +250,19 @@ const badLabel = {
 };
 const planOf = (request) =>
   JSON.parse(nocturne.curatorPlan(JSON.stringify({ org: "org-1", run_day: "2026-12-16", ...request }), 2));
-const curatorPlan = planOf({
-  run: planned,
-  corpus: people.map(([userId, day]) => ({
-    userId,
-    pieceKey: `s-${userId}`,
-    day,
-    canonicalRepo: REPO,
-    skipped: false,
-    friction: 3,
-    skills: ["release"],
-  })),
-  labels: [badLabel],
-});
+const corpus = people.map(([userId, day]) => ({
+  userId,
+  pieceKey: `s-${userId}`,
+  day,
+  canonicalRepo: REPO,
+  skipped: false,
+  friction: 3,
+  skills: ["release"],
+  problems: 1,
+  blamed: ["release"],
+  loads: { skills: ["release"], folders: ["work/archestra"] },
+}));
+const curatorPlan = planOf({ run: planned, corpus, labels: [badLabel] });
 const [scopePlan] = curatorPlan.scopes;
 assert.deepEqual([scopePlan.key, scopePlan.insights], [`repo:${REPO}`, ["i-1"]]);
 assert.deepEqual(curatorPlan.worked, { alice: [REPO], bob: [REPO] });
@@ -306,6 +306,66 @@ assert.deepEqual(JSON.parse(nocturne.runProposals(JSON.stringify(toTell))), {
   bob: [],
 });
 assert.equal(nocturne.excerpt("two  lines\nhere"), "two lines here");
+// An open proposal answers its insight while what it was made from is the same, else it is told.
+const settlePending = (basis) =>
+  JSON.parse(
+    nocturne.settlePending(
+      JSON.stringify({
+        run: planned,
+        repo: REPO,
+        owner: null,
+        insights: ["i-1"],
+        stored: [
+          {
+            id: "p-1",
+            change: { ...stored, body: { ...stored.body, basis } },
+            insights: ["i-1"],
+            current: null,
+          },
+        ],
+      }),
+    ),
+  );
+const basis = { pipeline: nocturne.pipelineVersion(), base: null, entries: { "i-1": 2 } };
+assert.deepEqual(settlePending(basis), { kept: ["i-1"], told: [] });
+assert.deepEqual(settlePending({ ...basis, pipeline: "older" }), {
+  kept: [],
+  told: [
+    {
+      proposal_id: "p-1",
+      insight_ids: ["i-1"],
+      change: "rule",
+      target: "AGENTS.md",
+      rationale_excerpt: "two lines here",
+      text_excerpt: "",
+    },
+  ],
+});
+const history = JSON.parse(
+  nocturne.history(
+    JSON.stringify({
+      repo: REPO,
+      owner: null,
+      stored: [
+        {
+          id: "p-1",
+          day: "2026-12-10",
+          change: stored,
+          insights: ["i-1"],
+          rating: { label: "bad", feedback: "too vague" },
+          fate: "pull_request_closed",
+        },
+      ],
+    }),
+  ),
+);
+assert.deepEqual(history.told, ["p-1"]);
+assert.deepEqual(history.decided, { "i-1": ["/evidence/history/p-1.md"] });
+assert.deepEqual(
+  history.files.map(({ path }) => path),
+  ["history/INDEX.md", "history/p-1.md"],
+);
+assert.ok(history.files[1].text.includes("too vague"));
 assert.deepEqual(
   JSON.parse(
     nocturne.curatorDecisions(
@@ -383,6 +443,14 @@ assert.deepEqual(index.checkout.rule_files, ["AGENTS.md"]);
 assert.deepEqual(index.checkout.symlinks, { "CLAUDE.md": "AGENTS.md" });
 assert.deepEqual(index.checkout.skill_roots, [".agents/skills"]);
 assert.deepEqual(index.docs, [SKILL, "AGENTS.md", "README.md"]);
+const guidance = JSON.parse(
+  nocturne.guidance(
+    JSON.stringify({ repo: REPO, index: { ...index, guidance: { "AGENTS.md": 12 } }, corpus }),
+  ),
+);
+assert.deepEqual(guidance.rules, { pieces: 2, loaded: {} });
+assert.equal(guidance.file.path, "GUIDANCE.md");
+assert.ok(guidance.file.text.includes("| AGENTS.md | 12 | 2 | 2 |"));
 
 // --- Curator tools: each step answers the call or names the facts it needs first
 const BASE = "# Merge queue\n\n1. Open the PR.\n2. Wait for CI.\n";

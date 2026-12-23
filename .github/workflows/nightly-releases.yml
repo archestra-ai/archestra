@@ -27,12 +27,17 @@ run-name: Nightly releases
 # GitHub App token never leaves Archestra. Until
 # RELEASE_FIXER_GCP_SERVICE_ACCOUNT is set, the workflow finds the PRs and
 # starts nothing.
+#
+# The agent also takes the night's failed checks on main (E2E and the image
+# scans), which it gets with the release: those checks ask `release-fixer.py
+# owns-main` and stay quiet when it will. So when this workflow fails on a
+# schedule, it says so in #alerts: nobody else has reported them.
 
 on:
   schedule:
-    # 05:00 UTC: after nightly E2E (03:00) and the release image scan (04:41),
-    # before the working day in Europe and America.
-    - cron: "0 5 * * *"
+    # 05:20 UTC: after nightly E2E (03:00) and the release image scan (04:41,
+    # done by 05:05), before the working day in Europe and America.
+    - cron: "20 5 * * *"
   workflow_dispatch:
     inputs:
       branch:
@@ -87,6 +92,7 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.find.outputs.targets) }}
     permissions:
+      actions: read # Read the night's checks on main and their failed jobs.
       contents: read # Check out the scripts.
       pull-requests: write # Comment on the release PR with the agent run's link.
       id-token: write # Sign in to Google Cloud (staging tunnel) and to Archestra.
@@ -114,3 +120,22 @@ jobs:
           VERSION: ${{ matrix.target.version }}
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  notify:
+    name: Report a night without a release run
+    needs: [find, start]
+    if: ${{ always() && github.event_name == 'schedule' && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read # List the failed jobs of this run.
+      id-token: write # Read the #alerts bot token from Secret Manager.
+    steps:
+      - name: Post to #alerts
+        uses: $/.github/actions/post-failure-alert
+        with:
+          summary: "The Release Fixer agent did not start tonight. Main's nightly E2E and image scan failures may have no alert of their own; check both, then dispatch Nightly Releases."
+          slack-channel: ${{ vars.CI_ALERTS_SLACK_CHANNEL_ID }}
+          service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          github-token: ${{ github.token }}

@@ -31,7 +31,13 @@ pub struct Guidance {
     pub rules: RuleLoads,
     /// The table the scope's agent reads.
     pub file: EvidenceFile,
+    /// The rows of the sections that cost the most, to end the agent's system prompt with; empty
+    /// when no section was counted. Only that prompt outlives a compaction and reaches subagents.
+    pub costliest: String,
 }
+
+/// How many sections the system prompt names: a hint of where to look, paid for on every turn.
+const COSTLIEST: usize = 5;
 
 /// How many pieces worked under the folder of each nested rule file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,18 +128,41 @@ pub fn guidance(request: &GuidanceRequest) -> Guidance {
             n.troubled
         );
     }
-    card += &section_table(&seen, &request.index);
+    let sections = section_rows(&seen, &request.index);
+    if !sections.is_empty() {
+        let _ = write!(
+            card,
+            "\n# Sections of the rule files, by tokens x sessions that had no use for them\n\n\
+             A model read each session and named the sections its work had use for. Counted over the sessions that had the section as it is now.\n\n\
+             {SECTION_HEAD}{}",
+            sections.concat()
+        );
+    }
+    let costliest = match sections.get(..COSTLIEST.min(sections.len())) {
+        Some(top) if !top.is_empty() => format!(
+            "\n\nTHE COSTLIEST SECTIONS\nThe first rows of the second table of /evidence/GUIDANCE.md, as data. A weak hint of where text may go or move, as TAKING TEXT OUT says.\n{SECTION_HEAD}{}",
+            top.concat()
+        ),
+        _ => String::new(),
+    };
     let file = EvidenceFile {
         path: "GUIDANCE.md".into(),
         lines: card.lines().count(),
         text: card,
     };
-    Guidance { rules, file }
+    Guidance {
+        rules,
+        file,
+        costliest,
+    }
 }
+
+const SECTION_HEAD: &str =
+    "| file | section | tokens | loaded | had use for it |\n|---|---|---|---|---|\n";
 
 /// Each section of the rule files as they are now, by the tokens it took from sessions that had
 /// no use for it. Only sessions that had this very text and that the Miner was asked about count.
-fn section_table(seen: &[Seen<'_>], index: &CheckoutIndex) -> String {
+fn section_rows(seen: &[Seen<'_>], index: &CheckoutIndex) -> Vec<String> {
     let asked: Vec<(BTreeSet<&SectionId>, BTreeSet<&SectionId>)> = (seen.iter())
         .filter_map(|s| {
             let loads = s.piece.loads.as_ref()?;
@@ -151,28 +180,17 @@ fn section_table(seen: &[Seen<'_>], index: &CheckoutIndex) -> String {
             (loaded > 0).then_some((path, s, loaded, used))
         })
         .collect();
-    if rows.is_empty() {
-        return String::new();
-    }
     rows.sort_by_key(|(path, s, loaded, used)| {
         let idle = u64::from(s.tokens) * (loaded - used);
         (std::cmp::Reverse(idle), (*path).clone())
     });
-    let mut out = String::from(
-        "\n# Sections of the rule files, by tokens x sessions that had no use for them\n\n\
-         A model read each session and named the sections its work had use for. Counted over the sessions that had the section as it is now.\n\n\
-         | file | section | tokens | loaded | had use for it |\n|---|---|---|---|---|\n",
-    );
-    for (path, s, loaded, used) in rows {
-        let opens = s.opens.replace('|', "/");
-        let _ = writeln!(
-            out,
-            "| {} | {opens} | {} | {loaded} | {used} |",
-            path.as_str(),
-            s.tokens
-        );
-    }
-    out
+    (rows.into_iter())
+        .map(|(path, s, loaded, used)| {
+            let opens = s.opens.replace('|', "/");
+            let path = path.as_str();
+            format!("| {path} | {opens} | {} | {loaded} | {used} |\n", s.tokens)
+        })
+        .collect()
 }
 
 fn count(
@@ -313,6 +331,29 @@ mod tests {
         let card = guidance(&request).file.text;
         let row = card.lines().find(|l| l.contains("## Billing")).unwrap();
         assert!(row.ends_with("| 2 | 1 |"), "{row}");
+    }
+
+    #[test]
+    fn the_prompt_names_only_the_sections_that_cost_the_most() {
+        let mut request = request(Vec::new());
+        assert_eq!(guidance(&request).costliest, "");
+        let text: String = (1..=7)
+            .map(|n| format!("## Part {n}\n{}\n", "Some words of it. ".repeat(n * 10)))
+            .collect();
+        let now = crate::rules::sections(&text);
+        let mut had = piece("a", &["~/app/web"], &[]);
+        let loads = had.loads.as_mut().unwrap();
+        loads.sections = now.iter().map(|s| s.id.clone()).collect();
+        // The largest one was of use, so it cost nothing.
+        loads.used = Some(vec![now[6].id.clone()]);
+        request.corpus = vec![had];
+        let path = RepoPath::parse("web/AGENTS.md").unwrap();
+        request.index.sections = BTreeMap::from([(path, now)]);
+        let named: Vec<usize> = (guidance(&request).costliest.lines())
+            .filter_map(|l| l.split_once("## Part ")?.1.chars().next()?.to_digit(10))
+            .map(|n| n as usize)
+            .collect();
+        assert_eq!(named, [6, 5, 4, 3, 2]);
     }
 
     #[test]

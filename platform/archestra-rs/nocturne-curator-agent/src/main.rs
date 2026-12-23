@@ -1,5 +1,5 @@
 //! stdin: one `CuratorInput` JSON. stdout: one `CuratorOutput` JSON, only on success.
-//! Exit 0 on success, 2 on invalid input, 1 on any other failure (reason on stderr).
+//! Exit 0 on success, 2 on invalid input, 3 when it got stuck, 1 on any other failure (reason on stderr).
 
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -26,6 +26,7 @@ async fn main() -> ExitCode {
             eprintln!("{err}");
             return match err {
                 CuratorError::InvalidInput(_) => ExitCode::from(2),
+                CuratorError::Stalled(_) => ExitCode::from(3),
                 _ => ExitCode::FAILURE,
             };
         }

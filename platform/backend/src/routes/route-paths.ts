@@ -161,6 +161,12 @@ export const CONNECTION_HEALTH_PATH = "/v1/health";
 export const INCOMING_EMAIL_WEBHOOK_PREFIX = "/api/webhooks/incoming-email";
 
 /**
+ * Webhook triggers: a sender posts to `${prefix}<trigger id>`. Allowlisted in
+ * the auth middleware; the route verifies the sender's signature.
+ */
+export const WEBHOOK_TRIGGERS_PREFIX = "/api/webhooks/triggers/";
+
+/**
  * Where Google returns the browser after an individual Google Drive
  * authorization. Fixed, because Google matches the redirect URI exactly
  * against the one registered on the OAuth client — which is why the connector

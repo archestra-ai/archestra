@@ -210,7 +210,7 @@ async fn drive(
         models,
         jobs: access.parallel_calls(),
         curator_max_turns: NonZeroUsize::new(200).unwrap_or(NonZeroUsize::MIN),
-        curator_timeout_secs: NonZeroU64::new(2400).unwrap_or(NonZeroU64::MIN),
+        curator_timeout_secs: NonZeroU64::new(1200).unwrap_or(NonZeroU64::MIN),
         curator_context_window: opened.curator_context_window,
         curator_agent: opened.curator_agent,
         // One person is a team of one: repository proposals appear, shown but not applied.

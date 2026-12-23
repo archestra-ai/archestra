@@ -43,30 +43,33 @@ export async function syncDriveCatalog(params: {
 }
 
 /** The native runtime writes the session and call receipts in Postgres, outside PGlite. */
-export async function seedDriveRead(params: {
+export async function seedDriveCalls(params: {
   organizationId: string;
   userId: string;
   sessionId: string;
-  calls: Record<string, string>;
+  calls: Record<string, { tool: string; args: Record<string, unknown> }>;
 }) {
   const { organizationId, userId, sessionId } = params;
   const root = openappaActor(sessionId);
   const scope = { organizationId, sessionId, callerId: `user:${userId}`, root };
-  await db.insert(schema.openappaSessionsTable).values({
-    ...scope,
-    actor: root,
-    startDecision: { decision: "ack", protocol: 1 },
-  });
+  await db
+    .insert(schema.openappaSessionsTable)
+    .values({
+      ...scope,
+      actor: root,
+      startDecision: { decision: "ack", protocol: 1 },
+    })
+    .onConflictDoNothing();
   await db.insert(schema.openappaOperationsTable).values(
-    Object.entries(params.calls).map(([callId, fileId]) => ({
+    Object.entries(params.calls).map(([callId, { tool, args }]) => ({
       ...scope,
       operationId: `call:${callId}`,
       status: "complete" as const,
       input: {
         semantic: {
           event: "tool_call",
-          tool: "drive_prod__read_file_content",
-          arguments: { fileId },
+          tool: `drive_prod__${tool}`,
+          arguments: args,
         },
       },
       decision: { decision: "allow_call" },
@@ -74,7 +77,7 @@ export async function seedDriveRead(params: {
   );
 }
 
-// === tools/list: only reads expose arguments to the battery ===
+// === tools/list: the tools the battery opens list their arguments ===
 
 const text = { type: "string" };
 const flag = { type: "boolean" };
@@ -115,13 +118,55 @@ const SCHEMAS = {
       includeRichMetadata: flag,
     },
   },
-  copy_file: {},
-  create_file: {},
+  copy_file: {
+    required: ["fileId"],
+    properties: {
+      fileId: text,
+      parentId: text,
+      pregeneratedId: text,
+      title: text,
+    },
+  },
+  create_file: {
+    required: ["title"],
+    properties: {
+      addAppProperties: { type: "array" },
+      base64Content: text,
+      contentMimeType: text,
+      disableConversionToGoogleType: flag,
+      inheritedPermissionsDisabled: flag,
+      parentId: text,
+      textContent: text,
+      title: text,
+    },
+  },
   share_file: {},
   trash_file: {},
-  update_file: {},
+  update_file: {
+    required: ["fileId"],
+    properties: {
+      description: text,
+      // Google lists no type for this one.
+      downloadRestriction: {},
+      etag: text,
+      fileId: text,
+      parentId: text,
+      starred: flag,
+      title: text,
+      writersCanShare: flag,
+    },
+  },
   add_comment_reply: {},
   request_access: {},
   resolve_comment_thread: {},
-  upload_file_revision: {},
+  upload_file_revision: {
+    required: ["fileId"],
+    properties: {
+      base64Content: text,
+      contentMimeType: text,
+      etag: text,
+      fileId: text,
+      textContent: text,
+    },
+  },
 };

@@ -36,7 +36,7 @@ runs:
         fi
     - name: Log in to dhi.io
       if: ${{ steps.check.outputs.needed == 'true' }}
-      uses: $/.github/actions/docker-login
+      uses: archestra-ai/.github/actions/docker-login@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
       with:
         registry: dhi.io
         username: archestra

@@ -33,7 +33,11 @@ import {
   updateScheduleTrigger,
 } from "@/services/schedule-trigger-management";
 import { readRunTranscript } from "@/services/scheduled-run-conversation";
-import type { ScheduleTrigger, ScheduleTriggerRun } from "@/types";
+import {
+  LabelWithDetailsSchema,
+  type ScheduleTrigger,
+  type ScheduleTriggerRun,
+} from "@/types";
 import {
   ApiError,
   ScheduleRunBlockerSchema,
@@ -44,10 +48,11 @@ import {
   UpdateScheduleTriggerBodySchema,
 } from "@/types/schedule-trigger-input";
 import {
-  catchError,
+  apiErrorOr,
   defineArchestraTool,
   defineArchestraTools,
   errorResult,
+  requireUserContext,
   structuredSuccessResult,
 } from "./helpers";
 import type { ArchestraContext } from "./types";
@@ -102,6 +107,9 @@ const ScheduleTriggerSummarySchema = z.object({
   actor_user_id: z.string().describe("The user the scheduled run executes as."),
   actor_name: z.string().nullable().describe("Display name of that user."),
   created_at: z.string().describe("ISO 8601 creation timestamp."),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .describe("Key/value labels on the schedule."),
 });
 
 const ListScheduleTriggersOutputSchema = z.object({
@@ -252,6 +260,10 @@ const ScheduleFieldsSchema = z.object({
     .boolean()
     .optional()
     .describe("Whether the schedule is enabled. Defaults to true on creation."),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .optional()
+    .describe("Key/value labels. Given, they replace the schedule's labels."),
 });
 
 const registry = defineArchestraTools([
@@ -305,6 +317,7 @@ const registry = defineArchestraTools([
                   messageTemplate: args.message_template,
                   enabled: args.enabled ?? true,
                   serviceAccountId: args.service_account_id,
+                  labels: args.labels,
                 },
               })
             : {
@@ -792,36 +805,6 @@ export const tools = registry.tools;
 
 // === Internal helpers ===
 
-/**
- * Every schedule read is scoped to the acting user (the trigger's actor, a
- * project member, or a scheduled-task admin), so there is no meaningful
- * organization-only answer for an application credential.
- */
-function requireUserContext(
-  context: ArchestraContext,
-):
-  | { userId: string; organizationId: string }
-  | { error: ReturnType<typeof errorResult> } {
-  if (!context.userId || !context.organizationId) {
-    return {
-      error: errorResult(
-        "This tool requires an authenticated user context. Call it with a user token.",
-      ),
-    };
-  }
-  return { userId: context.userId, organizationId: context.organizationId };
-}
-
-/** Surfaces the actionable 403/404 verbatim; anything else stays generic. */
-function apiErrorOr(error: unknown, action: string) {
-  if (error instanceof z.ZodError)
-    return errorResult(error.issues.map((issue) => issue.message).join("; "));
-  if (error instanceof ApiError) {
-    return errorResult(error.message);
-  }
-  return catchError(error, action);
-}
-
 async function setEnabled(params: {
   args: { schedule_trigger_id: string };
   context: ArchestraContext;
@@ -867,6 +850,7 @@ function toTriggerSummary(trigger: ScheduleTrigger) {
     actor_user_id: trigger.actorUserId,
     actor_name: trigger.actor?.name ?? null,
     created_at: trigger.createdAt.toISOString(),
+    labels: trigger.labels ?? [],
   };
 }
 
@@ -1071,6 +1055,7 @@ function toScheduleBody(
       timezone: args.timezone,
       messageTemplate: args.message_template,
       enabled: args.enabled,
+      labels: args.labels,
     }).filter(([, value]) => value !== undefined),
   );
 }

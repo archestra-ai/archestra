@@ -2,7 +2,7 @@
 //! OpenAPPA checkout, and the ones an organization uploads, both read through the
 //! same package validation the marketplace applies.
 use crate::policy::{policy_entries, routed_annotators};
-use appa_package::{BatteryTarget, Role, bundled_batteries, validate_package};
+use appa_package::{BatteryTarget, Package, Role, bundled_batteries, validate_package};
 use appa_runtime_api::CanonicalTool;
 use std::{collections::BTreeSet, path::Component, sync::OnceLock};
 
@@ -131,10 +131,8 @@ pub(crate) enum PackageOrigin {
 /// the client built-ins Archestra derives as `host/archestra/<name>`.
 const HOST_ALIASED_BATTERIES: &[&str] = &["coding", "claude-code"];
 
-/// Validate a battery package from its files and read what the host needs from it.
-/// Runs the marketplace's own package validation on a scratch copy, so an uploaded
-/// package passes exactly the checks a bundled one passed.
-pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<BatteryInfo, String> {
+/// The package `files` make, checked as the marketplace checks one.
+pub(crate) fn validated(files: &[BatteryFile]) -> Result<Package, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     for file in files {
         let relative = std::path::Path::new(&file.path);
@@ -154,7 +152,22 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
         }
         std::fs::write(&target, &file.text).map_err(|error| error.to_string())?;
     }
-    let package = validate_package(dir.path()).map_err(|error| error.to_string())?;
+    validate_package(dir.path()).map_err(|error| {
+        // An error names the file by where the scratch copy is, which says nothing to a reader.
+        let scratch = dir.path().canonicalize().unwrap_or_default();
+        [scratch.as_path(), dir.path()]
+            .iter()
+            .fold(error.to_string(), |text, folder| {
+                text.replace(&format!("{}/", folder.display()), "")
+            })
+    })
+}
+
+/// Validate a battery package from its files and read what the host needs from it.
+/// Runs the marketplace's own package validation on a scratch copy, so an uploaded
+/// package passes exactly the checks a bundled one passed.
+pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<BatteryInfo, String> {
+    let package = validated(files)?;
     let Role::Battery(battery) = &package.role else {
         return Err(format!(
             "package {} is a plugin, not a battery",

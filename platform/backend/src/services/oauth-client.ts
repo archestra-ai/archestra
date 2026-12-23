@@ -20,6 +20,7 @@ import { z } from "zod";
 import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
 import {
+  AgentTeamModel,
   LlmProviderApiKeyModel,
   ManagedOauthClientModel,
   OauthClientLabelModel,
@@ -314,18 +315,37 @@ export async function validateLlmOauthClientConfig(params: {
   }
 }
 
+/**
+ * Checks a client's allowed gateways and agents. The list is an access grant:
+ * a client with no service account, and every user who signs in through an
+ * authorization_code client, reaches what it names. So each entry the caller
+ * adds needs the caller's own `use` on it. Entries already on the list stay,
+ * so an editor with fewer rights can still change the rest of the client.
+ */
 export async function validateGatewayConfig(params: {
   organizationId: string;
   userId: string;
   scopes: Array<"mcp" | "a2a" | "llm:proxy">;
   ids: string[];
+  currentIds?: string[];
 }) {
+  const current = new Set(params.currentIds ?? []);
   for (const id of params.ids) {
     const agent = await AgentModel.findById(id, params.userId, true);
     if (
       !agent ||
       agent.organizationId !== params.organizationId ||
       (agent.agentType !== "mcp_gateway" && agent.agentType !== "agent")
+    )
+      throw new ApiError(404, "Gateway or agent not found");
+    if (
+      !current.has(id) &&
+      !(await AgentTeamModel.userHasAgentAccess({
+        userId: params.userId,
+        agentId: id,
+        isAgentAdmin: false,
+        action: "use",
+      }))
     )
       throw new ApiError(404, "Gateway or agent not found");
     if (
@@ -463,6 +483,7 @@ export async function updateOauthClient(params: {
     userId,
     scopes: body.scopes,
     ids: body.allowedGatewayIds ?? existing.allowedGatewayIds,
+    currentIds: existing.allowedGatewayIds,
   });
   await validateLlmOauthClientConfig({
     organizationId,
@@ -495,6 +516,7 @@ export async function updateOauthClient(params: {
   });
   const serviceAccountId = await validateOauthServiceAccountBinding({
     ...body,
+    currentServiceAccountId: existing.serviceAccountId,
     organizationId,
     userId,
   });

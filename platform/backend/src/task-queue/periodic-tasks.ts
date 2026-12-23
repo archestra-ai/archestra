@@ -186,6 +186,13 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
     intervalSeconds: 600,
     payload: {},
   },
+  // Deletes webhook trigger deliveries older than 30 days. Daily: the table
+  // only grows by deliveries, and a late sweep only keeps history longer.
+  {
+    taskType: "webhook_trigger_delivery_cleanup",
+    intervalSeconds: 86400,
+    payload: {},
+  },
 ];
 
 export default PERIODIC_TASK_DEFINITIONS;

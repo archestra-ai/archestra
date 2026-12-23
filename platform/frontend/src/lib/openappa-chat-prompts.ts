@@ -61,6 +61,9 @@ const BATTERY_LAUNCH_PROMPTS: {
   /** The dialog's Attach to a server. */
   attachBattery: ({ battery, server }) =>
     `Attach the battery "${battery.name}" to ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: point its namespaces at the server's tools in \`[aliases.mcp]\`, and add its entry to \`include\` if it is not there.`,
+  /** After an attach the page saved itself: nothing checks the server yet. */
+  validateBattery: ({ battery, server }) =>
+    `Write, save and run a validation of what the battery "${battery.name}" decides for ${describeOpenAppaPolicyTarget("mcp_server", server.name)}. The battery is already attached.`,
   /** A server's Detach in the dialog. */
   detachBattery: ({ battery, server }) =>
     `Detach the battery "${battery.name}" from ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: remove the server from its namespaces in \`[aliases.mcp]\`. If no server is left, take its entry out of \`include\` too.`,
@@ -88,6 +91,7 @@ export type OpenAppaBatteryChange =
   | ({ promptKey: "includeBattery" } & BatteryChangeOf)
   | ({ promptKey: "removeBattery" } & BatteryChangeOf)
   | ({ promptKey: "attachBattery" } & ServerChangeOf)
+  | ({ promptKey: "validateBattery" } & ServerChangeOf)
   | ({ promptKey: "detachBattery" } & ServerChangeOf)
   | ({ promptKey: "removeCredentialLine" } & BatteryChangeOf & {
         /** The credential variable a `[credentials]` line sets. */

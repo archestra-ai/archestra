@@ -93,7 +93,7 @@ jobs:
           fetch-depth: 1
 
       - name: Log in to Docker Hardened Images
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: dhi.io
           username: archestra

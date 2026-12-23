@@ -82,7 +82,7 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Values: an origin, for example `https://archestra.example.com`
   - Set it in production. Users who open the app on a LAN IP need that URL here, for example `http://192.168.1.5:3000`.
 
-- **`ARCHESTRA_PUBLIC_ENDPOINTS_PORT`** - Extra port that serves only the endpoints meant for the Internet: the Microsoft Teams webhook (`/api/webhooks/chatops/ms-teams`).
+- **`ARCHESTRA_PUBLIC_ENDPOINTS_PORT`** - Extra port that serves only the endpoints meant for the Internet: the Microsoft Teams webhook (`/api/webhooks/chatops/ms-teams`), the image links in its messages (`/api/webhooks/chatops/ms-teams/images/`), [incoming email](/docs/agents/triggers-and-channels/email) (`/api/webhooks/incoming-email`) and [webhook triggers](/docs/agents/triggers-and-channels/webhook-triggers) (`/api/webhooks/triggers/`).
   - Default: unset (no extra port)
   - Values: `1`–`65535`. Any other value disables the extra port and logs a warning.
   - The main API port keeps serving these endpoints. In Helm, set `archestra.publicEndpointsPort`, which also exposes the port on the Service.

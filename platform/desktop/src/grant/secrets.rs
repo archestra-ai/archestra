@@ -763,7 +763,7 @@ mod tests {
         // in every keychain of the list.
         assert!(keychain.ends_with("/test.keychain-db"), "{keychain}");
         assert_eq!(keychains(&["default-keychain"]), [keychain]);
-        // The list ends with those of the computer: the system's, and any that
+        // The list also has those of the computer: the system's, and any that
         // device management or a smart card adds.
         let mut of_the_computer = keychains(&["list-keychains", "-d", "common"]);
         of_the_computer.extend(keychains(&["list-keychains", "-d", "dynamic"]));

@@ -36,6 +36,21 @@ type AutoFixtures = {
 };
 
 export const test = base.extend<Fixtures & AutoFixtures>({
+  // Keep the old pages open where a redesigned one exists under /next: an
+  // old URL otherwise redirects there (`src/lib/next-pages.ts`), and the
+  // specs are written against the old pages, as the e2e suite's are.
+  context: async ({ context }, use) => {
+    await context.addInitScript(() => {
+      try {
+        window.localStorage.setItem("archestra-old-pages", "1");
+      } catch {
+        // Storage can be unavailable (opaque origins); the page then
+        // redirects to /next and the spec fails where it looks for the old
+        // page.
+      }
+    });
+    await use(context);
+  },
   agentsPage: async ({ page }, use) => {
     await use(new AgentsPage(page));
   },

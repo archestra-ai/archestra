@@ -1111,8 +1111,9 @@ archestra:
         maxSurge: "25%"
 
   # Optional dedicated listener that aliases the publicly-exposable endpoints
-  # — currently the MS Teams incoming webhook (/api/webhooks/chatops/ms-teams)
-  # — on their own port, so a firewall / load balancer can expose only these
+  # — the MS Teams incoming webhook and the image links in its messages
+  # (/api/webhooks/chatops/ms-teams), and webhook triggers
+  # (/api/webhooks/triggers/) — on their own port, so a firewall / load balancer can expose only these
   # endpoints without exposing the whole API.
   # The main port (3000) keeps serving them either way.
   # Setting the port injects ARCHESTRA_PUBLIC_ENDPOINTS_PORT into the backend

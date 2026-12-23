@@ -39,7 +39,7 @@ Archestra's web app and APIs can stay on your private network. A few integration
 Expose them in one of these ways:
 
 - **Webhook host:** give a separate public host an ingress that routes only `/api/webhooks` to port 3000. Set [`ARCHESTRA_CHATOPS_WEBHOOK_BASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_WEBHOOK_BASE_URL) to it, so new Slack apps and the Jira **Webhook URL** use that host. For Outlook, use the same host in [`ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL`](/docs/admin/deployment/configuration#ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL).
-- **Teams port:** [`ARCHESTRA_PUBLIC_ENDPOINTS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PUBLIC_ENDPOINTS_PORT) serves only the Teams endpoint and webhook trigger URLs on a port of its own. In Helm, set `archestra.publicEndpointsPort`, which also adds the port to the Service.
+- **Teams port:** [`ARCHESTRA_PUBLIC_ENDPOINTS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PUBLIC_ENDPOINTS_PORT) serves only the Teams endpoint, the image links in its messages and webhook trigger URLs on a port of its own. In Helm, set `archestra.publicEndpointsPort`, which also adds the port to the Service.
 - **Local instance:** set [`ARCHESTRA_NGROK_AUTH_TOKEN`](/docs/admin/deployment/configuration#ARCHESTRA_NGROK_AUTH_TOKEN) to open an ngrok tunnel on startup. The tunnel exposes the whole backend API, so use it only for development. For Teams, also set [`ARCHESTRA_NGROK_DOMAIN`](/docs/admin/deployment/configuration#ARCHESTRA_NGROK_DOMAIN): the endpoint registered in Azure breaks when the domain changes.
 
 ## Streaming Timeouts

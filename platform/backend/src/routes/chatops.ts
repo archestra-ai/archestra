@@ -846,7 +846,9 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
  * image from a URL and cannot take its bytes. Public: the signed token names
  * the one file it serves, its owner and an expiry.
  */
-const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (fastify) => {
+export const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (
+  fastify,
+) => {
   fastify.get(
     `${MS_TEAMS_GENERATED_IMAGE_PATH}/:token`,
     {

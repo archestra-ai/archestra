@@ -571,15 +571,14 @@ class OpenAppaBatteriesService {
   }
 
   /**
-   * The MCP server each battery that reads a person's own key is attached to:
-   * the one their connection to it is read from. A battery on several servers
-   * names none.
+   * The MCP servers each battery that reads a person's own key is attached to:
+   * the ones their connections are read from.
    */
   async personalCatalogs(params: {
     organizationId: string;
     resolution: PolicyResolution;
     deployed: DeployedEntries;
-  }): Promise<Map<string, string>> {
+  }): Promise<Map<string, string[]>> {
     const { organizationId, resolution, deployed } = params;
     const targetsOf = new Map(
       resolution.entries.flatMap((entry) =>
@@ -603,14 +602,14 @@ class OpenAppaBatteriesService {
       catalogIds: [],
     });
     return new Map(
-      [...targetsOf].flatMap(([name, targets]) => {
-        const [catalogId, ...others] = new Set(
-          targets.flatMap((target) => [...(byPrefix.get(target) ?? [])]),
-        );
-        return catalogId && others.length === 0
-          ? [[name, catalogId] as const]
-          : [];
-      }),
+      [...targetsOf].map(([name, targets]) => [
+        name,
+        [
+          ...new Set(
+            targets.flatMap((target) => [...(byPrefix.get(target) ?? [])]),
+          ),
+        ],
+      ]),
     );
   }
 
@@ -786,7 +785,6 @@ class OpenAppaBatteriesService {
           catalogId: catalog.id,
         });
         assertAttachable({ catalog: catalog.name, readiness });
-        await this.assertOnlyServer({ organizationId, battery, catalog });
         return [
           ...include,
           ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
@@ -1131,7 +1129,6 @@ class OpenAppaBatteriesService {
     let edits: PolicyEditInput[];
     if (change === "attach") {
       assertAttachable({ catalog: catalog.name, readiness });
-      await this.assertOnlyServer({ organizationId, battery, catalog });
       const entry = included?.entry ?? bundledEntry(batteryName);
       edits = [
         ...(included ? [] : [{ kind: "addInclude" as const, entry }]),
@@ -2199,32 +2196,6 @@ class OpenAppaBatteriesService {
       : this.requireCatalog({ organizationId, catalogId });
   }
 
-  /**
-   * A battery that reads each person's own key finds it in their connection to
-   * the one server it is attached to, so a second server would stop its checks.
-   */
-  private async assertOnlyServer(params: {
-    organizationId: string;
-    battery: NativeBatteryPackage | null;
-    catalog: { id: string; name: string };
-  }): Promise<void> {
-    const { organizationId, battery, catalog } = params;
-    if (!battery?.multiUser?.principalCredentials.length) return;
-    const installs = await OpenAppaBatteryInstallModel.list(organizationId);
-    if (
-      installs.some(
-        (install) =>
-          install.batteryName === battery.name &&
-          install.catalogId !== null &&
-          install.catalogId !== catalog.id,
-      )
-    )
-      throw new ApiError(
-        409,
-        `${battery.name} uses each person's own connection, so it works with one MCP server only. Detach it from the other server before you attach it to ${catalog.name}.`,
-      );
-  }
-
   /** The alias edits that attach or detach one catalog from an included battery. */
   private async catalogBindingEdits(params: {
     organizationId: string;
@@ -2244,7 +2215,6 @@ class OpenAppaBatteriesService {
     switch (params.enabled) {
       case true:
         assertAttachable({ catalog: catalog.name, readiness });
-        await this.assertOnlyServer({ organizationId, battery, catalog });
         return bindEdits({ resolution, namespaces, targets });
       case false: {
         const unbind = unbindEdits({

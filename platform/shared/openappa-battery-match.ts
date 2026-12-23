@@ -9,7 +9,13 @@ type BatteryMatchCatalog = {
 
 type BatteryMatch = { battery: string; evidence: BatteryMatchEvidence };
 
-export const GOOGLE_DRIVE_MCP_URL = "https://drivemcp.googleapis.com/mcp/v1";
+/** Google's MCP servers whose tools the `google-workspace` battery checks. */
+const GOOGLE_WORKSPACE_MCP_URLS: ReadonlySet<string> = new Set([
+  "https://drivemcp.googleapis.com/mcp/v1",
+  "https://docsmcp.googleapis.com/mcp/v1",
+  "https://sheetsmcp.googleapis.com/mcp/v1",
+  "https://slidesmcp.googleapis.com/mcp/v1",
+]);
 
 /**
  * The batteries a catalog entry stands for, strongest evidence first: a known
@@ -20,9 +26,10 @@ export function matchBatteries(
   catalog: BatteryMatchCatalog,
   available: ReadonlySet<string>,
 ): BatteryMatch[] {
-  // Only Google's Drive endpoint implements these tool and account contracts.
+  // Only Google's own endpoints implement these tool and account contracts.
   if (
-    catalog.serverUrl === GOOGLE_DRIVE_MCP_URL &&
+    catalog.serverUrl &&
+    GOOGLE_WORKSPACE_MCP_URLS.has(catalog.serverUrl) &&
     available.has("google-workspace")
   )
     return [{ battery: "google-workspace", evidence: "host" }];

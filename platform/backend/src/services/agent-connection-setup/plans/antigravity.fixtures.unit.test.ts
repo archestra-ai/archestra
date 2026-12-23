@@ -45,6 +45,24 @@ const FIXTURES: Record<string, { ctx: SetupScriptContext; grant: boolean }> = {
     grant: true,
   },
   "no-grant-macos": { ctx: BASE, grant: false },
+  "proxy-macos": {
+    ctx: {
+      ...BASE,
+      proxy: {
+        authMode: "virtual-key",
+        provider: "gemini",
+        providerLabel: "Gemini",
+        baseUrl: `${ORIGIN}/v1`,
+        url: `${ORIGIN}/v1/gemini`,
+        proxyName: "default_proxy",
+        virtualKey: "arch_fixture_virtual_key",
+        virtualKeyName: "Antigravity",
+        passthroughVirtualKey: null,
+        model: null,
+      },
+    },
+    grant: true,
+  },
 };
 
 describe("Antigravity plan fixtures for the archestra program", () => {

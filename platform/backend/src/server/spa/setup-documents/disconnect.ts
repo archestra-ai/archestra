@@ -452,6 +452,8 @@ function antigravityInstructions(
   mcp-gateway and ${origin}. Its key is the gateway's name, SERVER_NAME below.
 - Allow rules in ~/.gemini/antigravity-cli/settings.json: the entries of permissions.allow
   that start with mcp(SERVER_NAME/.
+- LLM proxy in ~/.gemini/config/config.json: the gateway entry, only when its url starts
+  with ${origin}. It holds a key: never print it.
 - Skills plugin: a folder in ~/.gemini/config/plugins/ that the program made. The files
   ~/.archestra/connect/antigravity/*.json name each such folder and the files in it.
 
@@ -460,6 +462,8 @@ user's own MCP servers, plugins and skills. Leave them as they are.`,
     remove: `${program ? `${program.remove}\n\n` : ""}### Otherwise, by hand
 
 - Remove the allow rules and the MCP server found above, and keep the user's own entries.
+- Remove that gateway entry, and keep the rest of the file. Antigravity then asks the user
+  to sign in to Google again.
 - In the plugin's folder, delete only the files that the program's file names. Delete the
   folder if it is then empty, and that file of the program last. If no file of the program
   names the folder, do not delete it: tell the user its path and that it may hold skills

@@ -65,7 +65,7 @@
     "signIn": null,
     "launch": null,
     "notes": [
-      "If Antigravity is open, quit it and open it again to load the tools."
+      "If Antigravity is open, quit it and open it again to use the new setup."
     ]
   },
   "revokeToken": "archestra_cst_fixture_revoke_token"

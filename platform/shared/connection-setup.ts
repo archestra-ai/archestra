@@ -212,8 +212,8 @@ export const INSTALLER_CLIENT_KEY_PROVIDERS: Record<
   "grok-build": ["xai", "openai", "anthropic"],
   "claude-code": ["anthropic", "bedrock"],
   "claude-desktop": ["anthropic"],
-  // Antigravity sends its model requests to its own service only.
-  antigravity: [],
+  // Its gateway setting speaks the Gemini API.
+  antigravity: ["gemini"],
   cursor: MODEL_ROUTER_SUPPORTED_PROVIDERS,
   codex: ["openai"],
   chatgpt: ["openai"],

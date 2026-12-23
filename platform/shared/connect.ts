@@ -1069,6 +1069,7 @@ export const CONNECT_APP_FOOTPRINT: Partial<
   ],
   antigravity: [
     footprint("home", ".gemini/config/mcp_config.json", antigravityRereads()),
+    footprint("home", ".gemini/config/config.json", antigravityRereads()),
     footprint(
       "home",
       ".gemini/antigravity-cli/settings.json",

@@ -30,9 +30,7 @@ import {
   asInstallerClientId,
   ClientKeys,
   type ClientProviderKeys,
-  NO_KEYS_LABEL,
   ownKeysLabel,
-  takesProviderKeys,
 } from "@/app/settings/connection/_parts/available-agents-list";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
@@ -195,9 +193,7 @@ export function ConnectAgentsList({
                     )
                   }
                   onOpen={
-                    installerId && takesProviderKeys(installerId)
-                      ? () => setOpenId(installerId)
-                      : undefined
+                    installerId ? () => setOpenId(installerId) : undefined
                   }
                   onMove={(direction) => move(index, index + direction)}
                   onRemove={() => remove(client.id)}
@@ -318,10 +314,6 @@ function KeysChip({
   includeFutureProviders: boolean;
 }) {
   const catalog = useModelProviderCatalog();
-  if (!takesProviderKeys(clientId))
-    return (
-      <span className="text-xs text-muted-foreground">{NO_KEYS_LABEL}</span>
-    );
   if (includeFutureProviders)
     return <Chip tone="muted">Current and future providers</Chip>;
   if (mapped.length === 0)

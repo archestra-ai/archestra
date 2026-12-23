@@ -922,9 +922,10 @@ describe("POST /api/connection-setups", () => {
         },
       });
 
+    // It can send only a key of Archestra's to its gateway.
     const routed = await create({ llmProxyId: proxy.id, provider: "gemini" });
     expect(routed.statusCode, routed.body).toBe(400);
-    expect(routed.json().error.message).toContain("not supported");
+    expect(routed.json().error.message).toContain("virtual key only");
 
     const created = await create({});
     expect(created.statusCode, created.body).toBe(200);

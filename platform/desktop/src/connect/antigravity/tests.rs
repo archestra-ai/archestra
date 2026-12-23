@@ -80,7 +80,11 @@ impl Run {
 
     /// The plan of the backend, with the marketplace on disk.
     fn plan(&self) -> Plan {
-        let mut plan = fixture("all-macos");
+        self.plan_of("all-macos")
+    }
+
+    fn plan_of(&self, name: &str) -> Plan {
+        let mut plan = fixture(name);
         for step in &mut plan.steps {
             if let Action::AntigravityPlugin(plugin) = &mut step.action {
                 plugin.clone_url = self.url();
@@ -205,6 +209,7 @@ fn every_plan_of_the_backend_is_one_that_the_program_takes() {
         "all-windows",
         "mcp-only-linux",
         "no-grant-macos",
+        "proxy-macos",
     ] {
         assert_eq!(fixture(name).client_id, CLIENT_ID, "{name}");
     }
@@ -465,6 +470,58 @@ fn the_parts_come_off_alone_and_leave_no_empty_folder() {
 
     run.disconnect_part(Part::Skills);
     assert_eq!(run.tree(), before);
+}
+
+/// Antigravity writes its own settings beside the gateway, and in another
+/// order. A disconnect takes only the gateway, and a gateway that the person
+/// had comes back.
+#[test]
+fn the_gateway_for_the_models_goes_in_and_out_beside_the_settings_of_antigravity() {
+    const SETTINGS: &str = ".gemini/config/config.json";
+    let own = json!({ "enabled": false, "url": "https://own.example.com" });
+    for before in [json!({}), json!({ "gateway": own })] {
+        let run = Run::new();
+        run.write(SETTINGS, &before.to_string());
+
+        run.connect_with(&run.plan_of("proxy-macos"), Hooks::default())
+            .expect("connect");
+
+        let mut settings: Value =
+            serde_json::from_str(&run.read(SETTINGS).expect("settings")).expect("json");
+        assert_eq!(
+            settings["gateway"],
+            json!({
+                "enabled": true,
+                "url": "https://archestra.example.com/v1/gemini",
+                "apiKey": "arch_fixture_virtual_key",
+                "wireProtocol": "genai",
+                "customHeaders": { "X-Archestra-Agent-Id": "antigravity" },
+            })
+        );
+        settings["plugins"] = json!({ "acme-skills": true });
+        run.write(SETTINGS, &settings.to_string());
+
+        run.disconnect_part(crate::connect::plan::Part::Proxy);
+
+        let after: Value =
+            serde_json::from_str(&run.read(SETTINGS).expect("settings")).expect("json");
+        let mut expected = before.clone();
+        expected["plugins"] = json!({ "acme-skills": true });
+        assert_eq!(after, expected);
+        assert!(run.read(CONFIG).is_some(), "the tools stay");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_with_the_key_for_the_models_is_the_users_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let run = Run::new();
+    run.connect_with(&run.plan_of("proxy-macos"), Hooks::default())
+        .expect("connect");
+    let file = place(run.home.path(), ".gemini/config/config.json");
+    let mode = std::fs::metadata(file).expect("file").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 fn skills_step(plan: &Plan) -> usize {

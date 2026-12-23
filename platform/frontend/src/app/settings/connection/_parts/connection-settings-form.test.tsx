@@ -437,13 +437,11 @@ describe("ConnectionSettingsForm", () => {
     expect(
       screen.queryByRole("button", { name: "Amp provider keys" }),
     ).not.toBeInTheDocument();
-    // Set up by the program, with no model keys to pick.
+
+    // Without a key, Antigravity stays on each person's Google plan.
     expect(
-      within(row("Antigravity")).getByText("No keys needed"),
+      within(row("Antigravity")).getByText("Users' own plans"),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Antigravity provider keys" }),
-    ).not.toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Cursor provider keys" }),

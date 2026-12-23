@@ -86014,7 +86014,7 @@ export type GetLlmProxyLogSessionsData = {
         /**
          * Filter by client app (queries external_agent_id; e.g. claude)
          */
-        client?: 'claude' | 'claude-code' | 'claude-desktop' | 'codex' | 'chatgpt' | 'copilot-cli' | 'cursor' | 'opencode' | 'kilo' | 'pi' | 'kimi-code';
+        client?: 'claude' | 'claude-code' | 'claude-desktop' | 'codex' | 'chatgpt' | 'copilot-cli' | 'cursor' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'antigravity';
         /**
          * Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID.
          */
@@ -161796,7 +161796,7 @@ export type GetToolsWithAssignmentsData = {
         /**
          * Only tools observed from this client app family (e.g. claude, codex)
          */
-        observedByClient?: 'claude' | 'claude-code' | 'claude-desktop' | 'codex' | 'chatgpt' | 'copilot-cli' | 'cursor' | 'opencode' | 'kilo' | 'pi' | 'kimi-code';
+        observedByClient?: 'claude' | 'claude-code' | 'claude-desktop' | 'codex' | 'chatgpt' | 'copilot-cli' | 'cursor' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'antigravity';
         /**
          * Hide built-in Archestra tools
          */

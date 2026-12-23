@@ -4,14 +4,14 @@ import {
   ConnectPlanSchema,
 } from "@archestra/shared/connect";
 import { describe, expect, test } from "vitest";
-import type { SetupScriptContext } from "../types";
+import type { SetupScriptContext, SetupScriptProxySection } from "../types";
 import { buildAntigravityPlan } from "./antigravity";
 
 const ORIGIN = "https://archestra.example.com";
 const SECRET = "archestra_skc_secret";
 
 describe("buildAntigravityPlan", () => {
-  test("keeps every credential out of the files: only the skills step has one", () => {
+  test("keeps every credential out of the files without a key for the models: only the skills step has one", () => {
     const { steps, revokeToken: _, ...rest } = plan(context());
     const others = steps.filter((step) => step.type !== "antigravityPlugin");
     expect(JSON.stringify([others, rest])).not.toContain(SECRET);
@@ -41,40 +41,53 @@ describe("buildAntigravityPlan", () => {
     }
   });
 
-  test("never routes models, also when a setup names an LLM proxy", () => {
+  test("leaves the models on the person's own plan without a virtual key", () => {
     const built = plan(
-      context({
-        proxy: {
-          authMode: "provider-key",
-          provider: "gemini",
-          providerLabel: "Gemini",
-          baseUrl: `${ORIGIN}/v1`,
-          url: `${ORIGIN}/v1/gemini/profile`,
-          proxyName: "default_proxy",
-          virtualKey: null,
-          virtualKeyName: null,
-          passthroughVirtualKey: "arch_key",
-          model: null,
-        },
-      }),
+      context({ proxy: proxy({ passthroughVirtualKey: "arch_key" }) }),
     );
     expect(built.steps.some((s) => s.part === "proxy")).toBe(false);
     expect(JSON.stringify(built)).not.toContain("arch_key");
     expect(built.ending.parts.map((p) => p.name)).not.toContain("LLM proxy");
   });
 
+  test.each([
+    ["https://archestra.example.com", true],
+    ["http://localhost:9000", true],
+    ["http://127.0.0.1:9000", true],
+    // Antigravity fails to start its models with such an address.
+    ["http://archestra.example.com", false],
+    ["http://127.0.0.1.example.com", false],
+  ])("routes the models through %s: %s", (origin, routed) => {
+    const built = plan(
+      context({
+        proxy: proxy({
+          virtualKey: "arch_virtual",
+          url: `${origin}/v1/gemini`,
+        }),
+      }),
+    );
+    expect(built.steps.some((s) => s.type === "jsonSet")).toBe(routed);
+    expect(JSON.stringify(built).includes("arch_virtual")).toBe(routed);
+    expect(built.ending.parts.some((p) => p.name === "LLM proxy")).toBe(routed);
+    expect(
+      built.steps.filter((s) => s.part === "proxy").length,
+    ).toBeGreaterThan(0);
+  });
+
   test("changes only paths that the connect manifest announces", () => {
     const announced = (CONNECT_APP_FOOTPRINT.antigravity ?? []).map(
       (entry) => entry.path.rel,
     );
-    const changed = plan(context()).steps.flatMap((step) =>
+    const changed = plan(
+      context({ proxy: proxy({ virtualKey: "arch_virtual" }) }),
+    ).steps.flatMap((step) =>
       "file" in step && step.file
         ? [step.file.rel]
         : "folder" in step
           ? [step.folder.rel]
           : [],
     );
-    expect(changed).toHaveLength(3);
+    expect(changed).toHaveLength(4);
     for (const rel of changed) {
       expect(
         announced.some((path) => rel === path || rel.startsWith(`${path}/`)),
@@ -106,6 +119,24 @@ function context(
       hasSkills: true,
       pluginNames: [],
     },
+    ...overrides,
+  };
+}
+
+function proxy(
+  overrides: Partial<SetupScriptProxySection>,
+): SetupScriptProxySection {
+  return {
+    authMode: "provider-key",
+    provider: "gemini",
+    providerLabel: "Gemini",
+    baseUrl: `${ORIGIN}/v1`,
+    url: `${ORIGIN}/v1/gemini`,
+    proxyName: "default_proxy",
+    virtualKey: null,
+    virtualKeyName: null,
+    passthroughVirtualKey: null,
+    model: null,
     ...overrides,
   };
 }

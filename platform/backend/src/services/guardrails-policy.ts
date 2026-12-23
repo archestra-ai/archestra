@@ -29,6 +29,7 @@ import {
   formatHostClientSubagentToolRules,
 } from "@/openappa/host-tool-rules";
 import { withoutRepositoryIncludes } from "@/openappa/policy-text";
+import type { RepositoryBatteries } from "@/openappa/repository-batteries";
 import {
   classifyRuleTarget,
   type RuleTarget,
@@ -53,16 +54,19 @@ async function resolveBoth(params: {
   organizationId: string;
   content: string;
   previous: string;
+  repositoryBatteries?: RepositoryBatteries;
 }): Promise<{ submitted: PolicyResolution; previous: PolicyResolution }> {
-  const { organizationId } = params;
+  const { organizationId, repositoryBatteries } = params;
   const [submitted, previous] = await Promise.all([
     openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.content,
+      repositoryBatteries,
     }),
     openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.previous,
+      repositoryBatteries,
     }),
   ]);
   return { submitted: submitted.resolution, previous: previous.resolution };
@@ -102,6 +106,7 @@ async function deploymentRefusal(params: {
   organizationId: string;
   content: string;
   previous: string;
+  repositoryBatteries: RepositoryBatteries;
 }): Promise<{
   errors: string[];
   warnings: string[];
@@ -111,10 +116,11 @@ async function deploymentRefusal(params: {
    */
   composed: () => Promise<string | null>;
 }> {
-  const { organizationId, content, previous } = params;
+  const { organizationId, content, previous, repositoryBatteries } = params;
   const submitted = await openappaBatteriesService.composeInDeployment({
     organizationId,
     content,
+    repositoryBatteries,
   });
   const composed = async () => submitted.composed;
   if (submitted.refusal.length === 0)
@@ -126,6 +132,7 @@ async function deploymentRefusal(params: {
           await openappaBatteriesService.composeInDeployment({
             organizationId,
             content: previous,
+            repositoryBatteries,
           })
         ).refusal,
   );
@@ -234,6 +241,8 @@ export const guardrailsPolicyService = {
       resolved?: { submitted: PolicyResolution; previous: PolicyResolution };
       /** Repository files the text includes, read from elsewhere than the accepted commit. */
       files?: ReadonlyMap<string, string>;
+      /** Repository batteries `text` and `previous` spell by hash, read from a commit. */
+      repositoryBatteries?: RepositoryBatteries;
       /** False skips the lines' fallback warnings, for a caller that reads only errors. */
       lineWarnings?: false;
     },
@@ -260,9 +269,19 @@ export const guardrailsPolicyService = {
       folded.errors.length > 0
         ? withoutRepositoryIncludes(written)
         : folded.content;
+    const repositoryBatteries = new Map([
+      ...(params.repositoryBatteries ?? []),
+      ...folded.batteries,
+      ...submitted.batteries,
+    ]);
     const resolved =
       params.resolved ??
-      (await resolveBoth({ organizationId, content, previous }));
+      (await resolveBoth({
+        organizationId,
+        content,
+        previous,
+        repositoryBatteries,
+      }));
     const resolution = resolved.submitted;
     const errors = [
       ...resolution.errors,
@@ -293,6 +312,7 @@ export const guardrailsPolicyService = {
           organizationId,
           content,
           previous,
+          repositoryBatteries,
         });
         errors.push(...deployed.errors);
         warnings.push(...deployed.warnings);

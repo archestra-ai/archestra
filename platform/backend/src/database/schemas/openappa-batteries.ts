@@ -21,7 +21,7 @@ import internalMcpCatalogTable from "./internal-mcp-catalog";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
-// A battery package an organization uploaded, content-addressed: a name may have several versions.
+// A battery package of an organization, content-addressed: a name may have several versions.
 export const openappaBatteryPackagesTable = pgTable(
   "openappa_battery_packages",
   {
@@ -33,6 +33,8 @@ export const openappaBatteryPackagesTable = pgTable(
     description: text().notNull(),
     contentHash: text("content_hash").notNull(),
     files: jsonb().$type<BatteryPackageFile[]>().notNull(),
+    /** Read from the policy repository's batteries/ folder, never uploaded: it is not offered to include. */
+    fromRepository: boolean("from_repository").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

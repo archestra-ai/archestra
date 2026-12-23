@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   BatteryPackage,
@@ -21,7 +21,7 @@ class OpenAppaBatteryPackageModel {
     );
   }
 
-  /** The newest stored version of every battery name the organization holds. */
+  /** The newest uploaded version of every battery name the organization holds. */
   static async listNewestPerName(
     organizationId: string,
   ): Promise<BatteryPackageSummary[]> {
@@ -29,13 +29,18 @@ class OpenAppaBatteryPackageModel {
       db
         .selectDistinctOn([table.name], summary)
         .from(table)
-        .where(eq(table.organizationId, organizationId))
+        .where(
+          and(
+            eq(table.organizationId, organizationId),
+            eq(table.fromRepository, false),
+          ),
+        )
         // Two versions can share a timestamp, so the id decides which is newest.
         .orderBy(asc(table.name), desc(table.createdAt), desc(table.id))
     );
   }
 
-  /** The stored versions of one battery name, newest first. */
+  /** The uploaded versions of one battery name, newest first. */
   static async listByName(params: {
     organizationId: string;
     name: string;
@@ -47,6 +52,7 @@ class OpenAppaBatteryPackageModel {
         and(
           eq(table.organizationId, params.organizationId),
           eq(table.name, params.name),
+          eq(table.fromRepository, false),
         ),
       )
       .orderBy(desc(table.createdAt), desc(table.id));
@@ -86,7 +92,7 @@ class OpenAppaBatteryPackageModel {
     return row ?? null;
   }
 
-  /** Store a version; the same bytes again answer the stored row untouched. */
+  /** Store an uploaded version; the same bytes again answer the stored row. */
   static async insert(params: {
     organizationId: string;
     name: string;
@@ -94,18 +100,60 @@ class OpenAppaBatteryPackageModel {
     contentHash: string;
     files: BatteryPackageFile[];
   }): Promise<BatteryPackage> {
-    const [inserted] = await db
+    const [stored] = await db
       .insert(table)
       .values(params)
-      .onConflictDoNothing({
+      .onConflictDoUpdate({
         target: [table.organizationId, table.contentHash],
+        // Bytes the policy repository also holds are an upload from now on.
+        set: { fromRepository: false },
       })
       .returning();
-    if (inserted) return inserted;
-    const existing = await OpenAppaBatteryPackageModel.findByHash(params);
-    if (!existing)
-      throw new Error("Battery package insert conflicted with no stored row");
-    return existing;
+    if (!stored) throw new Error("Battery package insert stored no row");
+    return stored;
+  }
+
+  /** Store the packages of the policy repository that are not stored yet. */
+  static async insertFromRepository(params: {
+    organizationId: string;
+    packages: Array<{
+      name: string;
+      description: string;
+      contentHash: string;
+      files: BatteryPackageFile[];
+    }>;
+  }): Promise<void> {
+    const { organizationId, packages } = params;
+    if (packages.length === 0) return;
+    const stored = await db
+      .select({ contentHash: table.contentHash })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, organizationId),
+          inArray(
+            table.contentHash,
+            packages.map(({ contentHash }) => contentHash),
+          ),
+        ),
+      );
+    const known = new Set(stored.map(({ contentHash }) => contentHash));
+    const missing = packages.filter(
+      ({ contentHash }) => !known.has(contentHash),
+    );
+    if (missing.length === 0) return;
+    await db
+      .insert(table)
+      .values(
+        missing.map((item) => ({
+          ...item,
+          organizationId,
+          fromRepository: true,
+        })),
+      )
+      .onConflictDoNothing({
+        target: [table.organizationId, table.contentHash],
+      });
   }
 
   static async delete(params: {

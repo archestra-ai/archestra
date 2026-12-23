@@ -109,8 +109,10 @@ crate-type = ["cdylib"]
 # (#1135), declared loopback and private hosts reached through the sandbox
 # proxy (#1129), and the call and its approval reason shown first (#1130).
 # The Google Workspace multi-user target and host-approved principal header, and
-# its writes checked against who can read their target (#1153). A person is asked
-# last, also after a program refused a call or gave no answer (#1152).
+# its reads and writes checked against who can open the file (#1153).
+# v0.51.0: validations that run a battery's own programs, and a person asked last,
+# also after a program refused a call or gave no answer (#1152). A review names the
+# arguments that its approval releases (#1156).
 appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "4885049c2cbb28d4c28b72397ae2f2c599434ce1", features = ["archestra"] }
 appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "4885049c2cbb28d4c28b72397ae2f2c599434ce1" }
 # The composed policy as the engine reads it, from which the host's approvers are

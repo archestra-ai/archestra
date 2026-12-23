@@ -130934,7 +130934,7 @@ export type GetOpenappaBatteriesResponses = {
     200: Array<{
         name: string;
         description: string;
-        source: 'bundled' | 'upload';
+        source: 'bundled' | 'upload' | 'repository';
         contentHash: string | null;
         namespaces: Array<string>;
         annotators: Array<string>;
@@ -131046,7 +131046,7 @@ export type GetOpenappaPolicyDeclarationsResponses = {
         batteries: Array<{
             entry: string;
             name: string;
-            source: 'bundled' | 'upload';
+            source: 'bundled' | 'upload' | 'repository';
             packageHash: string | null;
             status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
             scope: 'catalogs' | 'organization';
@@ -131607,7 +131607,7 @@ export type CreateOpenappaBatteryInstallResponses = {
     200: {
         entry: string;
         name: string;
-        source: 'bundled' | 'upload';
+        source: 'bundled' | 'upload' | 'repository';
         packageHash: string | null;
         status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
         scope: 'catalogs' | 'organization';
@@ -131904,7 +131904,7 @@ export type UpdateOpenappaBatteryInstallResponses = {
     200: {
         entry: string;
         name: string;
-        source: 'bundled' | 'upload';
+        source: 'bundled' | 'upload' | 'repository';
         packageHash: string | null;
         status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
         scope: 'catalogs' | 'organization';
@@ -132285,7 +132285,7 @@ export type SetOpenappaCredentialBindingResponses = {
         batteries: Array<{
             entry: string;
             name: string;
-            source: 'bundled' | 'upload';
+            source: 'bundled' | 'upload' | 'repository';
             packageHash: string | null;
             status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
             scope: 'catalogs' | 'organization';

@@ -26,9 +26,9 @@ export type DeployedBattery = {
 };
 
 /**
- * The target a battery deploys as: multi-user when it declares one that reads
- * a credential of its own, the deployment can run its helpers, and every
- * credential it reads is bound; otherwise its base alone.
+ * The target a battery deploys as: multi-user when it declares a policy for it,
+ * the deployment can run its helpers, and every credential it reads is bound;
+ * otherwise its base alone.
  */
 export function deployBattery(params: {
   battery: BatteryPackage;
@@ -39,8 +39,10 @@ export function deployBattery(params: {
   const multiUser = battery.multiUser;
   const deploysMultiUser =
     multiUser !== undefined &&
-    (sandboxEnabled || battery.name === WORKSPACE_BATTERY) &&
-    multiUser.targetCredentials.length > 0 &&
+    (sandboxEnabled ||
+      multiUser.externals.length === 0 ||
+      battery.name === WORKSPACE_BATTERY) &&
+    multiUser.policy !== battery.base &&
     multiUser.credentials.every(isBound);
   return deployedFromRow(battery, deploysMultiUser ? "multi-user" : null);
 }

@@ -1,6 +1,7 @@
 import type { SupportedProvider } from "@archestra/shared";
 import { expect, test } from "vitest";
 import type { ModelsDevApiResponse } from "@/clients/models-dev-client";
+import config from "@/config";
 import { ModelModel } from "@/models";
 import { enrichDiscoveredModel } from "./discovered-model-enrichment";
 
@@ -102,6 +103,26 @@ test("still resolves through the provider-scoped path when it matches", async ()
     "us.amazon.nova-pro-v1:0",
   );
   expect(Number(model?.promptPricePerToken)).toBe(0.0000008);
+  expect(model?.contextLength).toBe(300000);
+});
+
+test("prices a Bedrock model at the rate of the configured region", async () => {
+  config.llm.bedrock.region = "eu-central-1";
+  const created = await discover("eu.amazon.nova-pro-v1:0", "bedrock");
+
+  await enrichDiscoveredModel({ model: created, modelsDevData: MODELS_DEV });
+
+  const model = await ModelModel.findByProviderAndModelId(
+    "bedrock",
+    "eu.amazon.nova-pro-v1:0",
+  );
+  const pricing = ModelModel.getEffectivePricing(model ?? null);
+  expect(pricing).toMatchObject({
+    pricePerMillionInput: "1.05",
+    pricePerMillionOutput: "4.2",
+    source: "aws",
+  });
+  // The registry still describes the model.
   expect(model?.contextLength).toBe(300000);
 });
 

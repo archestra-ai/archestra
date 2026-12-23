@@ -68,6 +68,8 @@ github = ["github_prod"]
 
 Each credential variable a battery reads is bound to a runtime credential key with \`archestra__bind_guardrails_credential\`, for example \`{ "variable": "APPA_PROVIDER_GITHUB_TOKEN", "key": "github-token" }\`. The binding lives outside the policy text and never holds the value, only the key. For now the policy text may not name credentials: validation refuses a \`[credentials]\` line and a \`token_env\` in the policy's own \`[externals]\`.
 
+Some batteries check who can read a record with each person's own key. They list it in \`principalCredentials\`. Do not bind these variables, and do not use \`appa ui\` here. Each person connects their own account to the MCP server in the MCP registry, and the battery's script reads the key from that connection. A team's connection or a shared key does not take its place. Such a battery works with one MCP server only: with two, its checks stop on both, although its status is \`active\`. A variable in \`optionalCredentials\` can stay unbound.
+
 A battery governs calls only when \`effective.batteries\` marks it \`active\`. Removing its \`include\` entry turns it off.
 
 ## Approvals and remedies

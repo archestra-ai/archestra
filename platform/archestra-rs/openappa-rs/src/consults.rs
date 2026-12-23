@@ -346,6 +346,8 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
         ExternalOutcome::Answered => "answered",
         ExternalOutcome::NoAnswer(class) => match class {
             NoAnswerClass::Unregistered => "unregistered",
+            NoAnswerClass::NoPrincipal => "no_principal",
+            NoAnswerClass::PrincipalCredentialMissing => "principal_credential_missing",
             NoAnswerClass::Unreachable => "unreachable",
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",

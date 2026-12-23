@@ -303,6 +303,10 @@ export const BatterySummarySchema = z.object({
   scope: BatteryScopeSchema,
   helpers: z.array(z.string()),
   credentials: z.array(z.string()),
+  /** The `credentials` it works without. */
+  optionalCredentials: z.array(z.string()),
+  /** The variables it reads from each person's own connection, which nobody binds. */
+  principalCredentials: z.array(z.string()),
   setup: z.string().nullable(),
   installs: z.array(BatteryInstallSchema),
 });
@@ -318,6 +322,8 @@ const BatteryServerViewSchema = z.object({
 const BatteryCredentialViewSchema = z.object({
   variable: z.string(),
   key: z.string().nullable(),
+  /** Whether the battery works while it is unbound. */
+  optional: z.boolean(),
   /** Null while the variable is unbound; a union so the generated client keeps the null. */
   source: z.union([CredentialSourceSchema, z.null()]),
   readers: z.array(z.string()),
@@ -337,6 +343,8 @@ export const PolicyBatteryViewSchema = z.object({
   line: z.number(),
   servers: z.array(BatteryServerViewSchema),
   credentials: z.array(BatteryCredentialViewSchema),
+  /** The variables it reads from each person's own connection, which nobody binds. */
+  principalCredentials: z.array(z.string()),
   helpers: z.array(z.string()),
 });
 export type PolicyBatteryView = z.infer<typeof PolicyBatteryViewSchema>;

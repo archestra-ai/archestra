@@ -19,6 +19,10 @@ export type DeployedBattery = {
   target: { name: BatteryTargetName; policy: string } | null;
   basePolicy: string;
   credentials: string[];
+  /** The `credentials` it works without. */
+  optionalCredentials: string[];
+  /** The variables its helpers read with the value of the person a session acts for. */
+  principalCredentials: string[];
   externals: BatteryExternal[];
   annotators: string[];
   routedAnnotators: string[];
@@ -27,7 +31,7 @@ export type DeployedBattery = {
 
 /**
  * The target a battery deploys as: multi-user when it declares a policy for it,
- * the deployment can run its helpers, and every credential it reads is bound;
+ * the deployment can run its helpers, and every credential it needs is bound;
  * otherwise its base alone.
  */
 export function deployBattery(params: {
@@ -43,13 +47,21 @@ export function deployBattery(params: {
       multiUser.externals.length === 0 ||
       battery.name === WORKSPACE_BATTERY) &&
     multiUser.policy !== battery.base &&
-    multiUser.credentials.every(isBound);
+    requiredCredentials(battery).every(isBound);
   return deployedFromRow(battery, deploysMultiUser ? "multi-user" : null);
 }
 
 /** Every credential a deployment of the battery may read, whichever target it takes. */
 export function declaredCredentials(battery: BatteryPackage): string[] {
   return battery.multiUser?.credentials ?? battery.credentials;
+}
+
+/** The declared credentials a deployment waits for: all but the ones it works without. */
+export function requiredCredentials(battery: BatteryPackage): string[] {
+  const optional = battery.multiUser?.optionalCredentials ?? [];
+  return declaredCredentials(battery).filter(
+    (variable) => !optional.includes(variable),
+  );
 }
 
 /** Every annotator a deployment of the battery may declare, whichever target it takes. */
@@ -67,7 +79,12 @@ export function viewedDeployment(params: {
   sandboxEnabled: boolean;
 }): DeployedBattery {
   const deployed = deployBattery(params);
-  return deployed.credentials.every(params.isBound)
+  const waits = deployed.credentials.some(
+    (variable) =>
+      !deployed.optionalCredentials.includes(variable) &&
+      !params.isBound(variable),
+  );
+  return !waits
     ? deployed
     : prospectiveDeployment(params.battery, params.sandboxEnabled);
 }
@@ -148,6 +165,8 @@ export function deployedFromRow(
       target: null,
       basePolicy: battery.base,
       credentials: battery.credentials,
+      optionalCredentials: [],
+      principalCredentials: [],
       externals: battery.externals,
       annotators: battery.annotators,
       routedAnnotators: battery.routedAnnotators,
@@ -157,6 +176,8 @@ export function deployedFromRow(
     target: { name: target, policy: multiUser.policy },
     basePolicy: battery.base,
     credentials: multiUser.credentials,
+    optionalCredentials: multiUser.optionalCredentials,
+    principalCredentials: multiUser.principalCredentials,
     externals: multiUser.externals,
     annotators: multiUser.annotators,
     routedAnnotators: multiUser.routedAnnotators,

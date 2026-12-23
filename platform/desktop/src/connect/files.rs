@@ -279,6 +279,82 @@ pub(crate) fn rename(temporary: &Path, path: &Path) -> io::Result<()> {
     fs::rename(temporary, path)
 }
 
+/// Puts a temporary file in the place of the file at `path`, in one step
+/// that needs that file to be there. `false`: there is no file (it was
+/// deleted, even a moment ago), none is made, and the temporary file is
+/// still there. [`rename`] makes the file again in that case, and no check
+/// before it can help: the file can be deleted after the check. A delete
+/// that meets the exchange itself can fail on macOS ("no such file"), and
+/// the file stays then; one that succeeded there is never undone.
+pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<bool> {
+    match exchange(temporary, path) {
+        Ok(()) => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        // Some file systems (a network folder) cannot do it: a check and a
+        // rename are the best there is.
+        Err(error) => tracing::debug!(%error, file = %path.display(), "no exchange of files"),
+    }
+    if matches!(fs::metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    rename(temporary, path).map(|()| true)
+}
+
+/// Gives `path` the file `temporary` and removes the file that was there.
+/// Fails when there was none, and changes nothing then.
+#[cfg(unix)]
+fn exchange(temporary: &Path, path: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, temporary, CWD, path, RenameFlags::EXCHANGE)?;
+    // The temporary name has the file that was replaced now.
+    let _ = fs::remove_file(temporary);
+    Ok(())
+}
+
+/// Gives `path` the file `temporary` and removes the file that was there.
+/// Fails when there was none, and changes nothing then.
+#[cfg(windows)]
+fn exchange(temporary: &Path, path: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, FALSE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
+    };
+
+    use crate::bridge::win32::wide;
+
+    // The full form of a path has no length limit.
+    let path = fs::canonicalize(path)?;
+    let temporary = fs::canonicalize(temporary)?;
+    // Windows moves the file that was there to this name first. It is not
+    // the name of a temporary file: should this process die right then, it
+    // is the only copy, and `remove_dead_temporaries` must leave it.
+    let mut aside = temporary.clone().into_os_string();
+    aside.push(".old");
+    let aside = PathBuf::from(aside);
+    // SAFETY: the three names are NUL-terminated and live for the call; the
+    // last two parameters are reserved.
+    let replaced = unsafe {
+        ReplaceFileW(
+            wide(&path).as_ptr(),
+            wide(&temporary).as_ptr(),
+            wide(&aside).as_ptr(),
+            REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if replaced != FALSE {
+        let _ = fs::remove_file(&aside);
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    // The one failure after which the file is not at its own name.
+    if error.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32) {
+        fs::rename(&aside, &path)?;
+    }
+    Err(error)
+}
+
 /// Syncs the folder of `path` (Unix), so that a rename in it survives a
 /// power loss. Best effort: the rename is done either way.
 pub(crate) fn sync_parent(path: &Path) {
@@ -378,6 +454,30 @@ mod tests {
         let temporary = write_temporary(&path, b"[]", 0o644).expect("temp");
         rename_into_place(&temporary, &path).expect("rename");
         assert!(!first.same_as(&Snapshot::read(&path).expect("read")));
+    }
+
+    /// A file that is deleted right before the rename stays deleted; one
+    /// that is there is replaced, and nothing else stays in the folder.
+    #[test]
+    fn a_rename_over_an_existing_file_makes_no_new_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("a.json");
+        let names = || {
+            let mut names: Vec<_> = fs::read_dir(dir.path())
+                .expect("read")
+                .map(|entry| entry.expect("entry").path())
+                .collect();
+            names.sort();
+            names
+        };
+        let temporary = write_temporary(&path, b"new", 0o600).expect("temp");
+        assert!(!rename_over_existing(&temporary, &path).expect("no file"));
+        assert_eq!(names(), std::slice::from_ref(&temporary));
+
+        fs::write(&path, "old").expect("write");
+        assert!(rename_over_existing(&temporary, &path).expect("a file"));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "new");
+        assert_eq!(names(), std::slice::from_ref(&path));
     }
 
     #[test]

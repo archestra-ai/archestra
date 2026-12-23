@@ -80,13 +80,19 @@ token_env = "${NOTES_KEY}"
 /** One Git host holding the policy repository, whose branch moves by whole trees. */
 type Host = {
   source: Record<string, unknown>;
-  /** Make `files`, relative to the policy's folder, the branch's tip. */
-  commit(files: Record<string, string>): void;
+  /**
+   * Make `files`, relative to the policy's folder, the branch's tip; those in
+   * `links` are links, not regular files.
+   */
+  commit(files: Record<string, string>, links?: Links): void;
 };
+
+type Links = Record<string, "submodule" | "symlink">;
 
 /** GitHub's commits, contents and trees API over the committed files. */
 function githubHost(): Host {
   const commits = new Map<string, Record<string, string>>();
+  let linked: Links = {};
   let tip = "";
   const sha = (text: string) => createHash("sha1").update(text).digest("hex");
   const base = `https://api.github.com/repos/${REPO}`;
@@ -141,8 +147,11 @@ function githubHost(): Host {
                 .filter(([file]) => file.startsWith(`${folder}/`))
                 .map(([file, text]) => ({
                   path: file.slice(folder.length + 1),
-                  type: "blob",
-                  mode: "100644",
+                  ...{
+                    submodule: { type: "commit", mode: "160000" },
+                    symlink: { type: "blob", mode: "120000" },
+                    file: { type: "blob", mode: "100644" },
+                  }[linked[file] ?? "file"],
                   sha: sha(text),
                 })),
             });
@@ -152,8 +161,9 @@ function githubHost(): Host {
   );
   return {
     source: { githubPatId: null, githubAppConfigId: null },
-    commit(files) {
+    commit(files, links = {}) {
       const placed = inFolder(files);
+      linked = inFolder(links);
       tip = sha(JSON.stringify([commits.size, placed]));
       commits.set(tip, placed);
     },
@@ -171,12 +181,20 @@ async function gitlabHost(organizationId: string): Promise<Host> {
   });
   return {
     source: { gitlabTokenId: token.id },
-    commit(files) {
+    commit(files, links = {}) {
       const existing = gitlab.projects.get(REPO);
+      const linked = (kind: Links[string]) =>
+        new Set(
+          Object.entries(inFolder(links)).flatMap(([path, is]) =>
+            is === kind ? [path] : [],
+          ),
+        );
       if (!existing) {
         gitlab.addProject({ path: REPO, files: inFolder(files) });
         return;
       }
+      existing.symlinks = linked("symlink");
+      existing.submodules = linked("submodule");
       // The fake's own commit only adds: replace the tree to remove files.
       const sha = gitlab.commit(REPO, "main", {
         "moved.txt": String(existing.commits.size),
@@ -186,7 +204,7 @@ async function gitlabHost(organizationId: string): Promise<Host> {
   };
 }
 
-const inFolder = (files: Record<string, string>) =>
+const inFolder = <T extends string>(files: Record<string, T>) =>
   Object.fromEntries(
     Object.entries(files).map(([path, text]) => [`${FOLDER}/${path}`, text]),
   );
@@ -239,8 +257,12 @@ describe.each(["github", "gitlab"] as const)(
     );
 
     /** Push `files` with the policy, and pull them. */
-    const push = async (files: Record<string, string>, policy = root) => {
-      host.commit({ "appa.toml": policy, ...files });
+    const push = async (
+      files: Record<string, string>,
+      policy = root,
+      links: Links = {},
+    ) => {
+      host.commit({ "appa.toml": policy, ...files }, links);
       if (!(await OpenAppaGithubSyncModel.find(organizationId))) {
         const response = await app.inject({
           method: "PUT",
@@ -332,6 +354,41 @@ describe.each(["github", "gitlab"] as const)(
       expect(await push({ ...battery("notes"), ...many })).toContain(
         "batteries/notes holds 67 files; a battery has at most 64",
       );
+    });
+
+    test("a submodule or a link in a battery's place is refused by name, not left out", async () => {
+      expect(await push(battery("notes"))).toBeNull();
+      const kept = await served();
+      for (const [path, kind, name] of [
+        ["batteries/memos", "submodule", "a Git submodule"],
+        ["batteries/memos", "symlink", "a symbolic link"],
+        ["batteries/memos/appa.toml", "symlink", "a symbolic link"],
+        ["batteries/notes/shared", "submodule", "a Git submodule"],
+      ] as const)
+        expect(
+          await push({ ...battery("notes", "trusted"), [path]: "" }, root, {
+            [path]: kind,
+          }),
+        ).toContain(`${path} is ${name}`);
+      expect(await served()).toBe(kept);
+
+      // Links where no battery belongs stay out, as files there do.
+      const elsewhere = [
+        "batteries/README.md",
+        "batteries/.github",
+        "batteries/drafts/todo.md",
+      ];
+      expect(
+        await push(
+          {
+            ...battery("notes", "trusted"),
+            ...Object.fromEntries(elsewhere.map((path) => [path, ""])),
+          },
+          root,
+          Object.fromEntries(elsewhere.map((path) => [path, "symlink"])),
+        ),
+      ).toBeNull();
+      expect(await served()).not.toBe(kept);
     });
 
     test("a policy that uses what a battery declares only once its key is bound is refused with the reason", async () => {

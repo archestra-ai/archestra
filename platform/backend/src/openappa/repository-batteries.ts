@@ -13,6 +13,18 @@ export type RepositoryBatteries = ReadonlyMap<string, BatteryPackage>;
 /** One regular file of the repository, by its path and blob id. */
 export type RepositoryTreeFile = { path: string; blob: string };
 
+/** A submodule or a symbolic link of the repository. Neither is ever followed. */
+export type RepositoryTreeLink = {
+  path: string;
+  kind: "submodule" | "symlink";
+};
+
+/** What one folder of the repository holds, by paths relative to it. */
+export type RepositoryTree = {
+  files: RepositoryTreeFile[];
+  links: RepositoryTreeLink[];
+};
+
 /** The folder, beside the policy file, the batteries are kept in. */
 export const REPOSITORY_BATTERIES_FOLDER = "batteries";
 
@@ -48,10 +60,17 @@ export function batteryFolders(
   );
 }
 
-/** Why the folders hold more than can be read, or none. */
+/** Why the folders cannot be read whole, or none. */
 export function batteryFolderErrors(
   folders: ReadonlyMap<string, readonly RepositoryTreeFile[]>,
+  links: readonly RepositoryTreeLink[],
 ): string[] {
+  const linked = batteryLinks(folders, links);
+  if (linked.length > 0)
+    return linked.map(
+      ({ path, kind }) =>
+        `${REPOSITORY_BATTERIES_FOLDER}/${path} is ${LINK_NAMES[kind]}, and those are not read. Commit the battery's own files there instead.`,
+    );
   if (folders.size > MAX_BATTERIES)
     return [
       `${REPOSITORY_BATTERIES_FOLDER}/ holds ${folders.size} batteries; at most ${MAX_BATTERIES} are read`,
@@ -99,6 +118,30 @@ const MANIFEST_FILE = "appa-package.toml";
 
 /** The most batteries one policy repository may hold. */
 const MAX_BATTERIES = 64;
+
+const LINK_NAMES: Record<RepositoryTreeLink["kind"], string> = {
+  submodule: "a Git submodule",
+  symlink: "a symbolic link",
+};
+
+/**
+ * The links that stand where a battery or one of its files belongs. Left out
+ * silently, such a battery would look installed and guard nothing.
+ */
+function batteryLinks(
+  folders: ReadonlyMap<string, readonly RepositoryTreeFile[]>,
+  links: readonly RepositoryTreeLink[],
+): RepositoryTreeLink[] {
+  return links.filter(({ path, kind }) => {
+    const segments = path.split("/");
+    if (segments.some(isIgnored)) return false;
+    const [name, ...rest] = segments as [string, ...string[]];
+    // No battery's name has a dot, so such a link is to a file: a README.
+    if (rest.length === 0) return kind === "submodule" || !name.includes(".");
+    const file = rest.join("/");
+    return folders.has(name) || file === POLICY_FILE || file === MANIFEST_FILE;
+  });
+}
 
 function isIgnored(segment: string): boolean {
   return (

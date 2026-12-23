@@ -41,6 +41,7 @@ import {
   inspectBatteryFolders,
   REPOSITORY_BATTERIES_FOLDER,
   type RepositoryBatteries,
+  type RepositoryTree,
   type RepositoryTreeFile,
 } from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
@@ -992,12 +993,11 @@ class OpenAppaRepositoryIncludes {
   > {
     const { source, commit } = params;
     return this.reading(params, async (open) => {
-      const folders = batteryFolders(
-        await (
-          await open()
-        ).tree(commit, repositoryPath(source, REPOSITORY_BATTERIES_FOLDER)),
-      );
-      const errors = batteryFolderErrors(folders);
+      const { files, links } = await (
+        await open()
+      ).tree(commit, repositoryPath(source, REPOSITORY_BATTERIES_FOLDER));
+      const folders = batteryFolders(files);
+      const errors = batteryFolderErrors(folders, links);
       if (errors.length > 0) return { errors };
       const pathOf = (name: string, file: RepositoryTreeFile) =>
         `${REPOSITORY_BATTERIES_FOLDER}/${name}/${file.path}`;
@@ -1346,8 +1346,8 @@ function blobKey(source: RepositorySource, blob: string) {
 type RepositoryReader = {
   /** The files directly in `folder` ("" for the top), by name, with their blob ids. */
   list(commit: string, folder: string): Promise<Map<string, string>>;
-  /** Every regular file below `folder`, by its path in it; none when the commit has no such folder. */
-  tree(commit: string, folder: string): Promise<RepositoryTreeFile[]>;
+  /** Everything below `folder`, by its path in it; nothing when the commit has no such folder. */
+  tree(commit: string, folder: string): Promise<RepositoryTree>;
   /** One file's text; null when the commit has no such file. */
   text(commit: string, path: string): Promise<string | null>;
 };
@@ -1403,13 +1403,18 @@ async function repositoryReader(
         return names;
       },
       async tree(commit, folder) {
-        return (await entries(commit, folder, true)).flatMap((item) =>
-          item.type === "blob" &&
-          item.id &&
-          item.path?.startsWith(`${folder}/`) &&
-          isRegularFile(item.mode)
-            ? [{ path: item.path.slice(folder.length + 1), blob: item.id }]
-            : [],
+        return repositoryTree(
+          (await entries(commit, folder, true)).flatMap((item) =>
+            item.path?.startsWith(`${folder}/`)
+              ? [
+                  {
+                    ...item,
+                    path: item.path.slice(folder.length + 1),
+                    sha: item.id,
+                  },
+                ]
+              : [],
+          ),
         );
       },
       text: (commit, path) =>
@@ -1491,29 +1496,14 @@ async function repositoryReader(
       const sha = parent.find(
         (item) => item.type === "dir" && item.name === folder.slice(slash + 1),
       )?.sha;
-      if (!sha) return [];
+      if (!sha) return { files: [], links: [] };
       const tree = (await json(
         `${api}/repos/${source.repo}/git/trees/${sha}?recursive=1`,
         folder,
-      )) as {
-        truncated?: boolean;
-        tree?: Array<{
-          path?: string;
-          type?: string;
-          mode?: string;
-          sha?: string;
-        }>;
-      } | null;
+      )) as { truncated?: boolean; tree?: HostTreeEntry[] } | null;
       if (!tree || tree.truncated)
         throw new ApiError(400, `${folder} holds too many files to read`);
-      return (tree.tree ?? []).flatMap((item) =>
-        item.type === "blob" &&
-        item.path &&
-        item.sha &&
-        isRegularFile(item.mode)
-          ? [{ path: item.path, blob: item.sha }]
-          : [],
-      );
+      return repositoryTree(tree.tree ?? []);
     },
     async text(commit, path) {
       const response = await get(
@@ -1543,9 +1533,25 @@ const LISTING_MAX_BYTES = 2 * 1024 * 1024;
 /** GitLab tree pages of 100 read for one folder. */
 const LISTING_PAGES = 10;
 
-/** A file's mode, when the host gives one: not a symbolic link or a submodule. */
-function isRegularFile(mode: string | undefined): boolean {
-  return mode === undefined || mode === "100644" || mode === "100755";
+/** One entry of a folder as both Git hosts list it. */
+type HostTreeEntry = {
+  path?: string;
+  type?: string;
+  mode?: string;
+  sha?: string;
+};
+
+/** Tell the regular files of a listing from its submodules and symbolic links. */
+function repositoryTree(entries: readonly HostTreeEntry[]): RepositoryTree {
+  const tree: RepositoryTree = { files: [], links: [] };
+  for (const { path, type, mode, sha } of entries) {
+    if (!path) continue;
+    if (type === "commit") tree.links.push({ path, kind: "submodule" });
+    else if (type === "blob" && mode === "120000")
+      tree.links.push({ path, kind: "symlink" });
+    else if (type === "blob" && sha) tree.files.push({ path, blob: sha });
+  }
+  return tree;
 }
 
 function encodePath(path: string): string {

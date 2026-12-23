@@ -188,6 +188,7 @@ import {
   msTeamsWebhookRoutes,
 } from "./routes/chatops";
 import { publicConfigRoutes } from "./routes/config";
+import { incomingEmailWebhookRoutes } from "./routes/incoming-email";
 import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import { HEALTH_PATH } from "./routes/route-paths";
 import { registerApiCompression } from "./server/api-compression";
@@ -528,8 +529,8 @@ const startMetricsServer = async () => {
 /**
  * Optional dedicated Fastify listener (ARCHESTRA_PUBLIC_ENDPOINTS_PORT) that
  * aliases the publicly-exposable endpoints on their own port: the MS Teams
- * incoming webhook, the signed image links in its messages, and the webhook
- * trigger endpoint.
+ * incoming webhook, the signed image links in its messages, the incoming email
+ * webhook, and the webhook trigger endpoint.
  *
  * It registers the exact same route handlers as the main server, and the main
  * API port keeps serving the endpoints in every configuration. The dedicated
@@ -537,8 +538,8 @@ const startMetricsServer = async () => {
  * publicly reachable without exposing the whole API.
  *
  * As on the main port, each authenticates in-route (Bot Framework JWT
- * validation, an image link's signed token, a webhook trigger's signature),
- * so the auth plugin is not registered here.
+ * validation, an image link's signed token, the email subscription's client
+ * state, a webhook trigger's signature), so the auth plugin is not registered here.
  */
 let publicEndpointsServerInstance: FastifyInstanceWithZod | null = null;
 
@@ -555,11 +556,12 @@ const startPublicEndpointsServer = async () => {
 
   await server.register(msTeamsWebhookRoutes);
   await server.register(msTeamsGeneratedImageRoutes);
+  await server.register(incomingEmailWebhookRoutes);
   await server.register(eeRoutes.webhookTriggerIngressRoutes);
 
   await server.listen({ port: publicEndpointsPort, host });
   server.log.info(
-    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook, MS Teams image and webhook trigger endpoints)`,
+    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook, MS Teams image, incoming email and webhook trigger endpoints)`,
   );
 };
 

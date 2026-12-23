@@ -61,7 +61,7 @@ Edit the trigger and paste the new secret. To switch the sending app over withou
 
 ## See What Arrived
 
-Each event that starts a run, or fails to start one, is written to the audit log as **Webhook trigger delivered**, with its field values and the run or error. **View in logs** in the trigger's menu opens [Logs](/docs/insights/logs) narrowed to that trigger, with its changes alongside; it needs permission to see the whole audit log. Events dropped by a filter, a cooldown, or as a repeat are not logged.
+Each event that starts a run, or fails to start one, is written to the audit log as **Webhook trigger delivered**, with its field values and the run or error. **View in logs** in the trigger's menu opens [Logs](/docs/insights/logs) narrowed to that trigger's events; it needs permission to see the whole audit log. Events dropped by a filter, a cooldown, or as a repeat are not logged.
 
 ## Exposing the URL
 

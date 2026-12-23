@@ -134163,7 +134163,7 @@
         "tags": [
           "Audit Log"
         ],
-        "description": "Get the resources that have audit events, for the log's resource filter. Covers agents, apps, environments, MCP servers, roles, skills and teams. Each resource has the name from its latest named event. Requires auditLog:read. Without auditLog:admin, only resources from the caller's own events are listed.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`auditLog:read`](/docs/reference/permissions#auditLog:read): View audit log records of your own administrative actions",
+        "description": "Get the resources that have audit events, for the log's resource filter. Covers agents, apps, environments, MCP servers, roles, skills, teams and webhook triggers. Each resource has the name from its latest named event. Requires auditLog:read. Without auditLog:admin, only resources from the caller's own events are listed.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`auditLog:read`](/docs/reference/permissions#auditLog:read): View audit log records of your own administrative actions",
         "parameters": [
           {
             "schema": {

@@ -208,7 +208,7 @@ function WebhookTriggerRow({
           <DropdownMenuContent align="end">
             {canSeeDeliveries && (
               <DropdownMenuItem asChild>
-                <Link href={deliveriesLogHref(trigger.name)}>View in logs</Link>
+                <Link href={deliveriesLogHref(trigger.id)}>View in logs</Link>
               </DropdownMenuItem>
             )}
             {canEdit && (
@@ -238,12 +238,12 @@ function WebhookTriggerRow({
   );
 }
 
-/** The audit log, narrowed to this trigger: its deliveries and its changes. */
-function deliveriesLogHref(triggerName: string): string {
+/** The audit log, narrowed to this trigger's deliveries. */
+function deliveriesLogHref(triggerId: string): string {
   const params = new URLSearchParams({
-    type: "audit",
     resourceType: "webhookTrigger",
-    resourceName: triggerName,
+    resourceId: triggerId,
+    action: "webhookTrigger.delivered",
   });
-  return `/logs?${params.toString()}`;
+  return `/audit/logs?${params.toString()}`;
 }

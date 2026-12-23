@@ -464,7 +464,7 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             } else if let Some(due) =
-                super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
+                super::auto_connect_due(&shared.home, check.as_ref(), &shared.runs, &shared.auto)
             {
                 // A new app on this computer, signed in: it connects on its
                 // own.

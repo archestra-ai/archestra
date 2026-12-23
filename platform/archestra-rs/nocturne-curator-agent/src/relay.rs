@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use nitpicker_agent::llm::{
     Completion, CompletionResponse, FinishReason, LLMClientDyn, TokenUsage,
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
+use tokio::sync::Notify;
 
 use crate::ipc::{
     AgentLane, BearerToken, ChatTurnReply, ChatTurnRequest, ErrorReply, HostToolName,
@@ -78,6 +80,8 @@ pub struct HostLink {
     progress_made: AtomicBool,
     /// Attempts to end since an insight was last accounted for.
     finish_strikes: AtomicUsize,
+    /// Wakes [`Self::stalled`] when an insight is accounted for.
+    progress: Notify,
 }
 
 struct PendingCall {
@@ -159,6 +163,7 @@ impl HostLink {
             agent_turns: AtomicUsize::new(0),
             progress_made: AtomicBool::new(false),
             finish_strikes: AtomicUsize::new(0),
+            progress: Notify::new(),
         }
     }
 
@@ -166,6 +171,16 @@ impl HostLink {
     pub fn record_progress(&self) {
         self.progress_made.store(true, Ordering::SeqCst);
         self.finish_strikes.store(0, Ordering::SeqCst);
+        self.progress.notify_one();
+    }
+
+    /// Ends once no insight was accounted for during `limit`. A scope takes as long as its
+    /// insights need, so its age says nothing about whether the agent is stuck.
+    pub(crate) async fn stalled(&self, limit: Duration) {
+        while tokio::time::timeout(limit, self.progress.notified())
+            .await
+            .is_ok()
+        {}
     }
 
     /// Observe whether `finish_curation` ran on the turn that just completed.

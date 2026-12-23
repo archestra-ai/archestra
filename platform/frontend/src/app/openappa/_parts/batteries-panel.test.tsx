@@ -664,6 +664,58 @@ test("attaching a bundled battery that is not included yet names no package", as
   );
 });
 
+test("a server attached on the page is offered a validation, written by the configuration agent", async () => {
+  attachesGithub([
+    { path: "traces/other.appa", content: "mcp/other/list {}\nexpect allow\n" },
+  ]);
+  show();
+  expect(
+    within(await entry("github")).queryByText(/No validation checks/),
+  ).toBeNull();
+  await attach("github", "Code");
+  expect(
+    await screen.findByText("No validation checks Code yet"),
+  ).toBeVisible();
+  const link = await screen.findByRole("link", { name: "Write validation" });
+  const prompt = new URL(
+    link.getAttribute("href") ?? "",
+    baseUrl,
+  ).searchParams.get("user_prompt");
+  expect(prompt).toContain('what the battery "github" decides');
+  expect(prompt).toContain(`Target ID: ${catalogId}`);
+});
+
+test("a server a saved validation already checks is offered no other one", async () => {
+  attachesGithub([
+    { path: "traces/ours.appa", content: "mcp/code/get_me {}\nexpect allow\n" },
+  ]);
+  show();
+  await attach("github", "Code");
+  expect(await screen.findByRole("button", { name: /^Detach/ })).toBeVisible();
+  await waitFor(() => expect(validationsRead).toBe(true));
+  expect(screen.queryByText(/No validation checks/)).toBeNull();
+});
+
+let validationsRead = false;
+/** The policy without the GitHub battery, until a server is attached to it. */
+function attachesGithub(saved: { path: string; content: string }[]) {
+  validationsRead = false;
+  declarations = emptyDeclarations();
+  batteries = [githubBattery()];
+  server.use(
+    http.get(`${baseUrl}/api/openappa/policy-tests`, () => {
+      validationsRead = true;
+      return HttpResponse.json({ files: saved });
+    }),
+    http.post(`${baseUrl}/api/openappa/battery-installs`, () => {
+      const included = declaredGithub();
+      declarations = emptyDeclarations({ batteries: [included] });
+      batteries = [githubBattery([install()])];
+      return HttpResponse.json(included);
+    }),
+  );
+}
+
 test("a battery not yet included binds its credential without attaching a server", async () => {
   let written: unknown;
   declarations = emptyDeclarations();

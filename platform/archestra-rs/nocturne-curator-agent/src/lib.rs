@@ -60,8 +60,8 @@ pub enum CuratorError {
     Agent(eyre::Report),
     #[error("the host failed: {0}")]
     Host(String),
-    #[error("the agent ran past its {0}s limit")]
-    TimedOut(u64),
+    #[error("the agent accounted for no insight in {0}s")]
+    Stalled(u64),
     #[error("the agent ended without calling {FINISH_TOOL}")]
     NoResult,
     #[error("the agent looped on {FINISH_TOOL} without progress: {0}")]
@@ -314,11 +314,10 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     config.terminal_tools = vec![FINISH_TOOL.to_owned()];
 
     let limit = Duration::from_secs(input.timeout_secs.get());
-    let outcome = tokio::time::timeout(
-        limit,
-        nitpicker_agent::agent::run_agent(config, &message, &tools, Path::new(&work_dir)),
-    )
-    .await;
+    let outcome = tokio::select! {
+        ended = nitpicker_agent::agent::run_agent(config, &message, &tools, Path::new(&work_dir)) => Some(ended),
+        () = link.stalled(limit) => None,
+    };
     if let Some(stop) = link.stop_reason() {
         return Err(match stop {
             StopReason::Host(fatal) => CuratorError::Host(fatal),
@@ -326,9 +325,9 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         });
     }
     match outcome {
-        Err(_) => Err(CuratorError::TimedOut(input.timeout_secs.get())),
-        Ok(Err(report)) => Err(CuratorError::Agent(report)),
-        Ok(Ok(_)) => lock(&result).take().ok_or(CuratorError::NoResult),
+        None => Err(CuratorError::Stalled(input.timeout_secs.get())),
+        Some(Err(report)) => Err(CuratorError::Agent(report)),
+        Some(Ok(_)) => lock(&result).take().ok_or(CuratorError::NoResult),
     }
 }
 

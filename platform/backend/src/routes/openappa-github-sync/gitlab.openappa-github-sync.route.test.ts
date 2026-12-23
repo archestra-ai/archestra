@@ -8,6 +8,7 @@ import {
 import { GitHostClient } from "@/git-hosts/git-host-client";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
+import { withIncludeEntry } from "@/openappa/policy-text";
 import { createGitlabToken } from "@/services/git-credentials";
 import {
   guardrailsPolicyService,
@@ -31,6 +32,9 @@ const server = useMswServer();
 setupTestCacheManager();
 const GITLAB = "https://gitlab.example.test";
 const TOKEN = "glpat-test-token";
+/** The policy as setup writes it: the repository's battery folders included. */
+const seeded = (content: string) =>
+  withIncludeEntry(content, "batteries/*/appa.toml");
 
 describe("APPA GitLab sync", () => {
   let app: FastifyInstanceWithZod;
@@ -92,7 +96,7 @@ describe("APPA GitLab sync", () => {
     });
     expect(status.source.sourceCommit).toMatch(/^[a-f0-9]{40}$/);
     const files = gitlab.files("platform/security/policies", "main");
-    expect(files["appa.toml"]).toBe(local.content);
+    expect(files["appa.toml"]).toBe(await seeded(local.content));
     expect(Object.keys(files).some((path) => path.startsWith("traces/"))).toBe(
       true,
     );
@@ -128,10 +132,10 @@ describe("APPA GitLab sync", () => {
       sourceCommit: null,
       lastSyncError: null,
     });
-    // A policy with no include glob needs no look at the project's tree to
-    // propose: from the branch lookup that starts the proposal to the merge
-    // request, no tree is listed (the repository check before, and the
-    // validations folder after, are another matter).
+    // A policy with no include glob needs no look at the whole project's
+    // tree to propose: from the branch lookup that starts the proposal to the
+    // merge request, only the batteries folder is listed (the repository
+    // check before, and the validations folder after, are another matter).
     const started = gitlab.requests.findIndex((request) =>
       request.path.includes("/repository/branches/"),
     );
@@ -144,8 +148,10 @@ describe("APPA GitLab sync", () => {
     expect(
       gitlab.requests
         .slice(started, opened)
-        .some((request) => request.path.includes("repository/tree")),
-    ).toBe(false);
+        .flatMap((request) =>
+          request.path.includes("repository/tree") ? [request.folder] : [],
+        ),
+    ).toEqual(["guardrails/batteries"]);
     // Neither policy changes until the merge request merges.
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
       local.content,
@@ -155,21 +161,25 @@ describe("APPA GitLab sync", () => {
     gitlab.merge(repo, 1);
     await syncAppaGithubPolicy(organizationId);
 
-    expect(gitlab.files(repo, "main")["guardrails/appa.toml"]).toBe(
-      local.content,
-    );
+    const merged = await seeded(local.content);
+    expect(merged).toContain('"batteries/*/appa.toml"');
+    expect(gitlab.files(repo, "main")["guardrails/appa.toml"]).toBe(merged);
     expect(await OpenAppaGithubSyncModel.find(organizationId)).toMatchObject({
       setupPullRequestNumber: null,
       lastSyncError: null,
     });
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      local.content,
+      merged,
     );
   });
 
   test("a new project gets the files the synced policy reads and its validations", async () => {
     const root =
-      'include = ["rules/*.toml"]\n\n[policy]\nversion = 2\n\n[[policy.tool]]\nname = "read"\ndelta = {}\n';
+      'include = ["rules/*.toml", "batteries/*/appa.toml"]\n\n[policy]\nversion = 2\n\n[[policy.tool]]\nname = "read"\ndelta = {}\n';
+    const batteryManifest =
+      'schema = 1\nname = "notes"\ndescription = "Rules for Notes"\n\n[battery]\npolicy = "appa.toml"\nhosts = ["claude-code"]\nnamespaces = ["notes"]\n';
+    const battery =
+      '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "mcp/notes/read_note"\ndelta = { trust = "suspicious" }\n';
     const ledger =
       '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
     const trace = "# A refund that must be refused\n";
@@ -181,6 +191,8 @@ describe("APPA GitLab sync", () => {
         "rules/ledger.toml": ledger,
         "rules/README.md": "# Not a rules file\n",
         "traces/refund.appa": trace,
+        "batteries/notes/appa-package.toml": batteryManifest,
+        "batteries/notes/appa.toml": battery,
       },
     });
     // Synced from the old project: the files are read at its accepted commit.
@@ -220,6 +232,8 @@ describe("APPA GitLab sync", () => {
       "appa.toml": root,
       "rules/ledger.toml": ledger,
       "traces/refund.appa": trace,
+      "batteries/notes/appa-package.toml": batteryManifest,
+      "batteries/notes/appa.toml": battery,
     });
     expect(files["rules/README.md"]).toBeUndefined();
     expect(response.json().source).toMatchObject({
@@ -228,6 +242,44 @@ describe("APPA GitLab sync", () => {
     });
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
       root,
+    );
+  });
+
+  test("batteries the project already holds go out with the merge request, which names them", async () => {
+    const repo = "platform/security/existing";
+    gitlab.addProject({
+      path: repo,
+      files: {
+        "guardrails/appa.toml": initialPolicy(),
+        "guardrails/batteries/README.md": "# How to add one\n",
+        "guardrails/batteries/legacy/appa.toml": "[policy]\nversion = 2\n",
+        "guardrails/batteries/legacy/label.py": "print('{}')\n",
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/openappa/github-sync/repository",
+      payload: {
+        owner: "platform/security",
+        name: "existing",
+        gitlabTokenId,
+        interval: "1h",
+        existing: true,
+        path: "guardrails/appa.toml",
+        replace: true,
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const branch = gitlab.sourceBranch(repo, 1);
+    expect(
+      Object.keys(gitlab.files(repo, branch)).filter((path) =>
+        path.startsWith("guardrails/batteries/"),
+      ),
+    ).toEqual(["guardrails/batteries/README.md"]);
+    expect(gitlab.projects.get(repo)?.mergeRequests[0]?.description).toContain(
+      "`guardrails/batteries/legacy/`",
     );
   });
 
@@ -351,7 +403,7 @@ describe("APPA GitLab sync", () => {
     await syncAppaGithubPolicy(organizationId);
     const files = gitlab.files(repo, "main");
     expect(files).toMatchObject({
-      "guardrails/appa.toml": root,
+      "guardrails/appa.toml": await seeded(root),
       "guardrails/rules/current.toml": current,
       "guardrails/rules/README.md": "# Not a rules file\n",
     });
@@ -403,7 +455,7 @@ describe("APPA GitLab sync", () => {
     });
     // The request's branch holds the current policy where theirs was.
     expect(gitlab.files(repo, gitlab.sourceBranch(repo, 1))["appa.toml"]).toBe(
-      local.content,
+      await seeded(local.content),
     );
   });
 

@@ -2710,6 +2710,30 @@ fn a_desktop_that_does_not_quit_does_not_cost_the_sign_in_to_claude() {
     assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
 }
 
+/// The first setup of Claude Desktop, by a run that no person asked for: it
+/// changes nothing while the app is open, and goes in once it is closed,
+/// with nothing closed, opened or asked.
+#[test]
+fn a_first_setup_that_no_person_asked_for_waits_until_claude_desktop_is_closed() {
+    let run = Run::new();
+    let before = run.files();
+    run.unattended.set(true);
+    run.fake.running.store(true, Ordering::SeqCst);
+    let refused = run
+        .connect(&plan("no-proxy-macos"))
+        .expect_err("Claude Desktop is open");
+    assert!(refused.contains("Claude Desktop is open"), "{refused}");
+    assert_eq!(run.files(), before);
+
+    run.fake.running.store(false, Ordering::SeqCst);
+    run.connect(&plan("no-proxy-macos"))
+        .expect("the first setup");
+    assert_ne!(run.files(), before);
+    for count in [&run.fake.quits, &run.fake.opens, &run.fake.sign_ins] {
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+}
+
 /// A run that no person asked for closes no app. The person may have
 /// opened Claude Desktop since the tray icon looked: its newer setup waits,
 /// and nothing of Desktop changes, whether the newer setup adds something
@@ -2775,7 +2799,10 @@ fn a_run_that_no_person_asked_for_opens_no_sign_in_to_claude() {
         refused.contains("needs your sign-in to Claude"),
         "{refused}"
     );
-    assert!(refused.contains("Connect all"), "{refused}");
+    assert!(
+        refused.contains("`archestra connect claude-desktop`"),
+        "{refused}"
+    );
     assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
     assert_eq!(run.files(), before);
 

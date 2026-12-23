@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use super::command::CommandRunner;
 use super::manifest::{self, ProbePath};
 use super::paths::Environment;
-use super::plan::AppSpec;
+use super::plan::{AppSpec, Part};
 use crate::connect::approval;
 
 /// One app that Archestra has a setup for.
@@ -270,8 +270,9 @@ pub fn find(id: &str) -> Option<&'static App> {
 /// the ChatGPT app runs Codex, and both read Codex's `config.toml` (the
 /// model provider, the gateway, the marketplace). Two setups there would
 /// each undo the other's keys, so one of the two is set up at a time: a
-/// connect of one takes the place of the other's setup, and nothing
-/// connects the second on its own. `None` too where the two read other
+/// connect of one takes the place of the other's setup. The tray icon does
+/// so on its own only where that setup does not do for both
+/// ([`shared_setup`]). `None` too where the two read other
 /// folders ([`settings_folder`]): a `CODEX_HOME` of the shell is Codex's,
 /// and never ChatGPT's.
 pub fn shares_settings_with(id: &str, env: &Environment) -> Option<&'static App> {
@@ -286,6 +287,99 @@ pub fn shared_settings_in_use(id: &str, env: &Environment) -> Option<&'static Ap
     let set_up = !matches!(super::receipt::load(env.home(), other.id), Ok(None))
         || super::legacy::find(other.id, env).is_some();
     set_up.then_some(other)
+}
+
+/// What an app with no setup of its own gets from the setup of the app that
+/// shares its settings ([`shares_settings_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedSetup {
+    /// All of it: the app is connected as the other one is.
+    Whole,
+    /// The app sends its requests to the LLM proxy, and the proxy does not
+    /// see each of its tool calls: a setup of its own makes them direct.
+    ToolCallsUnseen,
+}
+
+/// What `receipt`, the setup of the app that shares the settings of `id`,
+/// gives to `id`.
+///
+/// Both setups write the gateway, the marketplace and the model provider
+/// into the one `config.toml`. They differ in how they make the tool calls
+/// direct for the LLM proxy: ChatGPT's setup does it in `config.toml`, so
+/// Codex gets it too. Codex's does it in the launcher of the shell, which
+/// ChatGPT, started by the system, never runs.
+pub fn shared_setup(id: &str, receipt: &super::receipt::Receipt) -> SharedSetup {
+    if id == "chatgpt" && has_part(receipt, Part::Proxy) {
+        SharedSetup::ToolCallsUnseen
+    } else {
+        SharedSetup::Whole
+    }
+}
+
+/// Whether the setup of `receipt` has the part, and it is on. A receipt of
+/// before keeps no parts: its steps say which it has.
+pub fn has_part(receipt: &super::receipt::Receipt, part: Part) -> bool {
+    !receipt.off.contains(&part)
+        && (receipt.part_switches().contains(&(part, true))
+            || receipt.undo.iter().any(|entry| entry.part == Some(part)))
+}
+
+/// What Codex loses or gets back when ChatGPT's setup takes the place of
+/// its own. Only the person decides that: nothing connects ChatGPT on its
+/// own then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexChange {
+    /// The plugins that Codex got from Archestra go: a setup of ChatGPT has
+    /// only its own.
+    PluginsGo,
+    /// A part comes back that is off, or was left out, for Codex alone.
+    PartsComeBack,
+}
+
+/// How ChatGPT's setup changes Codex in the place of `codex`, its receipt.
+/// `off_for_all`: the parts off for every app, which stay off. Codex's
+/// skills are not looked at where it never had them: the setup of ChatGPT
+/// is then asked for with none (`connecting::starts_without`).
+pub fn change_for_codex(
+    codex: &super::receipt::Receipt,
+    off_for_all: &[Part],
+) -> Option<CodexChange> {
+    let stays_off = |part: &Part| off_for_all.contains(part);
+    if has_part(codex, Part::Plugins) {
+        Some(CodexChange::PluginsGo)
+    } else if codex.off.iter().any(|part| !stays_off(part))
+        || !(has_part(codex, Part::Tools) || stays_off(&Part::Tools))
+    {
+        Some(CodexChange::PartsComeBack)
+    } else {
+        None
+    }
+}
+
+/// The first Codex that gets the gateway's token from the program at each
+/// connection (`http_headers_helper`): `CODEX_HEADERS_HELPER_MIN_VERSION`
+/// of the deployment's Codex plan.
+pub const CODEX_WITH_HEADERS_HELPER: &str = "0.152.0";
+
+/// Whether the Codex of app `id` is too old for the gateway in `receipt`,
+/// the setup of the app that shares its settings. The deployment made that
+/// setup for the Codex of the other app: ChatGPT may carry a newer one than
+/// the person's own `codex`. A version that cannot be read is new enough,
+/// as for the deployment.
+///
+/// It runs `codex --version`: not for the thread of the menu.
+pub fn too_old_for_the_tools(
+    id: &str,
+    receipt: &super::receipt::Receipt,
+    env: &Environment,
+    runner: &dyn CommandRunner,
+) -> bool {
+    // A gateway with no sign-in of its own is one with the helper.
+    let helper =
+        receipt.sign_in.is_none() && receipt.part_switches().contains(&(Part::Tools, true));
+    helper
+        && version_of(id, env, runner)
+            .is_some_and(|own| manifest::is_older(&own, CODEX_WITH_HEADERS_HELPER))
 }
 
 /// Codex's folder as the setup of app `id` changes it: the one its receipt
@@ -322,7 +416,9 @@ fn same_folder(one: &std::path::Path, other: &std::path::Path) -> bool {
 
 /// The version of app `id` on this computer, from `<command> --version`:
 /// the first `major.minor.patch` it prints. `None`: the app has no
-/// command, it is not on `PATH`, or it printed no version.
+/// command, it is not on `PATH`, or it printed no version in time. The tray
+/// icon asks for it on the thread of its checks, which a command that hangs
+/// must not hold.
 pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Option<String> {
     let command = find(id)?.command?;
     let command_env = super::command::CommandEnv {
@@ -333,7 +429,12 @@ pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Op
     };
     let program = runner.find(command, &command_env)?;
     let output = runner
-        .run(&program, &["--version".to_owned()], &command_env)
+        .run_within(
+            &program,
+            &["--version".to_owned()],
+            &command_env,
+            super::status::CHECK_LIMIT,
+        )
         .ok()
         .filter(|output| output.success)?;
     first_version(&output.output)
@@ -370,8 +471,8 @@ fn first_version(text: &str) -> Option<String> {
 impl App {
     /// The setup closes the app and starts it again, because the app reads
     /// its settings only at its start (Claude Desktop). The tray icon does
-    /// not do that on its own: the first setup waits for the person, and a
-    /// newer one for a moment when the app is closed.
+    /// not do that on its own: a setup that no person asked for, the first
+    /// one or a newer one, waits for a moment when the app is closed.
     pub fn closed_for_its_setup(&self) -> bool {
         self.id == super::desktop::CLIENT_ID
     }
@@ -815,6 +916,48 @@ mod tests {
                 Some("codex")
             );
         }
+    }
+
+    /// A receipt from before the parts says by its undo entries that it has
+    /// the LLM proxy.
+    #[test]
+    fn the_proxy_of_a_receipt_with_no_parts_is_in_its_undo_entries() {
+        use crate::connect::receipt::Receipt;
+
+        let receipt = |undo: serde_json::Value| -> Receipt {
+            serde_json::from_value(serde_json::json!({
+                "format": crate::connect::receipt::RECEIPT_FORMAT,
+                "clientId": "codex",
+                "baseUrl": "https://acme.example.com",
+                "setupId": "setup",
+                "revision": 1,
+                "connectedAt": "2026-12-11T12:00:00Z",
+                "programVersion": "1.0.0",
+                "paths": {},
+                "undo": undo,
+                "revokeToken": "token",
+            }))
+            .expect("a receipt")
+        };
+        let entry = |part: Part| {
+            serde_json::json!([{
+                "stepId": "codex.step",
+                "part": part.name(),
+                "kind": "file",
+                "path": "/home/u/.codex/config.toml",
+                "replaced": { "absent": true },
+                "wrote": null,
+            }])
+        };
+        let with_proxy = receipt(entry(Part::Proxy));
+        assert!(with_proxy.parts.is_empty());
+        assert_eq!(
+            shared_setup("chatgpt", &with_proxy),
+            SharedSetup::ToolCallsUnseen
+        );
+        assert_eq!(shared_setup("codex", &with_proxy), SharedSetup::Whole);
+        let tools_only = receipt(entry(Part::Tools));
+        assert_eq!(shared_setup("chatgpt", &tools_only), SharedSetup::Whole);
     }
 
     #[test]

@@ -85,6 +85,10 @@ impl Program for ChildProgram {
         if let Some(path) = crate::user_path::path() {
             command.env("PATH", path);
         }
+        // And Codex's settings where Codex in a terminal reads them.
+        if let Some(folder) = crate::user_path::codex_home() {
+            command.env(crate::connect::paths::CODEX_HOME, folder);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

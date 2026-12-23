@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 use super::secret::{self, Kept};
 use super::sign_in::SUBSCRIPTION_PREFIX;
-use super::{Check, Checked, SignInAsk};
+use super::{Check, Checked, NEEDS_CLAUDE_SIGN_IN, SignInAsk};
 use crate::connect::edit::StepError;
 use crate::connect::journal::JournalEntry;
 use crate::connect::json_text::Document;
@@ -294,9 +294,9 @@ fn obtain(
     // A run that no person asked for opens no page: the person would not
     // know what it is for.
     if cx.unattended {
-        return Err(failed(
-            "Claude Desktop needs your sign-in to Claude, which opens in the browser. Connect it yourself: \"Connect all\" in the menu of the tray icon, or `archestra connect claude-desktop`".to_owned(),
-        ));
+        return Err(failed(format!(
+            "{NEEDS_CLAUDE_SIGN_IN}, which opens in the browser. Connect it yourself: `archestra connect claude-desktop`"
+        )));
     }
     let token = cx
         .desktop

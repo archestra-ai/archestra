@@ -172,6 +172,10 @@ pub struct Hooks {
     /// target is read again: another writer that replaces the file between
     /// the run's read and its rename.
     pub before_rename: Option<FileHook>,
+    /// Runs in each edit after the check that the target is still the file
+    /// that was read, right before the rename: a person who deletes the
+    /// file between the two.
+    pub after_check: Option<FileHook>,
     /// Runs in each edit after the rename, with no lock held, before the
     /// read back: another writer that saves an older copy.
     pub after_rename: Option<FileHook>,

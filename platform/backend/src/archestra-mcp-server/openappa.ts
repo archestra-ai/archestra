@@ -102,6 +102,10 @@ import {
   resolveProposedPolicy,
 } from "@/services/guardrails-policy-proposal";
 import {
+  publishPolicyWithValidations,
+  validationsForChange,
+} from "@/services/openappa-attach-validations";
+import {
   externalConsultAccess,
   listExternalConsults,
 } from "@/services/openappa-external-consults";
@@ -114,7 +118,6 @@ import {
 } from "@/services/openappa-github-sync";
 import {
   getOpenAppaPolicyChangeStatus,
-  publishOpenAppaPolicyChange,
   refuseCredentialLines,
 } from "@/services/openappa-policy-change";
 import {
@@ -152,7 +155,10 @@ import {
   AppaGithubSourceSchema,
   AppaSyncIntervalSchema,
 } from "@/types/openappa-github-sync";
-import { RunPolicyTestsSchema } from "@/types/openappa-policy-tests";
+import {
+  PolicyTestFilesSchema,
+  RunPolicyTestsSchema,
+} from "@/types/openappa-policy-tests";
 import {
   PreviewOpenAppaValidationChangeSchema,
   PublishOpenAppaValidationChangeSchema,
@@ -232,6 +238,10 @@ const MAX_PRECHECK_REFUSAL_BYTES = 64 * 1024;
 const PeerReadArguments = z.strictObject({
   message_id: z.string().min(1).max(128),
 });
+
+const ValidationFilesSchema = PolicyTestFilesSchema.nullish().describe(
+  "New .appa validations to add with this change, each with its `path` and `content`: one for every server the change attaches a battery to. Leave it empty when there are none.",
+);
 
 const registry = defineArchestraTools([
   defineArchestraTool({
@@ -895,8 +905,9 @@ const registry = defineArchestraTools([
     title: "Preview OpenAPPA policy change",
     annotations: { readOnlyHint: true },
     description:
-      'Validate a proposed change to organization.appa.toml and return its unified `diff` and `changed` line counts. This saves nothing. Read the current policy and pass its revision as expectedRevision. To change an existing policy, send `edits`: only the text being replaced and its replacement. To insert rules, replace an anchor line with the new rules followed by that same anchor line. Send `content` only for a first policy or a full rewrite. If an added or changed MCP tool rule names a tool absent from the MCP registry and observed LLM proxy traffic, preview stops and returns `stage: "confirmation_required"` with `unknownTools` instead of a diff. Explain the issue with that list and ask the user via ask_user first. Call preview_guardrails_policy_change again with `allowUnknownTools: true` only if they approve. Check `diff` and `changed` to confirm only the intended lines change. `validations` replays the saved validations against the proposed policy, without recording a run: pass/fail/cannot-run per file, or null when there are none. Explain what the change does, any warnings and any validation it fails to the user, then publish with update_guardrails_policy using the same edits or content and expectedRevision; show the diff when the user asks.',
+      'Validate a proposed change to organization.appa.toml and return its unified `diff` and `changed` line counts. This saves nothing. Read the current policy and pass its revision as expectedRevision. To change an existing policy, send `edits`: only the text being replaced and its replacement. To insert rules, replace an anchor line with the new rules followed by that same anchor line. Send `content` only for a first policy or a full rewrite. If an added or changed MCP tool rule names a tool absent from the MCP registry and observed LLM proxy traffic, preview stops and returns `stage: "confirmation_required"` with `unknownTools` instead of a diff. Explain the issue with that list and ask the user via ask_user first. Call preview_guardrails_policy_change again with `allowUnknownTools: true` only if they approve. Check `diff` and `changed` to confirm only the intended lines change. `validations` replays the saved validations against the proposed policy, without recording a run: pass/fail/cannot-run per file, or null when there are none. `needsValidation` lists each MCP server the change attaches a battery to that has no validation of it yet, with the rules the battery sets under the tool names of that server: write one file for each at its `path` and preview again with `validationFiles`, which are replayed too and published in the same change. `removedValidations` lists the validations of batteries the change detaches, which go with it. Explain what the change does, any warnings and any validation it fails to the user, then publish with update_guardrails_policy using the same edits or content and expectedRevision; show the diff when the user asks.',
     schema: ProposedGuardrailsPolicySchema.extend({
+      validationFiles: ValidationFilesSchema,
       allowUnknownTools: z
         .boolean()
         .nullish()
@@ -961,6 +972,18 @@ const registry = defineArchestraTools([
             instruction: UNKNOWN_TOOLS_CONFIRMATION_INSTRUCTION,
           });
         }
+        const added = args.validationFiles ?? [];
+        const suite = validation.valid
+          ? await validationsForChange({
+              organizationId,
+              userId,
+              before: before.content,
+              after,
+              added: () => added,
+            })
+          : null;
+        const needsValidation = suite?.needed ?? [];
+        const removed = suite?.removed ?? [];
         const [sync, validations, analysis] = await Promise.all([
           getAppaGithubSync(organizationId),
           // Replay the saved validations against the unsaved policy, so the
@@ -973,6 +996,7 @@ const registry = defineArchestraTools([
                   content: after,
                   expectedRevision: before.revision,
                 },
+                suite,
               })
             : null,
           validation.valid
@@ -988,6 +1012,9 @@ const registry = defineArchestraTools([
         return policyChangeResult({
           stage: "preview",
           validations,
+          ...(needsValidation.length > 0 ? { needsValidation } : {}),
+          ...(added.length > 0 ? { validationFiles: added } : {}),
+          ...(removed.length > 0 ? { removedValidations: removed } : {}),
           delivery,
           // Whether the pull request publishing opens merges by itself once
           // its checks pass; the approval says so.
@@ -1012,7 +1039,10 @@ const registry = defineArchestraTools([
           ...(validation.valid &&
           (after !== before.content || before.revision === 0)
             ? {
-                instruction: PREVIEW_APPROVAL_INSTRUCTION,
+                instruction:
+                  needsValidation.length > 0
+                    ? NEEDS_VALIDATION_INSTRUCTION
+                    : PREVIEW_APPROVAL_INSTRUCTION,
               }
             : {}),
           analysis,
@@ -1028,8 +1058,9 @@ const registry = defineArchestraTools([
     shortName: "update_guardrails_policy",
     title: "Publish OpenAPPA policy change",
     description:
-      "Publish a change to organization.appa.toml. Call preview_guardrails_policy_change first, explain what the change does and its warnings, then send the same `edits` or `content` and the same expectedRevision that were previewed. Use `edits` to change an existing policy and `content` only for a first policy or a full rewrite. The result carries the published `diff` and `changed` line counts. When Git sync is configured, this opens a pull request (a merge request on GitLab) through the configured credential; the policy takes effect after merge and sync. With `autoMerge: true` the pull request merges by itself once its checks pass: follow its result's `instruction`. Otherwise it saves a local revision immediately. On conflict, re-read and reconcile. A local revision applies to open and new conversations at their next call. The organization's first saved policy also turns enforcement on when the caller is an administrator; later saves leave it unchanged. Report `enforcement` to the user. Report any inactive effective battery.",
+      "Publish a change to organization.appa.toml. Call preview_guardrails_policy_change first, explain what the change does and its warnings, then send the same `edits` or `content`, `validationFiles` and expectedRevision that were previewed. Use `edits` to change an existing policy and `content` only for a first policy or a full rewrite. The result carries the published `diff` and `changed` line counts. When Git sync is configured, this opens a pull request (a merge request on GitLab) through the configured credential; the policy takes effect after merge and sync. With `autoMerge: true` the pull request merges by itself once its checks pass: follow its result's `instruction`. Otherwise it saves a local revision immediately. On conflict, re-read and reconcile. A local revision applies to open and new conversations at their next call. The organization's first saved policy also turns enforcement on when the caller is an administrator; later saves leave it unchanged. Report `enforcement` to the user. Report any inactive effective battery. `validationFiles` go in the same pull request and run once it is merged and synced; saved locally they run at once, and `run` holds the result.",
     schema: ProposedGuardrailsPolicySchema.extend({
+      validationFiles: ValidationFilesSchema,
       title: z
         .string()
         .trim()
@@ -1045,7 +1076,11 @@ const registry = defineArchestraTools([
     handler: ({ args, context }) =>
       refusalAsResult(async () => {
         const ids = organizationUser(context, AUTHENTICATED_CONTEXT_REQUIRED);
-        const saved = await publishOpenAppaPolicyChange({ ...args, ...ids });
+        const saved = await publishPolicyWithValidations({
+          ...args,
+          ...ids,
+          validationFiles: args.validationFiles ?? [],
+        });
         if (saved.delivery !== "revision") return policyChangeResult(saved);
         return policyChangeResult(await withLocalEnforcement(saved, ids));
       }),
@@ -1232,7 +1267,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_GET_REMEDY_PLANS_SHORT_NAME,
     title: "Read a blocked call's ruling and remedy plans",
     description:
-      "Read why the organization's guardrails policy blocked a tool call, and which remedy plans the policy offers. The platform puts this call in the place of the blocked call. It runs nothing and changes nothing. A plan fits unless the narrower session could no longer do what the user asked for. Apply a fitting plan with execute_remedy_plan. Use the offer_id and plan from the ruling. execute_remedy_plan asks the user for approval when the policy requires it. After the plan is authorized, retry the original call. If the ruling offers no plan, explain the ruling to the user.",
+      "Read why the organization's guardrails policy blocked a tool call, and which remedy plans the policy offers. The platform puts this call in the place of the blocked call. It runs nothing and changes nothing. A plan fits unless the narrower session could no longer do what the user asked for. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with execute_remedy_plan. Use the offer_id and plan from the ruling. execute_remedy_plan asks the user for approval when the policy requires it. After the plan is authorized, retry the original call. If the ruling offers no plan, explain the ruling to the user.",
     schema: NoticeArguments,
     async handler({ args }) {
       // The ruling the runtime already made, carried by the call itself. This
@@ -1792,8 +1827,11 @@ function organization(context: ArchestraContext): string {
 const UNKNOWN_TOOLS_CONFIRMATION_INSTRUCTION =
   "No preview was created yet because one or more rules name MCP tools that are neither in the MCP registry nor observed in LLM proxy traffic. Explain the issue to the user, list every tool in `unknownTools` (and any close matches in `closest`), and ask with the ask_user tool (or the client's own question tool) whether they really want to create rules for these tools first. Do not claim they cover registered server tools. Only if the user approves creating rules for them, call preview_guardrails_policy_change again with the same edits or content, expectedRevision, and `allowUnknownTools: true` to proceed to the preview flow. If the user picks existing tool names instead, update the edits to use those names and call preview_guardrails_policy_change.";
 
+const NEEDS_VALIDATION_INSTRUCTION =
+  "Nothing is saved yet, and do not ask for approval yet. This change attaches a battery to every server in `needsValidation`, and no validation checks that server under the battery. For each entry write one validation of the battery's main promise for that server, from its `rules`, as **Validate an attached battery** in the appa-guide skill's references/validation.md says, and save it at the entry's `path`. Then call preview_guardrails_policy_change again with the same edits or content and expectedRevision, and `validationFiles` with every file.";
+
 const PREVIEW_APPROVAL_INSTRUCTION =
-  "Nothing is saved yet. In this same turn, summarize in 2-4 short bullets what the change does to agents and tools (not the TOML), and name any saved validation in `validations` that failed or could not run, then ask the user to approve it with the ask_user tool, or the client's own question tool. Do not end the turn without that question, even when the user said not to publish until they approve: the question is how they approve. After approval, call update_guardrails_policy with the same edits or content and expectedRevision.";
+  "Nothing is saved yet. In this same turn, summarize in 2-4 short bullets what the change does to agents and tools (not the TOML), say what each file in `validationFiles` checks, and name any validation in `validations` that failed or could not run, then ask the user to approve it with the ask_user tool, or the client's own question tool. Do not end the turn without that question, even when the user said not to publish until they approve: the question is how they approve. After approval, call update_guardrails_policy with the same edits or content, validationFiles and expectedRevision.";
 
 /** What a yell tells the agent when the Yell tool only records. */
 const YELL_RESULT_GUARDRAILS_UNCHANGED =

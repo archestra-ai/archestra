@@ -4,7 +4,13 @@ import { type ToolEntry, toolEntries, toolHeaderLines } from "./policy-text";
 
 // The native package loader reserves this name for the bundled battery.
 export const WORKSPACE_BATTERY = "google-workspace";
-export const DRIVE_ACCOUNT = "google-workspace.drive-account";
+/** What the host answers about a Drive call with the member's own grant. */
+export const DRIVE_CHECKS = [
+  "google-workspace.drive-account",
+  "google-workspace.drive-search",
+  "google-workspace.file-readers",
+  "google-workspace.drive-readers",
+] as const;
 export const WORKSPACE_DIRECTORY = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
 
 /** A battery as this deployment composes it: its base, and the target before it. */
@@ -20,9 +26,9 @@ export type DeployedBattery = {
 };
 
 /**
- * The target a battery deploys as: multi-user when it declares one that reads
- * a credential of its own, the deployment can run its helpers, and every
- * credential it reads is bound; otherwise its base alone.
+ * The target a battery deploys as: multi-user when it declares a policy for it,
+ * the deployment can run its helpers, and every credential it reads is bound;
+ * otherwise its base alone.
  */
 export function deployBattery(params: {
   battery: BatteryPackage;
@@ -33,8 +39,10 @@ export function deployBattery(params: {
   const multiUser = battery.multiUser;
   const deploysMultiUser =
     multiUser !== undefined &&
-    (sandboxEnabled || battery.name === WORKSPACE_BATTERY) &&
-    multiUser.targetCredentials.length > 0 &&
+    (sandboxEnabled ||
+      multiUser.externals.length === 0 ||
+      battery.name === WORKSPACE_BATTERY) &&
+    multiUser.policy !== battery.base &&
     multiUser.credentials.every(isBound);
   return deployedFromRow(battery, deploysMultiUser ? "multi-user" : null);
 }

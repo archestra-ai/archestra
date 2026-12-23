@@ -106,7 +106,7 @@ export type CuratorChatParams = Omit<
  * Run the curator agent for one scope: a private socket relays its model turns
  * to {@link nocturneChatTurn} and its host-tool calls to `hostTools`; the child
  * gets no environment beyond what git needs, and its whole process group dies
- * at the wall-clock limit, on `abortSignal`, or on the first relay failure.
+ * when it goes silent, on `abortSignal`, or on the first relay failure.
  * With `turns`, a turn the store already holds is answered from it.
  */
 export async function runCuratorAgent(params: {
@@ -170,7 +170,8 @@ export async function runCuratorAgent(params: {
       cwd,
       env,
       stdin,
-      wallClockMs: (input.timeout_secs + KILL_GRACE_SECS) * 1000,
+      silenceMs: (input.timeout_secs + KILL_GRACE_SECS) * 1000,
+      lastHeardAt: relay.lastHeardAt,
       abortSignal: params.abortSignal,
       relayFailed: relay.failed,
     });
@@ -189,6 +190,8 @@ export async function runCuratorAgent(params: {
       case "relay_failed":
         return failed({ kind: "protocol", detail: "relay failed" }, at);
     }
+    if (exit.code === STALLED_EXIT_CODE)
+      return failed({ kind: "timed_out" }, at);
     if (exit.code !== 0) {
       return failed(
         { kind: "exited", code: exit.code, signal: exit.signal },
@@ -336,7 +339,9 @@ export async function startCuratorRelay(params: {
     failedController.abort();
   };
 
+  let heardAt = 0;
   const handleFrame = async (line: string): Promise<unknown> => {
+    heardAt = Date.now();
     let frame: unknown;
     try {
       frame = JSON.parse(line);
@@ -595,6 +600,8 @@ export async function startCuratorRelay(params: {
     failedAt: () => failedAt,
     /** Where the agent is: the turn it asked and has no answer to, or the next one. */
     position: () => position(),
+    /** When the agent last sent a frame, in ms since the epoch; 0 before the first. */
+    lastHeardAt: () => heardAt,
     /** Resolves once every frame in progress has its reply. */
     settled,
     close: async () => {
@@ -613,8 +620,13 @@ const CARGO_TARGET = fileURLToPath(
   new URL("../../../archestra-rs/target", import.meta.url),
 );
 const SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin";
-/** The agent stops itself at `timeout_secs`; this is for one that does not. */
+/**
+ * The agent stops itself after `timeout_secs` without a new decision; this
+ * is for one that hangs, which sends nothing for longer than that.
+ */
 const KILL_GRACE_SECS = 15;
+/** The agent's own exit when it stopped itself as stuck. */
+const STALLED_EXIT_CODE = 3;
 /** `sun_path` on macOS; Linux allows 108. */
 const MAX_SOCKET_PATH_BYTES = 103;
 /** A model turn frame carries the whole conversation so far. */
@@ -933,7 +945,8 @@ async function runChild(params: {
   cwd: string;
   env: Record<string, string>;
   stdin: string;
-  wallClockMs: number;
+  silenceMs: number;
+  lastHeardAt: () => number;
   abortSignal: AbortSignal | undefined;
   relayFailed: AbortSignal;
 }): Promise<ChildExit> {
@@ -958,7 +971,15 @@ async function runChild(params: {
       killedFor ??= reason;
       killGroup();
     };
-    const timer = setTimeout(() => stop("timed_out"), params.wallClockMs);
+    const startedAt = Date.now();
+    let timer: NodeJS.Timeout;
+    const watch = () => {
+      const heardAt = Math.max(startedAt, params.lastHeardAt());
+      const left = heardAt + params.silenceMs - Date.now();
+      if (left <= 0) return stop("timed_out");
+      timer = setTimeout(watch, left);
+    };
+    watch();
     const onAbort = () => stop("aborted");
     const onRelayFailed = () => stop("relay_failed");
     params.abortSignal?.addEventListener("abort", onAbort, { once: true });

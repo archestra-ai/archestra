@@ -231,6 +231,11 @@ pub struct AppLine {
     /// The setup of an app that is connected, as `connect::status` says it.
     /// `None`: none, or its receipt cannot be read.
     pub setup: Option<Setup>,
+    /// The client has no setup of its own, and one of another client on the
+    /// same settings reaches it (Codex and ChatGPT).
+    pub shared: Option<Shared>,
+    /// Why a client that connects on its own has not done so yet.
+    pub waits: Option<Waits>,
     /// The steps of the run of the app that is in work, as its status has
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
@@ -240,6 +245,40 @@ pub struct AppLine {
     /// A Cancel of the run that works on the app stops it with no harm
     /// ([`super::actions::Runs::can_cancel`]).
     pub cancellable: bool,
+}
+
+/// How the setup of another client reaches one with none of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shared {
+    /// The client is connected through `setup`, the one of the client
+    /// `with`, and is no better off than it.
+    Whole {
+        with: &'static str,
+        setup: Setup,
+        /// The Codex of this client is too old for the gateway of that
+        /// setup, so it has no tools.
+        too_old: bool,
+    },
+    /// The client is not connected: with the setup of `with` alone, the LLM
+    /// proxy does not see each of its tool calls.
+    /// `change`: why the client does not take the place of that setup on
+    /// its own.
+    ToolCallsUnseen {
+        with: &'static str,
+        change: Option<crate::connect::apps::CodexChange>,
+    },
+}
+
+/// Why a client that the tray icon connects on its own is not connected yet
+/// ([`super::actions::auto_connect`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waits {
+    /// Its setup needs the app closed, and the app runs.
+    Closed,
+    /// Its setup needs the person's sign-in to Claude, in the browser.
+    ClaudeSignIn,
+    /// The connect failed, as the run said it.
+    Failed(String),
 }
 
 /// A run that turns one part of an app's setup on or off.
@@ -979,19 +1018,29 @@ pub fn overview(state: &State) -> Overview {
             } else {
                 app.run.as_slice()
             };
-            let state = match &app.status {
-                AppStatus::ConnectedElsewhere(context) => format!("Connected to {context}"),
+            let mut lines: Vec<Line> = steps
+                .iter()
+                .map(|step| Line {
+                    part: step.part.clone(),
+                    ..Line::of(&step.label, &step.state, step.sign)
+                })
+                .collect();
+            if app.status == AppStatus::Connected
+                && matches!(app.shared, Some(Shared::Whole { too_old: true, .. }))
+            {
+                let tools = crate::connect::plan::Part::Tools.label();
+                lines.push(Line::of(tools, too_old_state(app.label), Sign::Needs));
+            }
+            let state = match (&app.status, &app.shared) {
+                (AppStatus::ConnectedElsewhere(context), _) => format!("Connected to {context}"),
+                (AppStatus::Connected, Some(Shared::Whole { with, .. })) => {
+                    format!("{words}, same setup as {with}")
+                }
                 _ => words.to_owned(),
             };
             Some(Line {
                 id: Some(app.id),
-                lines: steps
-                    .iter()
-                    .map(|step| Line {
-                        part: step.part.clone(),
-                        ..Line::of(&step.label, &step.state, step.sign)
-                    })
-                    .collect(),
+                lines,
                 ..Line::of(app.label, state, sign)
             })
         })
@@ -1601,9 +1650,17 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
 /// failed, amber when a step or the sign-in needs the person, else green.
 /// It is never greener than the steps behind it.
 fn connected_sign(app: &AppLine) -> Sign {
-    let Some(setup) = &app.setup else {
-        return Sign::On;
-    };
+    if let Some(Shared::Whole { setup, too_old, .. }) = &app.shared {
+        return match setup_sign(setup) {
+            Sign::On if *too_old => Sign::Needs,
+            sign => sign,
+        };
+    }
+    app.setup.as_ref().map_or(Sign::On, setup_sign)
+}
+
+/// The sign of the setup of a connected client.
+pub(super) fn setup_sign(setup: &Setup) -> Sign {
     if setup.steps.iter().any(|step| step.sign == Sign::Failed) {
         Sign::Failed
     } else if setup.needs_person || setup.sign_in_needed {
@@ -1822,6 +1879,57 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
 /// person or failed is one line. A client with nothing wrong says its
 /// state.
 fn app_help(app: &AppLine, words: &str) -> String {
+    // Not while a run works on the client: the line says the run.
+    if let (Some(waits), AppStatus::NotConnected) = (&app.waits, &app.status) {
+        let why = match waits {
+            Waits::Closed => format!("Connects on its own after you quit {}", app.label),
+            Waits::ClaudeSignIn => format!(
+                "Needs your sign-in to Claude: run archestra connect {}",
+                app.id
+            ),
+            Waits::Failed(said) => said.clone(),
+        };
+        return format!("{words}\n{why}").trim_end().to_owned();
+    }
+    match (&app.shared, &app.status) {
+        (
+            Some(Shared::Whole {
+                with,
+                setup,
+                too_old,
+            }),
+            AppStatus::Connected,
+        ) => {
+            let mut lines = vec![words.to_owned(), format!("Uses the same setup as {with}")];
+            lines.extend(setup_help(setup));
+            if *too_old {
+                let tools = crate::connect::plan::Part::Tools.label();
+                lines.push(format!("{tools}: {}", too_old_state(app.label)));
+            }
+            return lines.join("\n");
+        }
+        (
+            Some(Shared::ToolCallsUnseen { with, change }),
+            AppStatus::NotConnected | AppStatus::Remembered,
+        ) => {
+            let mut help = format!(
+                "{words}\nWith the setup of {with}, the LLM proxy does not see every tool call"
+            );
+            // Why it waits for the person.
+            if let Some(change) = change {
+                help.push_str(&match change {
+                    crate::connect::apps::CodexChange::PluginsGo => {
+                        format!("\nConnecting it removes the plugins of {with}, so it waits for you")
+                    }
+                    crate::connect::apps::CodexChange::PartsComeBack => {
+                        format!("\nConnecting it turns on parts that are off in {with}, so it waits for you")
+                    }
+                });
+            }
+            return help;
+        }
+        _ => {}
+    }
     let Some(setup) = app
         .setup
         .as_ref()
@@ -1829,6 +1937,23 @@ fn app_help(app: &AppLine, words: &str) -> String {
     else {
         return words.to_owned();
     };
+    let lines = setup_help(setup);
+    if lines.is_empty() {
+        return words.to_owned();
+    }
+    lines.join("\n")
+}
+
+/// The state of the tools of a client whose Codex is too old for them.
+fn too_old_state(label: &str) -> String {
+    format!(
+        "Needs Codex {} or later. Update {label}",
+        crate::connect::apps::CODEX_WITH_HEADERS_HELPER
+    )
+}
+
+/// The steps of a setup that need the person or failed, one line each.
+fn setup_help(setup: &Setup) -> Vec<String> {
     let mut lines: Vec<String> = setup
         .steps
         .iter()
@@ -1841,10 +1966,7 @@ fn app_help(app: &AppLine, words: &str) -> String {
     if setup.sign_in_needed && !lines.iter().any(|line| line == SIGN_IN_HELP) {
         lines.insert(0, SIGN_IN_HELP.to_owned());
     }
-    if lines.is_empty() {
-        return words.to_owned();
-    }
-    lines.join("\n")
+    lines
 }
 
 /// The line under a connected client that finishes its connection to the
@@ -1865,7 +1987,11 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         AppStatus::NotInstalled => (Sign::Missing, "Not installed"),
         AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotKnown => return None,
         AppStatus::Connected => {
-            let sign_in_needed = app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed);
+            let setup = match &app.shared {
+                Some(Shared::Whole { setup, .. }) => Some(setup),
+                _ => app.setup.as_ref(),
+            };
+            let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
             let words = if sign_in_needed {
                 "Finish connecting"
             } else {
@@ -2348,6 +2474,7 @@ fn item(label: String, action: Action, mark: Mark) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connect::apps::CodexChange;
 
     fn context(name: &str, current: bool) -> ContextLine {
         ContextLine {
@@ -2365,6 +2492,8 @@ mod tests {
             connected_here: status == AppStatus::Connected,
             status,
             setup: None,
+            shared: None,
+            waits: None,
             run: Vec::new(),
             part_run: None,
             cancellable: true,
@@ -4151,6 +4280,184 @@ mod tests {
             }),
             "Connecting"
         );
+    }
+
+    /// A client that connects on its own says what it waits for, while it is
+    /// not connected.
+    #[test]
+    fn a_client_that_waits_to_connect_says_for_what() {
+        let help = |status: AppStatus, words: &str, waits: Waits| {
+            app_help(
+                &AppLine {
+                    waits: Some(waits),
+                    ..app("claude-desktop", "Claude Desktop", status)
+                },
+                words,
+            )
+        };
+        let off = |waits| help(AppStatus::NotConnected, "Not connected", waits);
+        assert_eq!(
+            off(Waits::Closed),
+            "Not connected\nConnects on its own after you quit Claude Desktop"
+        );
+        assert_eq!(
+            off(Waits::ClaudeSignIn),
+            "Not connected\nNeeds your sign-in to Claude: run archestra connect claude-desktop"
+        );
+        assert_eq!(
+            off(Waits::Failed("The deployment said no.".to_owned())),
+            "Not connected\nThe deployment said no."
+        );
+        assert_eq!(off(Waits::Failed(String::new())), "Not connected");
+        assert_eq!(
+            help(AppStatus::Connecting, "Connecting", Waits::Closed),
+            "Connecting"
+        );
+    }
+
+    /// Codex and ChatGPT read the same settings: a client that the setup of
+    /// the other one connects is on, and its texts name the other one.
+    #[test]
+    fn a_client_connected_through_the_setup_of_another_says_so() {
+        let shared = |status: AppStatus, shared: Shared| AppLine {
+            shared: Some(shared),
+            ..app("codex", "Codex", status)
+        };
+        let through = |setup: Setup, too_old: bool| {
+            shared(
+                AppStatus::Connected,
+                Shared::Whole {
+                    with: "ChatGPT",
+                    setup,
+                    too_old,
+                },
+            )
+        };
+        let whole = |sign| {
+            let step = Step::of("LLM proxy", "state", sign);
+            let setup = Setup {
+                steps: vec![step],
+                ..Setup::default()
+            };
+            through(setup, false)
+        };
+        assert_eq!(
+            app_help(&whole(Sign::On), "Connected"),
+            "Connected\nUses the same setup as ChatGPT"
+        );
+        assert_eq!(
+            app_help(&whole(Sign::Failed), "Connected"),
+            "Connected\nUses the same setup as ChatGPT\nLLM proxy: state"
+        );
+        // The setup waits for the person, or gives this client no tools.
+        let waiting = through(
+            Setup {
+                sign_in_needed: true,
+                ..Setup::default()
+            },
+            false,
+        );
+        assert_eq!(app_face(&waiting), Some((Sign::Needs, "Finish connecting")));
+        assert_eq!(
+            app_help(&waiting, "Finish connecting"),
+            "Finish connecting\nUses the same setup as ChatGPT\nNot connected to the MCP gateway yet"
+        );
+        let too_old = through(Setup::default(), true);
+        assert_eq!(app_face(&too_old), Some((Sign::Needs, "Connected")));
+        assert_eq!(
+            app_help(&too_old, "Connected"),
+            "Connected\nUses the same setup as ChatGPT\nTools: Needs Codex 0.152.0 or later. Update Codex"
+        );
+        let unseen = shared(
+            AppStatus::NotConnected,
+            Shared::ToolCallsUnseen {
+                with: "Codex",
+                change: None,
+            },
+        );
+        const UNSEEN: &str =
+            "Not connected\nWith the setup of Codex, the LLM proxy does not see every tool call";
+        assert_eq!(app_help(&unseen, "Not connected"), UNSEEN);
+        for (change, why) in [
+            (
+                CodexChange::PluginsGo,
+                "Connecting it removes the plugins of Codex, so it waits for you",
+            ),
+            (
+                CodexChange::PartsComeBack,
+                "Connecting it turns on parts that are off in Codex, so it waits for you",
+            ),
+        ] {
+            let waits = shared(
+                AppStatus::NotConnected,
+                Shared::ToolCallsUnseen {
+                    with: "Codex",
+                    change: Some(change),
+                },
+            );
+            assert_eq!(
+                app_help(&waits, "Not connected"),
+                format!("{UNSEEN}\n{why}")
+            );
+        }
+        // While a run works on it, the line says the run.
+        let connecting = AppLine {
+            status: AppStatus::Connecting,
+            ..whole(Sign::On)
+        };
+        assert_eq!(app_help(&connecting, "Connecting"), "Connecting");
+
+        // `archestra status`: the words name the other client, and the sign
+        // is no better than the one of the setup.
+        let line = |app: AppLine| {
+            let state = State {
+                apps: vec![app],
+                ..state()
+            };
+            let line = overview(&state).clients.expect("clients").lines.remove(0);
+            assert!(line.lines.is_empty(), "the parts are under the other one");
+            (line.sign, line.state)
+        };
+        assert_eq!(
+            line(whole(Sign::On)),
+            (Sign::On, "Connected, same setup as ChatGPT".to_owned())
+        );
+        assert_eq!(line(whole(Sign::Failed)).0, Sign::Failed);
+        assert_eq!(
+            line(waiting),
+            (
+                Sign::Needs,
+                "Finish connecting, same setup as ChatGPT".to_owned()
+            )
+        );
+        // The tools are missing for this client only: its own line says it.
+        let state_with = State {
+            apps: vec![too_old],
+            ..state()
+        };
+        let codex = overview(&state_with)
+            .clients
+            .expect("clients")
+            .lines
+            .remove(0);
+        assert_eq!(codex.sign, Sign::Needs);
+        assert_eq!(
+            codex.lines,
+            [Line::of(
+                "Tools",
+                "Needs Codex 0.152.0 or later. Update Codex".to_owned(),
+                Sign::Needs
+            )]
+        );
+        assert_eq!(line(unseen), (Sign::Off, "Not connected".to_owned()));
+
+        // Nothing is left to connect.
+        let done = State {
+            offers_now: true,
+            apps: vec![whole(Sign::On)],
+            ..state()
+        };
+        assert!(!connects(&done));
     }
 
     #[test]

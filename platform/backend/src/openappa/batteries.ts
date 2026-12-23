@@ -23,6 +23,7 @@ import OrganizationModel from "@/models/organization";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ToolModel from "@/models/tool";
+import type { RepositoryBatteries } from "@/openappa/repository-batteries";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { CredentialAccess } from "@/services/credential-access";
 import {
@@ -110,7 +111,7 @@ class OpenAppaBatteriesService {
   private readonly recomposing = new Map<string, Slot<Recomposition>>();
   /** Concurrent reads of one organization share a single policy read. */
   private readonly reading = new Map<string, Promise<EffectivePolicy>>();
-  /** Every battery this organization can include, bundled and uploaded, with its rows. */
+  /** Every battery this organization has or can include, with its rows. */
   async listBatteries(organizationId: string): Promise<BatterySummary[]> {
     const { installs } = await this.current(organizationId);
     const installsByBattery = new Map<string, BatteryInstall[]>();
@@ -362,7 +363,7 @@ class OpenAppaBatteriesService {
       return { entry, name: entry, kind: "repository", content };
     }
     const root = await guardrailsPolicyService.get(organizationId);
-    const resolution = await openappaDeclarations.resolve({
+    const { resolution } = await openappaDeclarations.resolveWithBindings({
       organizationId,
       content: root.content,
     });
@@ -487,6 +488,8 @@ class OpenAppaBatteriesService {
   async composeInDeployment(params: {
     organizationId: string;
     content: string;
+    /** Repository batteries `content` spells by hash, read from a commit. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<{
     refusal: string[];
     heldBack: string[];
@@ -504,6 +507,7 @@ class OpenAppaBatteriesService {
       organizationId,
       root: { ...root, content },
       governed: installs.flatMap((install) => install.catalogId ?? []),
+      repositoryBatteries: params.repositoryBatteries,
     });
     const held = heldBack(planned.batteries);
     const composed = await openappaDeclarations.composeForCheck({
@@ -1186,6 +1190,22 @@ class OpenAppaBatteriesService {
     };
   }
 
+  /** Keep the policy repository's batteries, which a composition runs helpers from. */
+  async storeRepositoryBatteries(params: {
+    organizationId: string;
+    batteries: RepositoryBatteries;
+  }): Promise<void> {
+    await OpenAppaBatteryPackageModel.insertFromRepository({
+      organizationId: params.organizationId,
+      packages: [...params.batteries].map(([contentHash, battery]) => ({
+        name: battery.name,
+        description: battery.description,
+        contentHash,
+        files: battery.files,
+      })),
+    });
+  }
+
   /** Delete stored bytes nothing spells: the policy keeps every version it names. */
   async deletePackage(params: {
     organizationId: string;
@@ -1243,7 +1263,7 @@ class OpenAppaBatteriesService {
   }): Promise<boolean> {
     const { organizationId, contentHash } = params;
     const latest = await guardrailsPolicyService.get(organizationId);
-    const resolution = await openappaDeclarations.resolve({
+    const { resolution } = await openappaDeclarations.resolveWithBindings({
       organizationId,
       content: latest.content,
     });
@@ -1307,6 +1327,12 @@ class OpenAppaBatteriesService {
         organizationId,
         root,
         governed: previous.flatMap((install) => install.catalogId ?? []),
+      });
+      // Their scripts run from the stored packages, whatever the host of the
+      // repository answers later.
+      await this.storeRepositoryBatteries({
+        organizationId,
+        batteries: planned.repositoryBatteries,
       });
       // Rows the plan already agrees with are left alone: rewriting them would
       // touch every row of the organization on a call that changed nothing.
@@ -1574,11 +1600,13 @@ class OpenAppaBatteriesService {
     root: GuardrailsPolicy;
     /** Catalogs the organization already governs; read even if no target names them. */
     governed: readonly string[];
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<PlannedComposition> {
     const { organizationId, governed } = params;
     const bound = await openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.root.content,
+      repositoryBatteries: params.repositoryBatteries,
     });
     const { resolution, credentialSource } = bound;
     // A root whose repository files cannot be read composes as written: the
@@ -1789,6 +1817,7 @@ class OpenAppaBatteriesService {
       unusedAliases: resolution.aliases.filter(
         (alias) => !declared.has(alias.namespace),
       ),
+      repositoryBatteries: bound.repositoryBatteries,
       ...(bound.included ? { included: bound.included } : {}),
       ...(bound.foldErrors ? { foldErrors: bound.foldErrors } : {}),
     };
@@ -1850,7 +1879,10 @@ class OpenAppaBatteriesService {
     );
   }
 
-  /** Bundled batteries and the newest stored package of every uploaded name. */
+  /**
+   * Bundled batteries, the newest stored package of every uploaded name and
+   * the policy repository's own, which its include line already takes in.
+   */
   private async availableBatteries(
     organizationId: string,
   ): Promise<AvailableBatteries> {
@@ -1863,8 +1895,10 @@ class OpenAppaBatteriesService {
       });
     // One stored package's bytes say nothing about another's, so the newest
     // version of every name is inspected concurrently, bounded like a recompile.
-    const newest =
-      await OpenAppaBatteryPackageModel.listNewestPerName(organizationId);
+    const [newest, root] = await Promise.all([
+      OpenAppaBatteryPackageModel.listNewestPerName(organizationId),
+      guardrailsPolicyService.get(organizationId),
+    ]);
     const inspected = await mapWithConcurrency(
       newest,
       RECOMPILE_CONCURRENCY,
@@ -1884,6 +1918,16 @@ class OpenAppaBatteriesService {
         package: result.value.battery,
       });
     });
+    const { batteries } = await openappaRepositoryIncludes.expand({
+      organizationId,
+      content: root.content,
+    });
+    for (const [contentHash, battery] of batteries)
+      available.set(battery.name, {
+        source: "repository",
+        contentHash,
+        package: battery,
+      });
     return available;
   }
 
@@ -2343,6 +2387,8 @@ type PlannedComposition = {
   batteries: PlannedBattery[];
   rows: BatteryInstallRow[];
   unusedAliases: PolicyDeclarationsView["unusedAliases"];
+  /** The policy repository's own batteries among the resolved ones. */
+  repositoryBatteries: RepositoryBatteries;
   /** The repository files folded into the root, when it includes any. */
   included?: Array<{ path: string; sha256: string; tools?: string[] }>;
   /** Why the root's repository files could not be read; it is then refused. */

@@ -48,6 +48,17 @@ export const test = base.extend<Fixtures & AutoFixtures>({
         // redirects to /next and the spec fails where it looks for the old
         // page.
       }
+      // The dev server draws the "Not kit" marker in the bottom-right
+      // corner, over the footer buttons of full-page forms. No spec is about
+      // it, so it is hidden for all of them.
+      const hide = () => {
+        const style = document.createElement("style");
+        style.textContent =
+          '[data-testid="not-kit-marker"] { display: none !important; }';
+        document.head.append(style);
+      };
+      if (document.head) hide();
+      else document.addEventListener("DOMContentLoaded", hide);
     });
     await use(context);
   },

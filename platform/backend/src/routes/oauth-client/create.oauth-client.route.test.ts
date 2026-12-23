@@ -278,6 +278,83 @@ test("a narrowed token and a removed live capability cannot reach the other API"
   expect(next).toMatchObject({ ok: false, statusCode: 400 });
 });
 
+test("an allowed list takes only gateways and agents the editor can use, and keeps entries already on it", async ({
+  makeMember,
+  makeUser,
+  makeAgent,
+}) => {
+  const admin = await makeUser();
+  await makeMember(admin.id, ctx.organizationId, { role: "admin" });
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "editor" });
+  const hiddenAgent = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "agent",
+    authorId: admin.id,
+    access: "personal",
+  });
+  const hiddenGateway = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "mcp_gateway",
+    authorId: admin.id,
+    access: "personal",
+  });
+  const usable = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "agent",
+  });
+  const post = (payload: Record<string, unknown>) =>
+    ctx.app.inject({ method: "POST", url: "/api/oauth-clients", payload });
+
+  for (const payload of [
+    {
+      name: "Hidden agent",
+      scopes: ["a2a"],
+      allowedGatewayIds: [hiddenAgent.id],
+    },
+    {
+      name: "Hidden gateway",
+      scopes: ["mcp"],
+      grantType: "authorization_code",
+      redirectUris: ["https://app.example.com/callback"],
+      allowedGatewayIds: [hiddenGateway.id],
+    },
+  ]) {
+    const refused = await post(payload);
+    expect(refused.statusCode, refused.body).toBe(404);
+  }
+  const allowed = await post({
+    name: "Usable agent",
+    scopes: ["a2a"],
+    allowedGatewayIds: [usable.id],
+  });
+  expect(allowed.statusCode, allowed.body).toBe(200);
+
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Listed by an administrator",
+    scopes: ["a2a"],
+    allowedGatewayIds: [hiddenAgent.id],
+  });
+  const update = (allowedGatewayIds: string[]) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: { name: "Renamed", scopes: ["a2a"], allowedGatewayIds },
+    });
+  const renamed = await update([hiddenAgent.id, usable.id]);
+  expect(renamed.statusCode, renamed.body).toBe(200);
+  const hiddenAgentTwo = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "agent",
+    authorId: admin.id,
+    access: "personal",
+  });
+  expect((await update([hiddenAgent.id, hiddenAgentTwo.id])).statusCode).toBe(
+    404,
+  );
+});
+
 test("validates capability-specific targets and refuses foreign organization bindings", async ({
   makeMember,
   makeAgent,

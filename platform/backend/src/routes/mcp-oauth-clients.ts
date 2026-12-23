@@ -12,11 +12,15 @@ import { z } from "zod";
 import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
 import {
   AgentModel,
+  AgentTeamModel,
   McpOauthClientModel,
   OauthClientLabelModel,
 } from "@/models";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import { validateOauthServiceAccountBinding } from "@/services/oauth-service-account";
+import {
+  requireOauthServiceAccountManagement,
+  validateOauthServiceAccountBinding,
+} from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -195,6 +199,7 @@ const mcpOauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (body.allowedGatewayIds && body.allowedGatewayIds.length > 0) {
         await validateMcpOauthClientConfig({
           organizationId,
+          userId: user.id,
           allowedGatewayIds: body.allowedGatewayIds,
         });
       }
@@ -246,19 +251,22 @@ const mcpOauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         action: "update",
       });
 
-      if (body.allowedGatewayIds && body.allowedGatewayIds.length > 0) {
-        await validateMcpOauthClientConfig({
-          organizationId,
-          allowedGatewayIds: body.allowedGatewayIds,
-        });
-      }
       const existing = await McpOauthClientModel.findById({
         id: params.id,
         organizationId,
       });
       if (!existing) throw new ApiError(404, "OAuth client not found");
+      if (body.allowedGatewayIds && body.allowedGatewayIds.length > 0) {
+        await validateMcpOauthClientConfig({
+          organizationId,
+          userId: user.id,
+          allowedGatewayIds: body.allowedGatewayIds,
+          currentGatewayIds: existing.allowedGatewayIds,
+        });
+      }
       const serviceAccountId = await validateOauthServiceAccountBinding({
         serviceAccountId: body.serviceAccountId,
+        currentServiceAccountId: existing.serviceAccountId,
         grantType: existing.grantType,
         organizationId,
         userId: user.id,
@@ -306,6 +314,20 @@ const mcpOauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: params.id,
         action: "update",
       });
+      const existing = await McpOauthClientModel.findById({
+        id: params.id,
+        organizationId,
+      });
+      if (!existing) {
+        throw new ApiError(404, "MCP OAuth client not found");
+      }
+      // The new secret lets its holder act as the bound service account.
+      if (existing.serviceAccountId)
+        await requireOauthServiceAccountManagement({
+          serviceAccountId: existing.serviceAccountId,
+          organizationId,
+          userId: user.id,
+        });
       const result = await McpOauthClientModel.rotateSecret({
         id: params.id,
         organizationId,
@@ -355,8 +377,11 @@ export default mcpOauthClientsRoutes;
 
 async function validateMcpOauthClientConfig(params: {
   organizationId: string;
+  userId: string;
   allowedGatewayIds: string[];
+  currentGatewayIds?: string[];
 }) {
+  const current = new Set(params.currentGatewayIds ?? []);
   for (const gatewayId of params.allowedGatewayIds) {
     const agent = await AgentModel.findById(gatewayId);
     // An OAuth client may be scoped to MCP gateways and/or A2A agents (both are
@@ -366,6 +391,19 @@ async function validateMcpOauthClientConfig(params: {
       !agent ||
       agent.organizationId !== params.organizationId ||
       (agent.agentType !== "mcp_gateway" && agent.agentType !== "agent")
+    ) {
+      throw new ApiError(404, "MCP gateway or agent not found");
+    }
+    // The list is an access grant, so each entry the caller adds needs the
+    // caller's own `use` on it. Entries already on the list stay.
+    if (
+      !current.has(gatewayId) &&
+      !(await AgentTeamModel.userHasAgentAccess({
+        userId: params.userId,
+        agentId: gatewayId,
+        isAgentAdmin: false,
+        action: "use",
+      }))
     ) {
       throw new ApiError(404, "MCP gateway or agent not found");
     }

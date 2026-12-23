@@ -3,6 +3,7 @@ import { hashOauthClientSecret } from "@/auth/oauth-client-secret";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import LlmOauthClientModel from "@/models/llm-oauth-client";
 import { encodeXaiSubscriptionCredential } from "@/services/xai-subscription-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
@@ -551,5 +552,52 @@ describe("llmOauthClientsRoutes", () => {
     });
 
     expect(response.statusCode).toBe(400);
+  });
+
+  test("removing a bound service account or rotating its secret needs the account's management", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeServiceAccount,
+  }) => {
+    const secret = await makeSecret({ secret: { apiKey: "sk-openai" } });
+    const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "openai",
+    });
+    const providerApiKeys = [
+      { provider: "openai" as const, providerApiKeyId: apiKey.id },
+    ];
+    const account = await makeServiceAccount(organizationId);
+    const { oauthClient } = await LlmOauthClientModel.create({
+      organizationId,
+      authorId: user.id,
+      name: "Bound client",
+      providerApiKeys,
+      serviceAccountId: account.id,
+    });
+    const url = `/api/llm-oauth-clients/${oauthClient.id}`;
+    const unbind = () =>
+      app.inject({
+        method: "PUT",
+        url,
+        payload: {
+          name: "Bound client",
+          providerApiKeys,
+          serviceAccountId: null,
+        },
+      });
+    const rotate = () =>
+      app.inject({ method: "POST", url: `${url}/rotate-secret` });
+
+    expect((await unbind()).statusCode).toBe(403);
+    expect((await rotate()).statusCode).toBe(403);
+
+    await db
+      .update(schema.membersTable)
+      .set({ role: "admin" })
+      .where(eq(schema.membersTable.userId, user.id));
+    expect((await rotate()).statusCode).toBe(200);
+    const unbound = await unbind();
+    expect(unbound.statusCode, unbound.body).toBe(200);
+    expect(unbound.json().serviceAccountId).toBeNull();
   });
 });

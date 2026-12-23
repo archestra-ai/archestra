@@ -24,7 +24,10 @@ import {
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import { credentialBilling } from "@/services/credential-billing";
-import { validateOauthServiceAccountBinding } from "@/services/oauth-service-account";
+import {
+  requireOauthServiceAccountManagement,
+  validateOauthServiceAccountBinding,
+} from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -335,6 +338,7 @@ const llmOauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       const serviceAccountId = await validateOauthServiceAccountBinding({
         serviceAccountId: body.serviceAccountId,
+        currentServiceAccountId: existing.serviceAccountId,
         grantType: existing.grantType,
         organizationId,
         userId: user.id,
@@ -395,6 +399,20 @@ const llmOauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: params.id,
         action: "update",
       });
+      const existing = await LlmOauthClientModel.findById({
+        id: params.id,
+        organizationId,
+      });
+      if (!existing) {
+        throw new ApiError(404, "LLM OAuth client not found");
+      }
+      // The new secret lets its holder act as the bound service account.
+      if (existing.serviceAccountId)
+        await requireOauthServiceAccountManagement({
+          serviceAccountId: existing.serviceAccountId,
+          organizationId,
+          userId: user.id,
+        });
       const result = await LlmOauthClientModel.rotateSecret({
         id: params.id,
         organizationId,

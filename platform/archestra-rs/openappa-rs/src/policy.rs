@@ -186,12 +186,15 @@ fn helper_url(base: &str, name: &str, url: &str) -> Option<String> {
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
 /// The battery's checks: whose Drive a call uses, whether a search only looks up a
-/// name, who can open one file, and who can read what a new file lands in. An
-/// organization's label rules are on the first.
-const DRIVE_CHECKS: [&str; 4] = [
+/// name, who can open one file, document, spreadsheet or presentation, and who can
+/// read what a new file lands in. An organization's label rules are on the first.
+const DRIVE_CHECKS: [&str; 7] = [
     "google-workspace.drive-account",
     "google-workspace.drive-search",
     "google-workspace.file-readers",
+    "google-workspace.document-readers",
+    "google-workspace.spreadsheet-readers",
+    "google-workspace.presentation-readers",
     "google-workspace.drive-readers",
 ];
 /// What a `review` label rule requires before a call runs.
@@ -412,8 +415,7 @@ fn workspace_target(batteries: &[ResolvedBattery]) -> Option<&str> {
         .as_deref()
 }
 
-/// Keep the Drive checks the battery's own and scope the starter's approver only
-/// while Drive reads are present. The engine rejects exceptions for absent tags.
+/// Keep the Drive checks the battery's own.
 fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> Result<(), String> {
     for check in DRIVE_CHECKS {
         if external_bindings(document)
@@ -423,36 +425,7 @@ fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> R
             return Err(format!("Leave {check} to the Google Workspace battery."));
         }
     }
-    share_label_rules(document, target.unwrap_or_default())?;
-    let Some(authorities) = document
-        .get_mut("policy")
-        .and_then(|policy| policy.get_mut("authority"))
-        .and_then(toml::Value::as_array_mut)
-    else {
-        return Ok(());
-    };
-    for entry in authorities.iter_mut().filter_map(toml::Value::as_table_mut) {
-        if entry.get("name").and_then(toml::Value::as_str) != Some("human-approval")
-            || entry
-                .get("permits")
-                .and_then(|p| p.get("audience_missing"))
-                .is_none()
-        {
-            continue;
-        }
-        let tags = entry
-            .entry("except_tags")
-            .or_insert_with(|| toml::Value::Array(Vec::new()))
-            .as_array_mut()
-            .ok_or("expected an array of except_tags on human-approval")?;
-        if !tags
-            .iter()
-            .any(|tag| tag.as_str() == Some("google-workspace"))
-        {
-            tags.push("google-workspace".into());
-        }
-    }
-    Ok(())
+    share_label_rules(document, target.unwrap_or_default())
 }
 
 /// The rule for a company whose new files are private until somebody shares them.
@@ -571,29 +544,6 @@ fn check_workspace_policy(document: &toml::Table, config: &Config) -> Result<(),
         .is_some_and(|sources| !sources.is_empty())
     {
         return Err("Google Drive requires self to contain only the session principal. Remove the self sources under policy.audience.".into());
-    }
-    for authority in policy_entries(document, "authority") {
-        let can_waive = authority
-            .get("permits")
-            .and_then(|p| p.get("audience_missing"))
-            .and_then(toml::Value::as_array)
-            .is_some_and(|audiences| !audiences.is_empty());
-        let excluded = authority
-            .get("except_tags")
-            .and_then(toml::Value::as_array)
-            .is_some_and(|tags| {
-                tags.iter()
-                    .any(|tag| tag.as_str() == Some("google-workspace"))
-            });
-        if can_waive && !excluded {
-            let name = authority
-                .get("name")
-                .and_then(toml::Value::as_str)
-                .unwrap_or("unnamed");
-            return Err(format!(
-                "Add google-workspace to except_tags on authority {name} so approval cannot waive the Drive audience check."
-            ));
-        }
     }
     // The base blocks every Drive tool. Only its own target can replace that
     // block with a read: an earlier rule could omit the account check or label.
@@ -1819,19 +1769,16 @@ permits = {{ audience_missing = ["public"] }}
 "#
         );
         let batteries = [battery];
+        // Who may approve a Drive call is the policy's to say, as for every battery.
+        let effective: toml::Table =
+            toml::from_str(&compose(&root, &batteries).unwrap().content).unwrap();
         assert!(
-            compose(&root, &batteries)
-                .unwrap_err()
-                .contains("except_tags")
-        );
-        let starter = compose(&root.replace("operator", "human-approval"), &batteries).unwrap();
-        let starter: toml::Table = toml::from_str(&starter.content).unwrap();
-        assert_eq!(
-            starter["policy"]["authority"][0]["except_tags"][0].as_str(),
-            Some("google-workspace")
+            effective["policy"]["authority"][0]
+                .get("except_tags")
+                .is_none()
         );
         assert!(
-            policy_entries(&starter, "tool")
+            policy_entries(&effective, "tool")
                 .iter()
                 .filter(|tool| tool.get("annotator").is_some())
                 .all(|tool| {
@@ -1842,7 +1789,6 @@ permits = {{ audience_missing = ["public"] }}
                         .any(|tag| tag.as_str() == Some("enforced"))
                 })
         );
-        let root = format!("{root}except_tags = [\"google-workspace\"]\n");
         let content = compose(&root, &batteries).unwrap().content;
         let effective: toml::Table = toml::from_str(&content).unwrap();
         for name in DRIVE_CHECKS {

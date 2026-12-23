@@ -4,17 +4,13 @@ import { expect, test } from "./fixtures";
 import type { MswControl } from "./helpers/msw-control";
 
 /**
- * The sidebar's "needs attention" count is the one filled numeric badge in the
- * navigation, and it rides on `SidebarMenuAction` — shadcn's slot for square
- * icon buttons. Inheriting that slot's `rounded-md`/`aspect-square` gave it two
- * defects a class-name assertion would not have described: it read as a
- * rounded square next to circular counts everywhere else, and because a square
- * aspect derives height from width, a wider number made the badge taller than
- * the row it sits in.
+ * The sidebar's "needs attention" count is a muted number at the end of the
+ * MCP Registry row, and it rides on `SidebarMenuAction`, shadcn's slot for
+ * square icon buttons. A square aspect derives height from width, so a wider
+ * number would make the count taller than the row it sits in.
  *
- * So these assert geometry, not classes. A circle is "as wide as it is tall,
- * with a radius of at least half that"; the three-digit case pins the height to
- * the row rhythm while the badge grows sideways into a pill.
+ * So these assert geometry, not classes: one digit fills a 20px square, and
+ * three digits keep the 20px height while the count grows sideways.
  */
 
 const CATALOG_ID = "cat-broken";
@@ -63,7 +59,7 @@ async function seedServersNeedingAttention(
 }
 
 test.describe("sidebar attention badge", () => {
-  test("renders a circle for a single-digit count", async ({
+  test("fills a row-height square for a single-digit count", async ({
     page,
     mswControl,
   }) => {
@@ -76,15 +72,11 @@ test.describe("sidebar attention badge", () => {
 
     const box = await badge.boundingBox();
     if (!box) throw new Error("attention badge has no bounding box");
+    expect(box.height).toBeCloseTo(20, 0);
     expect(Math.abs(box.width - box.height)).toBeLessThanOrEqual(1);
-
-    const radius = await badge.evaluate((el) =>
-      Number.parseFloat(getComputedStyle(el).borderTopLeftRadius),
-    );
-    expect(radius).toBeGreaterThanOrEqual(box.height / 2);
   });
 
-  test("stays row-height and turns into a pill for a three-digit count", async ({
+  test("stays row-height and grows sideways for a three-digit count", async ({
     page,
     mswControl,
   }) => {
@@ -101,10 +93,5 @@ test.describe("sidebar attention badge", () => {
     // have grown this to match the wider number.
     expect(box.height).toBeCloseTo(20, 0);
     expect(box.width).toBeGreaterThan(box.height);
-
-    const radius = await badge.evaluate((el) =>
-      Number.parseFloat(getComputedStyle(el).borderTopLeftRadius),
-    );
-    expect(radius).toBeGreaterThanOrEqual(box.height / 2);
   });
 });

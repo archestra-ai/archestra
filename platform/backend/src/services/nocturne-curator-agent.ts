@@ -190,7 +190,8 @@ export async function runCuratorAgent(params: {
       case "relay_failed":
         return failed({ kind: "protocol", detail: "relay failed" }, at);
     }
-    if (exit.code === STALLED_EXIT_CODE) return failed({ kind: "timed_out" }, at);
+    if (exit.code === STALLED_EXIT_CODE)
+      return failed({ kind: "timed_out" }, at);
     if (exit.code !== 0) {
       return failed(
         { kind: "exited", code: exit.code, signal: exit.signal },

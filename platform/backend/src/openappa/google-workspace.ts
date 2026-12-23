@@ -203,6 +203,31 @@ export async function describeDriveTools<
 }
 
 /**
+ * Whether the battery checks this tool. Such a call answers its caller however
+ * long it takes: Google can ask the member a question during it, and Guardrails
+ * reads the result with the call, not in a later notice.
+ */
+export async function isBatteryDriveTool(
+  organizationId: string | undefined,
+  tool: string,
+): Promise<boolean> {
+  const { serverName, toolName } = parseFullToolName(tool);
+  if (!organizationId || !serverName) return false;
+  try {
+    const install = await workspaceInstall(organizationId);
+    if (!install) return false;
+    const { prefix, rules } = await requireDriveCatalog(
+      organizationId,
+      install.catalogId,
+    );
+    return serverName === prefix && rules.has(toolName);
+  } catch {
+    // A battery that is not ready refuses the call.
+    return false;
+  }
+}
+
+/**
  * What the host adds to a denied Drive call. The runtime sees only the
  * `blocked` mark, so its ruling does not say why. A caller with no verified
  * connection can fix that; nobody but an administrator can change a label rule.

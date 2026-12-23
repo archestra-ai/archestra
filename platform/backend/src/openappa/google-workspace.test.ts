@@ -42,7 +42,7 @@ import {
   WORKSPACE_DIRECTORY,
 } from "./battery-target";
 import { openappaDeclarations } from "./declarations";
-import { driveDenialNote } from "./google-workspace";
+import { driveDenialNote, isBatteryDriveTool } from "./google-workspace";
 
 const [DRIVE_ACCOUNT, DRIVE_SEARCH, FILE_READERS, DRIVE_READERS] = DRIVE_CHECKS;
 const issuer = "https://accounts.google.com";
@@ -1268,6 +1268,14 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     expect(new Set(queries)).toEqual(
       new Set(["name = 'Partner update' and trashed = false"]),
     );
+    // A slow call of the battery is not moved to the background.
+    for (const [tool, checked] of [
+      ["drive_prod__upload_file_revision", true],
+      ["drive_prod__unknown", false],
+      ["other__upload_file_revision", false],
+      ["upload_file_revision", false],
+    ] as const)
+      expect(await isBatteryDriveTool(organizationId, tool)).toBe(checked);
     // Claude reads how to do that before Google's own advice to search widely.
     const described = await describeToolsForCaller({
       tools,

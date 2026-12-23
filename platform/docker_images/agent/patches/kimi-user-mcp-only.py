@@ -9,8 +9,10 @@ replace the `archestra` gateway server, and it has no flag that turns that off.
 Since Kimi 2.9.0 every MCP load, live reload and listing goes through
 `loadMcpConfigLayers` (the listing omits `includeProject`, so it reads project
 files even in an untrusted folder); make it always take its user-only branch,
-which keeps the managed policy layer. Anchor checks force review when the
-pinned CLI changes.
+which keeps the managed policy layer. Kimi 2.10.1 adds a second reader,
+`readProjectLayers`, behind the local server's MCP entry list and edit routes.
+It never starts a server, so it stays as is. Anchor checks force review when
+the pinned CLI changes.
 """
 
 from pathlib import Path
@@ -21,7 +23,8 @@ source = path.read_text()
 anchor = "\tif (input.includeProject === false) return [user, ...managedLayers];\n"
 if (
     source.count(anchor) != 1
-    or source.count("readMcpJson(") != 4
+    or source.count("readMcpJson(") != 6
+    or source.count("readProjectLayers(") != 2
     or source.count("loadMcpConfigLayers(") != 3
     or source.count("includeProject: trusted") != 1
 ):

@@ -1768,7 +1768,7 @@ OpenAPPA pins membership responses in the audit record alongside the decision. I
 
 Consult requests never expose the agent's full trajectory label, history, or conversation transcript. Components process input data in `artifact` strictly within the bounds specified by `declaration`. Context requests uniquely include `cwd`, and context answers are passed directly to annotators without engine validation.
 
-For the result of a tool call, a sanitizer also gets the `arguments` of that call. It can then compare the result with what the agent asked for. A child agent return has no `arguments`. In a request to rewrite arguments, `body` contains them. OpenAPPA does not send them to a model (`claude-code` or `llm`).
+For the result of a tool call, a sanitizer also gets the `arguments` of that call. It can then compare the result with what the agent asked for. A child agent return has no `arguments`. In a request to rewrite arguments, `body` contains them. OpenAPPA does not send the `arguments` field to a model (`claude-code` or `llm`).
 
 Components must respond with `{"version":1,"answer":{...}}` containing fields corresponding to their component type. Additional top-level fields are rejected.
 

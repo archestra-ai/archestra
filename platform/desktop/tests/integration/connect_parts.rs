@@ -150,6 +150,47 @@ fn a_part_turned_on_through_a_fresh_approval_is_on() {
     assert!(shown(&world, Part::Proxy) && shown(&world, Part::Tools));
 }
 
+/// The LLM proxy of an app that needs an admin's key, turned off here, and
+/// the key is gone since. Turned on again, the run says so and asks for no
+/// approval, and the part is not kept off here, so that it comes once a key
+/// is there.
+#[test]
+fn an_llm_proxy_that_needs_a_key_says_so_without_an_approval() {
+    let world = kept();
+    let (exit, _) = turn(&world, Part::Proxy, false);
+    assert_eq!(exit, Exit::Done);
+    let off = || world.receipt().expect("connected").off;
+    assert_eq!(off(), [Part::Proxy]);
+    let mut plan = plan_json(EVERYTHING, &world.mock.base_url);
+    plan["steps"]
+        .as_array_mut()
+        .expect("the steps")
+        .retain(|step| step["part"] != "proxy");
+    world.mock.set_plan("claude-code", plan);
+    let mut waits = manifest();
+    waits["setupRefresh"] = json!(true);
+    waits["apps"]
+        .as_array_mut()
+        .expect("the apps")
+        .iter_mut()
+        .find(|app| app["id"] == "claude-code")
+        .expect("Claude Code")["proxy"] = json!("needsKey");
+    world.mock.set_manifest(waits);
+    let starts = world.mock.starts().len();
+
+    let (_, person) = turn(&world, Part::Proxy, true);
+    assert!(
+        person
+            .text()
+            .contains("not changed: its LLM proxy needs an API key from an admin"),
+        "{}",
+        person.text()
+    );
+    assert_eq!(world.mock.starts().len(), starts, "no approval");
+    assert!(off().is_empty());
+    assert!(shown(&world, Part::Tools), "still connected");
+}
+
 /// The launch check comes with the parts that connect the app, and an
 /// approval cannot add it: a setup without one says so, and asks for no
 /// approval.

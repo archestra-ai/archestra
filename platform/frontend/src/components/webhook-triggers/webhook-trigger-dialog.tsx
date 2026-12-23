@@ -461,7 +461,7 @@ export function WebhookTriggerDialog({
             id="webhook-trigger-dedup-description"
             className="text-xs text-muted-foreground"
           >
-            For formats without a delivery id: an event whose field values match
+            For senders without a delivery ID: an event whose field values match
             a recent one is ignored.
           </p>
           <Input

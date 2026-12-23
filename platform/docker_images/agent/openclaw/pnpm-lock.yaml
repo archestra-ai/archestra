@@ -22,8 +22,8 @@ importers:
   .:
     dependencies:
       openclaw:
-        specifier: 2026.12.11
-        version: 2026.12.11(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)
+        specifier: 2026.12.12
+        version: 2026.12.12(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)
 
 packages:
 
@@ -364,8 +364,8 @@ packages:
     resolution: {integrity: sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==}
     engines: {node: '>=14.0.0'}
 
-  '@openclaw/ai@2026.12.11':
-    resolution: {integrity: sha512-MyYI9Lebpu5Spup+bYCsXoef0ZvQ7TeSPur7Vxa4Quf8sBlSo2ey4EUvqGYtKtjd//GguKWXxG4URzf+BuqKYg==}
+  '@openclaw/ai@2026.12.12':
+    resolution: {integrity: sha512-GK8MJ/OcUZGipHi4kKr18wmrAMQHOLj8vqqEVwizmaujhlnhhwyYgrjPP4a2sfzUIHfbXrBLfox2cwttPJqdYg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
@@ -1507,8 +1507,8 @@ packages:
       zod:
         optional: true
 
-  openclaw@2026.12.11:
-    resolution: {integrity: sha512-YXjP6GQIrZ+P1uQixDLxyEdpmGZxaozN/wB6R66v/cLBuajKjdoMkXVJxyfXon+nFl07XJVH4PfR3YxQh/mG6g==}
+  openclaw@2026.12.12:
+    resolution: {integrity: sha512-fpkRbk1bUZhC4sZEOLn6um01Jvrp7rylwTLWS2FPFmOY6cV+R/uwB1r0AmwCgSS7sVGDoNJebOZheTJXJG4Qfg==}
     engines: {node: '>=24.16.0 <25 || >=26.1.0'}
     hasBin: true
     bundledDependencies:
@@ -2205,7 +2205,7 @@ snapshots:
 
   '@mozilla/readability@0.6.0': {}
 
-  '@openclaw/ai@2026.12.11(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)':
+  '@openclaw/ai@2026.12.12(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)':
     dependencies:
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
       '@google/genai': 2.32.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -3164,7 +3164,7 @@ snapshots:
       ws: 8.23.0
       zod: 4.6.7
 
-  openclaw@2026.12.11(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1):
+  openclaw@2026.12.12(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1):
     dependencies:
       '@agentclientprotocol/sdk': 2.1.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
@@ -3183,7 +3183,7 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@modelcontextprotocol/server': 2.4.0
       '@mozilla/readability': 0.6.0
-      '@openclaw/ai': 2026.12.11(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)
+      '@openclaw/ai': 2026.12.12(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)
       '@openclaw/fs-safe': 0.28.2
       '@openclaw/proc-safe': 0.7.0
       '@openclaw/proxyline': 0.4.3(undici@8.14.1)

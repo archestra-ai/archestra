@@ -222,8 +222,8 @@ export function servedHelperSource(
   packageHash: string | null;
   target: "multi-user" | null;
   credentialBindings: Record<string, string>;
-  /** The one server the battery governs, null for none or several; unset in a record that does not say. */
-  catalogId?: string | null;
+  /** The servers the battery governs; unset in a record that does not say. */
+  catalogIds?: string[];
 } | null {
   if (row.lastError === null || !anchored(row)) return null;
   if (row.served.kind !== "composition") return null;
@@ -238,10 +238,7 @@ export function servedHelperSource(
         packageHash: battery.packageHash,
         target: battery.target,
         credentialBindings: battery.credentialBindings,
-        ...(battery.catalogIds && {
-          catalogId:
-            battery.catalogIds.length === 1 ? battery.catalogIds[0] : null,
-        }),
+        ...(battery.catalogIds && { catalogIds: battery.catalogIds }),
       }
     : null;
 }

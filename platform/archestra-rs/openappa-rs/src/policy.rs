@@ -186,12 +186,15 @@ fn helper_url(base: &str, name: &str, url: &str) -> Option<String> {
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
 /// The battery's checks: whose Drive a call uses, whether a search only looks up a
-/// name, who can open one file, and who can read what a new file lands in. An
-/// organization's label rules are on the first.
-const DRIVE_CHECKS: [&str; 4] = [
+/// name, who can open one file, document, spreadsheet or presentation, and who can
+/// read what a new file lands in. An organization's label rules are on the first.
+const DRIVE_CHECKS: [&str; 7] = [
     "google-workspace.drive-account",
     "google-workspace.drive-search",
     "google-workspace.file-readers",
+    "google-workspace.document-readers",
+    "google-workspace.spreadsheet-readers",
+    "google-workspace.presentation-readers",
     "google-workspace.drive-readers",
 ];
 /// What a `review` label rule requires before a call runs.

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use nocturne_core::corpus::{Day, PieceKey, Window};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::{EvidenceFile, InsightQuote, base_session};
+use nocturne_core::guidance::{Guidance, GuidanceRequest, guidance};
 use nocturne_core::host_tools::{Receipt, ToolScope};
 use nocturne_core::outcome::{self, CuratedScope, Decision, decisions, run_proposals};
 use nocturne_core::partition::InsightId;
@@ -614,6 +615,21 @@ async fn run_stages<L: Llm>(
             PieceOutcome::Record(record) => record.skills(),
             _ => Vec::new(),
         },
+        problems: match &m.outcome {
+            PieceOutcome::Record(record) => record.problems.len() as u32,
+            _ => 0,
+        },
+        blamed: match &m.outcome {
+            PieceOutcome::Record(record) => record.blamed(),
+            _ => Vec::new(),
+        },
+        loads: Some(nocturne_core::PieceLoads {
+            used: match &m.outcome {
+                PieceOutcome::Record(record) => record.used.clone(),
+                _ => None,
+            },
+            ..m.meta.loads.clone()
+        }),
     });
     // The plan keeps the first of a piece: as this run read it, else, also when it failed this
     // time, by the record an earlier run made of it.
@@ -636,6 +652,16 @@ async fn run_stages<L: Llm>(
         Some(people) => TeamFloor::local(people),
         None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
     };
+    let guidance: BTreeMap<CanonicalRepo, Guidance> = (snapshots.iter())
+        .map(|(repo, snapshot)| {
+            let found = guidance(&GuidanceRequest {
+                repo: repo.clone(),
+                index: snapshot.checkout.index.clone(),
+                corpus: corpus.clone(),
+            });
+            (repo.clone(), found)
+        })
+        .collect();
     let request = PlanRequest {
         org: OrgId("local".into()),
         run_day: now,
@@ -678,6 +704,7 @@ async fn run_stages<L: Llm>(
             .collect(),
         since,
         snapshots: &snapshots,
+        guidance: &guidance,
         personal: &personal,
         floor,
         writer: writer.as_ref(),
@@ -787,6 +814,7 @@ struct Curation<'a, L> {
     /// The first day of the run's window.
     since: Day,
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
+    guidance: &'a BTreeMap<CanonicalRepo, Guidance>,
     personal: &'a PersonalSetup,
     floor: TeamFloor,
     writer: Option<&'a Writer>,
@@ -1257,10 +1285,16 @@ impl<L: Llm> Curation<'_, L> {
         let insights: Vec<InsightBrief> = (input.insights.iter())
             .map(|b| serde_json::from_value(json!(b)).expect("the agent reads the core's briefs"))
             .collect();
-        let ScopeEvidence { files, mut texts } =
-            self.facts.scope_evidence(self.since, input.insights);
+        let ScopeEvidence {
+            mut files,
+            mut texts,
+        } = self.facts.scope_evidence(self.since, input.insights);
         for (piece, cited) in &mut context.citations {
             cited.evidence = texts.remove(piece).unwrap_or_default();
+        }
+        if let Some(guidance) = repo.and_then(|r| self.guidance.get(r)) {
+            context.rule_loads = Some(guidance.rules.clone());
+            files.push(guidance.file.clone());
         }
         let owners: Vec<OwnerId> = owners.into_iter().map(OwnerId).collect();
         if !owners.is_empty() {

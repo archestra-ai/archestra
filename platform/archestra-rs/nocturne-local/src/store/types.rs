@@ -210,6 +210,7 @@ pub struct NewRecord {
     pub tasks: Vec<StoredTask>,
     pub problems: Vec<StoredProblem>,
     pub friction: i64,
+    pub loads: nocturne_core::PieceLoads,
     /// The pre-Miner triage of the piece; none when none ran.
     pub triage: Option<nocturne_core::decisions::Triage>,
     pub miner_state: MinerState,
@@ -649,6 +650,8 @@ impl People {
 /// One model turn of a curator scope, as the relay saw it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewTurn {
+    /// The conversation it is of; none when the agent's program does not say.
+    pub lane: Option<String>,
     /// `agent` or `compaction`.
     pub purpose: String,
     /// `NocturneCuratorTurnInputSchema`; null when there is none.
@@ -676,6 +679,8 @@ pub struct TrajectorySummary {
 pub struct TrajectoryTurn {
     pub id: String,
     pub ordinal: i64,
+    /// `main`, or the subagent's; none when not known.
+    pub lane: Option<String>,
     pub purpose: String,
     pub input: Option<Value>,
     pub output: Value,

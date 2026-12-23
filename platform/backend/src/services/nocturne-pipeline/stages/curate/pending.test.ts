@@ -9,6 +9,7 @@ import { describe, expect, test } from "@/test";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
+import { historyFiles, pinHistory, standingHistory } from "./history";
 import { pinPending, standingPending } from "./pending";
 import type { CuratorProgress, ScopeProgress } from "./progress";
 
@@ -88,6 +89,70 @@ describe("pinPending", () => {
 
     await NocturneRunModel.dropUnreviewedProposals(run.lease);
     expect(await hidden()).toEqual([false]);
+  });
+});
+
+describe("pinHistory", () => {
+  test("the agent reads what people decided on the scope's earlier proposals, while it stands", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const [insight, other] = await insightsOf(organizationId, 2);
+    const earlier = await runOf(organizationId);
+    const rated = await propose(earlier, { insight, entries: 1 });
+    const merged = await propose(earlier, { insight, entries: 1 });
+    await propose(earlier, { insight: other, entries: 1 });
+    await db.insert(schema.nocturneLabelsTable).values({
+      organizationId,
+      targetType: "proposal",
+      targetId: rated,
+      label: "bad",
+      feedback: "too vague",
+      pieces: [],
+    });
+    await db.insert(schema.nocturneAppliesTable).values({
+      organizationId,
+      proposalId: merged,
+      sink: "pull_request",
+      state: "done",
+      ref: { repo: "acme/app", number: 1, state: "merged" },
+    });
+    await db.update(schema.nocturneRunsTable).set({ status: "done" });
+    const run = await runOf(organizationId);
+    const scope = scopeOf([insight, other]);
+
+    await pinHistory(run, scope);
+
+    expect(
+      scope.history?.map(({ proposalId, rating, fate }) => ({
+        proposalId,
+        rating,
+        fate,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          proposalId: rated,
+          rating: { label: "bad", feedback: "too vague" },
+          fate: null,
+        },
+        { proposalId: merged, rating: null, fate: "pull_request_merged" },
+      ]),
+    );
+    expect(scope.history).toHaveLength(2);
+    const { files, decided } = await historyFiles(run, scope);
+    expect(files).toHaveLength(3);
+    expect(Object.keys(decided)).toEqual([insight]);
+
+    const standing = async (ratings: boolean) =>
+      (await standingHistory(organizationId, scope, { ratings })).length;
+    expect(await standing(true)).toBe(2);
+    await db.delete(schema.nocturneLabelsTable);
+    expect(await standing(true)).toBe(1);
+
+    const personal = { ...scopeOf([insight]), repo: null, owner: "alice" };
+    await pinHistory(run, personal);
+    expect(personal.history).toEqual([]);
   });
 });
 

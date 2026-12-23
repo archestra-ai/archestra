@@ -1114,7 +1114,7 @@ mod tests {
             .iter()
             .filter_map(|p| p["insight_ids"][0].as_str())
             .collect();
-        assert_eq!(order, ["high", "unscored", "zero", "broken"]);
+        assert_eq!(order, ["high", "zero", "unscored", "broken"]);
     }
 
     #[test]

@@ -17,8 +17,8 @@ import type { ScopeProgress } from "./curate/progress";
 /**
  * Scores the proposals the Curator's scopes routed, each scope's before it
  * is published, with the organization's decision model; none without one. A
- * proposal whose call fails stays unscored and is listed by its weight: no
- * proposal is dropped. Each score is saved as it comes, by the proposal's
+ * proposal whose call fails stays unscored and is listed after the scored
+ * ones, by its weight: no proposal is dropped. Each score is saved as it comes, by the proposal's
  * scope and call, so a resumed run asks only for the rest. The scopes of an
  * attempt share one scorer: its client, and how many calls it has out.
  */
@@ -85,13 +85,18 @@ type Scoring = {
 };
 
 /**
- * The proposals the scope routed, keyed by the scope and the call that
+ * The proposals the scope routed, keyed by the scope, and the turn and call that
  * submitted it: the key the core publishes its score by.
  */
 function routedProposals({ key, receipts }: ScopeProgress) {
   return receipts.flatMap((receipt) =>
     receipt.tool === "submit_proposal" && receipt.routed
-      ? [{ key: `${key}:${receipt.callId}`, routed: receipt.routed }]
+      ? [
+          {
+            key: `${key}:${receipt.turn}:${receipt.callId}`,
+            routed: receipt.routed,
+          },
+        ]
       : [],
   );
 }
@@ -139,7 +144,6 @@ async function scoreOne(params: {
   return nocturneCore.scoreSettle({
     provider: client.provider,
     model: client.model,
-    weight: routed.weight,
     answers: result.value,
     cost: decisionCostOf(result),
   });

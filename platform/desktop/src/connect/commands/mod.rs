@@ -32,8 +32,8 @@ use std::time::Duration;
 
 pub(crate) use account::apps_of_grant;
 pub use account::{
-    LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
-    logout, parts, run_without_llm_proxy, token,
+    GatewayArgs, LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
+    TokenFormat, logout, mcp_gateway, parts, run_without_llm_proxy, token,
 };
 pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};
@@ -119,6 +119,12 @@ pub struct ConnectArgs {
     /// sign-in of this computer. A run that would need an approval in the
     /// browser fails instead.
     pub grant_only: bool,
+    /// `--unattended` (the tray icon's own connect of an app that waits;
+    /// not in the help): no person asked for the run. A step that would
+    /// open a page in the browser (the sign-in to Claude of Claude Desktop)
+    /// or close an app that runs fails instead, and says why. A sign-in to
+    /// the MCP gateway is left for the person, as with `--no-sign-in`.
+    pub unattended: bool,
 }
 
 /// `archestra disconnect [<app>] [options]`.

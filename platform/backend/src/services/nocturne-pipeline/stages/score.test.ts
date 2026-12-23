@@ -40,9 +40,9 @@ describe("score", () => {
 
     expect(decisions.requests).toHaveLength(1);
     expect(state.scores?.[keyOf("fp-kept")]).toEqual(kept);
-    // Weight 2, expected level 3 of 4, worst flag 0.2.
+    // Expected level 3 of 4, worst flag 0.2.
     expect(state.scores?.[keyOf("fp-new")]?.review_score).toBeCloseTo(
-      0.5 * 0.75 * 0.8,
+      0.75 * 0.8,
     );
     expect(run.saved.at(-1)?.scores).toEqual(state.scores);
   });
@@ -136,7 +136,7 @@ async function score(run: RunContext, state: CuratorStage): Promise<void> {
 
 /** The key a score of the proposal submitted by call `callId` is kept under. */
 function keyOf(callId: string): string {
-  return `${SCOPE}:${callId}`;
+  return `${SCOPE}:0:${callId}`;
 }
 
 /** A routed rule of weight 0.5 for `AGENTS.md` (or `path`), resting on insight `i1`. */
@@ -176,12 +176,12 @@ function curatorStage(
 ): CuratorStage {
   const scope = {
     key: SCOPE,
-    receipts: proposals.map((proposal, turn) => ({
+    receipts: proposals.map((proposal, i) => ({
       tool: "submit_proposal" as const,
-      turn,
+      turn: 0,
       // The call's id is the fingerprint here, to name a score by it.
       callId: proposal.fingerprint,
-      result: { status: "accepted" as const, proposal_ref: `ref-${turn}` },
+      result: { status: "accepted" as const, proposal_ref: `ref-${i}` },
       routed: proposal,
       ledger: null,
     })),

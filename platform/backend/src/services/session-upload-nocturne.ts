@@ -302,6 +302,7 @@ type PieceMeta = {
   title: string;
   prompts: number;
   friction: number;
+  loads: Wire.PieceLoads;
   firstPrompt: number;
 };
 
@@ -356,6 +357,14 @@ async function planPiece(
 
   switch (plan.plan) {
     case "up_to_date":
+      if (read.lacksLoads) {
+        await nocturneEvidence.fillLoads({
+          piece: ref,
+          version: read.version,
+          loads: meta.loads,
+          lease: session.lease,
+        });
+      }
       return null;
     case "too_short": {
       // Only a record the Miner wrote: one a person's CLI sent stays.
@@ -377,6 +386,7 @@ async function planPiece(
           title: meta.title,
           prompts: piece.prompts,
           friction: meta.friction,
+          loads: meta.loads,
           firstPrompt: piece.first_prompt ?? 0,
         },
         encoded,
@@ -551,6 +561,11 @@ async function applyOutcome(
           ...promptsOf(pending, problem),
         })),
         friction: piece.friction,
+        // Which rules the work had use for only a review tells.
+        loads: {
+          ...piece.loads,
+          ...(outcome.record.used && { used: outcome.record.used }),
+        },
         promptHashes: pending.promptHashes,
         triage: pending.triage,
       },

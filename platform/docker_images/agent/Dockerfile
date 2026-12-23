@@ -61,7 +61,8 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # DHI's +dhi2 for CVE-2026-119252.
 # The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
 # +dhi1 (CVE-2026-144713, CVE-2026-144714): upgrade every installed binary of
-# those source packages, whichever ones the base carries.
+# those source packages, whichever ones the base carries. The same goes for
+# sqlite3, which the base ships as +dhi8.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl git jq less \
@@ -70,7 +71,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
  && apt-get install -y --no-install-recommends --only-upgrade \
-      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" { print $1 }') \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "sqlite3" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -81,10 +82,14 @@ RUN apt-get update -qq \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
- && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
- && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "sqlite3"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions && grep -q '^sqlite3 ' /tmp/base-versions \
  && while read -r source version; do \
-      case "$source" in perl) floor='5.40.1-6+deb13u1+dhi6' ;; *) floor='1.21.3-5+deb13u2+dhi2' ;; esac; \
+      case "$source" in \
+        perl) floor='5.40.1-6+deb13u1+dhi6' ;; \
+        krb5) floor='1.21.3-5+deb13u2+dhi2' ;; \
+        *) floor='3.46.1-7+deb13u2+dhi9' ;; \
+      esac; \
       dpkg --compare-versions "$version" ge "$floor" || exit 1; \
     done < /tmp/base-versions \
  && rm /tmp/base-versions \
@@ -216,12 +221,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.346 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.347 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.346","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.347","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -287,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.0.3 \
- && hermes_commit=0d1146454c1f98757ec420f14ab480c29dc8367e \
+    hermes_version=1.0.4 \
+ && hermes_commit=3158e0779add50282a6fa69e16e4eb2a26a9a623 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -419,14 +424,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=133ef18200c0b36069c61627bd7446e3b0f365380380ee8dc6f39574071e8708 ;; \
-      arm64) grok_arch=arm64; checksum=2e129a658728ccdea3862f896f5af41f4c6423e7611fed9929b991f9ef1c6424 ;; \
+      amd64) grok_arch=x64; checksum=68666c1223f7dc93ee31c853a6442fcc80ef6e86993c30ac082179979121c4ac ;; \
+      arm64) grok_arch=arm64; checksum=e95988ab820424f998b683eb04661427a3f3f251df27e2a5c9248c0f9b7280b5 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.112" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.112.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.113" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.113.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -479,13 +484,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=075bb5ddbf7fce2d50d38964650bf4962047adb31e3b8b21149132e7da90c2b5d1c99db172a33ea1580f730d0e2ef6ff4e89ad3c1cbfa02883c2499a60cf8651 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=43d5f9b1073114c8185c558bab249d98fca5c8991dd78a2df63aad2beca2aadcae64787ec68e60d3802a14c9cb8cf893c4eafcd4480da9cb48c16a4fabe5db72 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=3ce84545c39775dc9458228462c7526ccc228c803c9f3bd7359f3a88b74cfff601dcefc44b778db6c11ffd41bdad113768cb10b7de240edfc82c50fe205f2115 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=f5fbe6988ae5f5e8a3f823af7490d9fc1bc840395ff2b7bd7248f23fa2282124a55deb700adac151795a4095d1c797f46ffd85102ce5f714257a2b250dd5c399 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.125)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.126)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

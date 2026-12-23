@@ -7,7 +7,7 @@ use super::{Answers, DecisionCost, DecisionProvider, Questions, exceeds_chars, n
 use crate::{MinerOutcome, NextIds, Record, SkipReason, sha256_hex};
 
 /// Bumped whenever a triage question or the way its answers are read changes.
-pub const TRIAGE_SPEC_VERSION: &str = "nocturne-triage/1";
+pub const TRIAGE_SPEC_VERSION: &str = "nocturne-triage/2";
 
 /// Longer rendered pieces get no triage call: a small model reads such a transcript poorly, and
 /// those pieces are rare and usually rich. They go to the Miner, which also judges their privacy.
@@ -16,7 +16,7 @@ pub const TRIAGE_MAX_CHARS: usize = 60_000;
 /// At or above this probability of sensitive content, the piece is skipped as private.
 pub const TRIAGE_PRIVACY_THRESHOLD: f64 = 0.5;
 
-/// Both friction and chore probabilities below this skip the Miner. Low on purpose: a skipped
+/// The friction, chore and setup probabilities all below this skip the Miner. Low on purpose: a skipped
 /// piece loses its lessons for good, a mined one only costs a call. Per provider because their
 /// models are calibrated differently; a change is a new triage (the threshold is part of a
 /// triage's identity).
@@ -41,6 +41,14 @@ fn triage_questions() -> Questions {
                 "Does `transcript` show a multi-step workflow that people are likely to repeat in other sessions, such as a release, a migration, a deployment, setting up an environment, or a recurring review or triage procedure? Do not count: one-off lookups, status checks, reading or explaining code, simple questions and answers, or a single small edit.",
             ),
         ),
+        // A short question about the agent's own rules is neither friction nor a chore, and says
+        // the most about the setup.
+        (
+            "setup",
+            noul(
+                "In `transcript`, does the user complain about, question or try to change how their coding agent is set up or behaves: its instructions, rules, skills, hooks, permissions, tools or connections? Do not count: work on a product's own agents, tools or settings as the task; one-off instructions about the task at hand.",
+            ),
+        ),
         (
             "sensitive",
             noul(
@@ -63,6 +71,9 @@ pub struct TriageState {
 pub struct TriageProbabilities {
     pub friction: f64,
     pub chore: f64,
+    /// 0 in a triage stored before the question was asked.
+    #[serde(default)]
+    pub setup: f64,
     pub sensitive: f64,
 }
 
@@ -78,7 +89,12 @@ pub enum TriageVerdict {
 pub fn triage_verdict(p: TriageProbabilities, skip_threshold: f64) -> TriageVerdict {
     match p {
         _ if p.sensitive >= TRIAGE_PRIVACY_THRESHOLD => TriageVerdict::Private,
-        _ if p.friction < skip_threshold && p.chore < skip_threshold => TriageVerdict::LowSignal,
+        _ if [p.friction, p.chore, p.setup]
+            .iter()
+            .all(|&s| s < skip_threshold) =>
+        {
+            TriageVerdict::LowSignal
+        }
         _ => TriageVerdict::Mine,
     }
 }
@@ -274,9 +290,10 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
             return settle(unanswered(identity, call), true, empty);
         }
     };
-    let (Some(friction), Some(chore), Some(sensitive)) = (
+    let (Some(friction), Some(chore), Some(setup), Some(sensitive)) = (
         answers.noul("friction"),
         answers.noul("chore"),
+        answers.noul("setup"),
         answers.noul("sensitive"),
     ) else {
         return settle(
@@ -288,6 +305,7 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
     let probabilities = TriageProbabilities {
         friction,
         chore,
+        setup,
         sensitive,
     };
     let outcome = match triage_verdict(probabilities, identity.skip_threshold) {
@@ -367,6 +385,7 @@ mod tests {
         let answers = [
             ("friction", friction),
             ("chore", chore),
+            ("setup", 0.0),
             ("sensitive", sensitive),
         ]
         .into_iter()
@@ -391,7 +410,7 @@ mod tests {
                 ..
             } => {
                 let names: Vec<&str> = questions.0.iter().map(|(n, _)| n.as_str()).collect();
-                assert_eq!(names, ["friction", "chore", "sensitive"]);
+                assert_eq!(names, ["friction", "chore", "setup", "sensitive"]);
                 identity
             }
             TriagePlan::Decided { piece } => panic!("{piece:?}"),
@@ -417,17 +436,19 @@ mod tests {
     }
 
     #[test]
-    fn privacy_wins_then_both_signals_must_be_low_to_skip() {
+    fn privacy_wins_then_every_signal_must_be_low_to_skip() {
         let cases = [
-            (0.01, 0.01, 0.5, TriageVerdict::Private),
-            (0.24, 0.1, 0.49, TriageVerdict::LowSignal),
-            (0.25, 0.1, 0.0, TriageVerdict::Mine),
-            (0.0, 0.9, 0.0, TriageVerdict::Mine),
+            (0.01, 0.01, 0.9, 0.5, TriageVerdict::Private),
+            (0.24, 0.1, 0.24, 0.49, TriageVerdict::LowSignal),
+            (0.25, 0.1, 0.0, 0.0, TriageVerdict::Mine),
+            (0.0, 0.9, 0.0, 0.0, TriageVerdict::Mine),
+            (0.0, 0.0, 0.25, 0.0, TriageVerdict::Mine),
         ];
-        for (friction, chore, sensitive, verdict) in cases {
+        for (friction, chore, setup, sensitive, verdict) in cases {
             let p = TriageProbabilities {
                 friction,
                 chore,
+                setup,
                 sensitive,
             };
             assert_eq!(triage_verdict(p, 0.25), verdict, "{p:?}");

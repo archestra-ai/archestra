@@ -12,10 +12,11 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::connect::command::CommandOutput;
+use crate::connect::files::tests::{REFUSED_MOVES, REPLACE_FAILS};
 use crate::connect::json_text::Document;
 use crate::connect::progress::Recorder;
 use crate::connect::undo::Undo;
-use crate::connect::{Hooks, Options, Stop, StopAt, Timings};
+use crate::connect::{FileHook, Hooks, Options, Stop, StopAt, Timings};
 
 const BASE_URL: &str = "https://archestra.example";
 
@@ -953,6 +954,70 @@ fn the_recovery_removes_temporary_files_that_a_dead_run_left() {
     assert_eq!(home.tree(), expected);
 }
 
+/// On Windows a replace moves the file away before it puts the new one in
+/// its place. A run that died between the two left no file at the name: the
+/// recovery puts it back, and only then undoes the run. An old copy whose
+/// replace was done stays where it is: the person deleted the file since.
+/// For a link (dotfiles), all of it is beside the file that the link names.
+#[test]
+fn the_recovery_puts_back_a_file_that_a_dead_replace_moved_away() {
+    for (died_in_the_replace, linked) in [(true, false), (true, true), (false, false)] {
+        if linked && cfg!(windows) {
+            continue;
+        }
+        let home = Home::new();
+        let settings = if linked {
+            "dotfiles/claude.json"
+        } else {
+            ".claude/settings.json"
+        };
+        #[cfg(unix)]
+        if linked {
+            home.write(settings, SETTINGS);
+            let link = home.file(".claude/settings.json");
+            std::fs::remove_file(&link).expect("remove");
+            std::os::unix::fs::symlink("../dotfiles/claude.json", link).expect("link");
+        }
+        let mut expected = home.tree();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.hooks.crash = Some(Stop {
+            step: 0,
+            at: StopAt::BeforeChange,
+        });
+        let error = run
+            .connect(&plan(json!([
+                {"id": "x", "type": "jsonSet", "file": settings_file(), "at": ["env", "X"], "value": "1"}
+            ])))
+            .expect_err("crash");
+        assert!(matches!(error, ConnectError::Stopped), "{error}");
+        let mut gone = waiting_process();
+        drop(gone.stdin.take());
+        gone.wait().expect("wait");
+        let temporary = format!("{settings}.{}.0.archestra-tmp", gone.id());
+        let aside = format!("{temporary}.old");
+        std::fs::rename(home.file(settings), home.file(&aside)).expect("move");
+        if died_in_the_replace {
+            home.write(&temporary, r#"{"env":{"X":"1"}}"#);
+        } else {
+            let old = expected.remove(settings).expect("settings");
+            expected.insert(aside, old);
+        }
+
+        run.hooks.crash = None;
+        let engine = run.engine();
+        let session = engine.open(app()).expect("open");
+        let recovered = session.recovered().expect("recovered");
+        assert!(recovered.rollback.is_complete(), "{:?}", recovered.rollback);
+        drop(session);
+        assert_eq!(
+            home.tree(),
+            expected,
+            "in the replace: {died_in_the_replace}, a link: {linked}"
+        );
+    }
+}
+
 #[test]
 fn connect_twice_changes_nothing_and_disconnect_twice_finds_nothing() {
     let home = Home::new();
@@ -1099,6 +1164,338 @@ fn a_writer_that_replaces_the_file_before_the_rename_is_seen() {
     let settings = home.json(".claude/settings.json");
     assert_eq!(settings["theme"], "light");
     assert_eq!(settings["env"]["A"], "1");
+}
+
+/// A person who deletes `settings.json` once, after the check of an edit
+/// and right before its rename.
+fn deletes_the_settings_after_the_check() -> Option<FileHook> {
+    let once = AtomicBool::new(false);
+    Some(Arc::new(move |path: &Path| {
+        if path.ends_with("settings.json") && !once.swap(true, Ordering::SeqCst) {
+            std::fs::remove_file(path).expect("the person deletes it");
+        }
+    }))
+}
+
+/// What the person deleted does not come back. The setup needs the file, so
+/// a connect makes a new one with the setup's own key alone, and the
+/// journal and the receipt say that it made it: a rollback and a disconnect
+/// take it away again.
+#[test]
+fn a_file_deleted_right_before_a_connects_rename_does_not_come_back() {
+    for fault in [false, true] {
+        let home = Home::new();
+        let mut after = home.tree();
+        after.remove(".claude/settings.json");
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.hooks.after_check = deletes_the_settings_after_the_check();
+        run.hooks.fault = fault.then_some(Stop {
+            step: 0,
+            at: StopAt::AfterChange,
+        });
+        let connected = run.connect(&plan(json!([
+            {"id": "a", "type": "jsonSet", "file": settings_file(), "at": ["env", "A"], "value": "1"}
+        ])));
+        if fault {
+            let error = connected.expect_err("fault");
+            let ConnectError::Failed { rollback, .. } = error else {
+                panic!("{error}");
+            };
+            assert!(rollback.is_complete(), "{rollback:?}");
+        } else {
+            connected.expect("connect");
+            assert_eq!(
+                home.json(".claude/settings.json"),
+                json!({"env": {"A": "1"}})
+            );
+            let outcome = run.disconnect().expect("disconnect");
+            assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
+        }
+        assert_eq!(home.tree(), after, "fault: {fault}");
+    }
+}
+
+/// The same in a disconnect, which needs no file: it stays deleted.
+#[test]
+fn a_file_deleted_right_before_a_disconnects_rename_stays_deleted() {
+    let home = Home::new();
+    let mut after = home.tree();
+    after.remove(".claude/settings.json");
+    let claude = FakeClaude::new(&home);
+    let mut run = Run::new(&home, &claude);
+    run.connect(&plan(json!([
+        {"id": "a", "type": "jsonSet", "file": settings_file(), "at": ["env", "A"], "value": "1"},
+        {"id": "l", "type": "jsonListAdd", "file": settings_file(), "at": ["permissions", "allow"], "values": ["x"]}
+    ])))
+    .expect("connect");
+    run.hooks.after_check = deletes_the_settings_after_the_check();
+    let outcome = run.disconnect().expect("disconnect");
+    assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
+    assert!(outcome.receipt.is_none());
+    assert_eq!(home.tree(), after);
+}
+
+/// A disconnect that has one of the person's own values to give back. What
+/// the setup had taken out goes into a new file, alone. What the setup had
+/// written over is gone with the file: it is listed, and no file is made.
+#[test]
+fn a_disconnect_gives_back_a_key_it_took_out_when_the_file_was_deleted() {
+    let taken_out = json!([
+        {"id": "r", "type": "jsonRemove", "file": settings_file(), "at": ["env", "ANTHROPIC_API_KEY"]}
+    ]);
+    let written_over = json!([
+        {"id": "o", "type": "jsonSet", "file": settings_file(), "at": ["env", "OTHER"], "value": "2"}
+    ]);
+    for (steps, left_alone, end) in [
+        (
+            taken_out,
+            vec![],
+            Some(json!({"env": {"ANTHROPIC_API_KEY": "sk-user"}})),
+        ),
+        (written_over, vec!["env.OTHER"], None),
+    ] {
+        let home = Home::new();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.connect(&plan(steps)).expect("connect");
+        run.hooks.after_check = deletes_the_settings_after_the_check();
+        let outcome = run.disconnect().expect("disconnect");
+        let left: Vec<&str> = outcome
+            .left_alone
+            .iter()
+            .map(|left| left.key.as_str())
+            .collect();
+        assert_eq!(left, left_alone);
+        let now = home
+            .file(".claude/settings.json")
+            .exists()
+            .then(|| home.json(".claude/settings.json"));
+        assert_eq!(now, end);
+    }
+}
+
+/// What a replace on Windows can leave: the file of `settings.json` is at
+/// the old name of the edit's temporary file, and another program saved
+/// `new` at the name since. Once.
+fn moves_the_settings_away(new: &'static str) -> Option<FileHook> {
+    let once = AtomicBool::new(false);
+    Some(Arc::new(move |path: &Path| {
+        if !path.ends_with("settings.json") || once.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let temporary = std::fs::read_dir(path.parent().expect("folder"))
+            .expect("read")
+            .map(|entry| entry.expect("entry").path())
+            .find(|path| path.to_string_lossy().ends_with(".archestra-tmp"))
+            .expect("the temporary file of the edit");
+        let mut aside = temporary.into_os_string();
+        aside.push(".old");
+        std::fs::rename(path, aside).expect("move");
+        std::fs::write(path, new).expect("another program");
+    }))
+}
+
+/// The files beside `settings.json` whose name starts with its own, each
+/// with its text.
+fn beside_the_settings(home: &Home) -> Vec<(String, String)> {
+    home.tree()
+        .into_iter()
+        .filter_map(|(name, bytes)| {
+            let name = name.strip_prefix(".claude/settings.json.")?.to_owned();
+            Some((name, String::from_utf8(bytes?).expect("text")))
+        })
+        .collect()
+}
+
+fn a_key() -> Plan {
+    plan(json!([
+        {"id": "a", "type": "jsonSet", "file": settings_file(), "at": ["env", "A"], "value": "1"}
+    ]))
+}
+
+/// Another program held the file while the edit replaced it, and let go
+/// since: the rollback puts the file back, so the message is right to say
+/// so.
+#[test]
+fn a_rollback_puts_back_a_file_that_a_failed_replace_moved_away() {
+    let home = Home::new();
+    let before = home.tree();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    REPLACE_FAILS.set(true);
+    REFUSED_MOVES.set(2 * files::HELD_TRIES);
+    let error = run.connect(&a_key()).expect_err("held");
+    assert_eq!(REFUSED_MOVES.get(), 0);
+    let ConnectError::Failed {
+        message, rollback, ..
+    } = error
+    else {
+        panic!("{error}");
+    };
+    assert!(rollback.is_complete(), "{rollback:?}");
+    assert!(
+        message.ends_with("Everything archestra changed for Claude Code was put back."),
+        "{message}"
+    );
+    assert_eq!(home.tree(), before);
+}
+
+/// The other program still holds the file at the rollback: the message
+/// says where the file is and claims nothing, the journal stays, and the
+/// next run puts everything back. The same for a disconnect.
+#[test]
+fn a_file_that_stays_moved_away_is_named_and_put_back_by_the_next_run() {
+    for disconnect in [false, true] {
+        let home = Home::new();
+        let claude = FakeClaude::new(&home);
+        let run = Run::new(&home, &claude);
+        if disconnect {
+            run.connect(&a_key()).expect("connect");
+        }
+        let before = home.tree();
+        REPLACE_FAILS.set(true);
+        REFUSED_MOVES.set(usize::MAX);
+        let (message, rollback) = if disconnect {
+            match run.disconnect().expect_err("held") {
+                DisconnectError::Failed { message, put_back } => (message, put_back),
+                error => panic!("{error}"),
+            }
+        } else {
+            match run.connect(&a_key()).expect_err("held") {
+                ConnectError::Failed {
+                    message, rollback, ..
+                } => (message, *rollback),
+                error => panic!("{error}"),
+            }
+        };
+        REFUSED_MOVES.set(0);
+        assert_eq!(rollback.not_put_back.len(), 1, "{rollback:?}");
+        assert!(message.contains(".archestra-tmp.old"), "{message}");
+        assert!(message.contains("at its next run"), "{message}");
+        assert!(!home.file(".claude/settings.json").exists());
+        assert!(journal::journal_path(home.path(), "claude-code").exists());
+
+        let engine = run.engine();
+        let session = engine.open(app()).expect("open");
+        let recovered = session.recovered().expect("recovered");
+        assert!(recovered.rollback.is_complete(), "{:?}", recovered.rollback);
+        drop(session);
+        assert_eq!(home.tree(), before, "disconnect: {disconnect}");
+    }
+}
+
+/// Another program saved a new file at the name meanwhile: it stays, and so
+/// does the file from before. The person hears where that one is, and a
+/// rollback does not say that everything is back.
+#[test]
+fn a_file_from_before_that_cannot_go_back_is_named() {
+    for fault in [false, true] {
+        let home = Home::new();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.hooks.before_rename = moves_the_settings_away(r#"{"theme":"light"}"#);
+        run.hooks.fault = fault.then_some(Stop {
+            step: 0,
+            at: StopAt::AfterChange,
+        });
+        let connected = run.connect(&a_key());
+        assert!(
+            run.progress.text().contains(".archestra-tmp.old"),
+            "{}",
+            run.progress.text()
+        );
+        let mut end = json!({"theme": "light"});
+        if fault {
+            let error = connected.expect_err("fault");
+            let ConnectError::Failed {
+                message, rollback, ..
+            } = error
+            else {
+                panic!("{error}");
+            };
+            assert!(!rollback.is_complete(), "{rollback:?}");
+            assert!(!message.contains("Everything"), "{message}");
+            assert!(message.contains(".archestra-tmp.old"), "{message}");
+        } else {
+            connected.expect("connect");
+            end["env"] = json!({"A": "1"});
+        }
+        assert_eq!(home.json(".claude/settings.json"), end);
+        let beside = beside_the_settings(&home);
+        assert_eq!(beside.len(), 1, "{beside:?}");
+        assert!(beside[0].0.ends_with(".archestra-tmp.old"), "{beside:?}");
+        assert_eq!(beside[0].1, SETTINGS);
+    }
+}
+
+/// The tidy after a disconnect has no journal, and nothing says when it
+/// fails: a file that a replace moved away for good would be lost without a
+/// word. It uses no replace that can stop halfway, so the file is there.
+#[test]
+fn the_tidy_after_a_disconnect_leaves_no_file_at_another_name() {
+    for (set, file, rel) in [
+        ("jsonSet", settings_file(), ".claude/settings.json"),
+        (
+            "tomlSet",
+            file("codexHome", "config.toml"),
+            ".codex/config.toml",
+        ),
+    ] {
+        let home = Home::new();
+        home.write(".codex/config.toml", "model = \"gpt-5\"\n");
+        let before = home.tree();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        let key = |id: &str| json!({"id": id, "type": set, "file": file, "at": ["made", id], "value": "1"});
+        // The parent that the first setup made is still in use when the
+        // disconnect takes its key out: it goes with the tidy.
+        run.connect(&plan(json!([key("a")]))).expect("connect");
+        run.connect(&plan_with("s2", json!([key("b"), key("a")])))
+            .expect("again");
+        let edits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = edits.clone();
+        run.hooks.after_rename = Some(Arc::new(move |_: &Path| {
+            // Both keys are out. The next edit is the tidy.
+            if counted.fetch_add(1, Ordering::SeqCst) == 1 {
+                REPLACE_FAILS.set(true);
+                REFUSED_MOVES.set(usize::MAX);
+            }
+        }));
+        run.disconnect().expect("disconnect");
+        REPLACE_FAILS.set(false);
+        REFUSED_MOVES.set(0);
+        assert!(home.file(rel).exists(), "{set}: the file is gone");
+        assert_eq!(edits.load(Ordering::SeqCst), 3, "{set}");
+        assert_eq!(home.tree(), before, "{set}");
+    }
+}
+
+/// The person emptied a list that the setup had made: the undo takes the
+/// empty list away and has nothing to put back, so the journal does not
+/// name the file. No rollback would come back for it.
+#[test]
+fn an_undo_that_journals_nothing_leaves_no_file_at_another_name() {
+    let home = Home::new();
+    let before = home.tree();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(json!([
+        {"id": "l", "type": "jsonListAdd", "file": settings_file(), "at": ["made"], "values": ["x"]}
+    ])))
+    .expect("connect");
+    home.edit_json(".claude/settings.json", &["made"], Some(json!([])));
+    REPLACE_FAILS.set(true);
+    REFUSED_MOVES.set(usize::MAX);
+    let outcome = run.disconnect();
+    REPLACE_FAILS.set(false);
+    REFUSED_MOVES.set(0);
+    assert!(
+        home.file(".claude/settings.json").exists(),
+        "the file is gone: {outcome:?}"
+    );
+    outcome.expect("disconnect");
+    assert_eq!(home.tree(), before);
 }
 
 #[test]
@@ -2989,4 +3386,57 @@ fn another_server_in_the_place_is_put_back() {
     run.connect(&plan(gateway_with_helper())).expect("connect");
     run.disconnect().expect("disconnect");
     assert_eq!(home.json(".claude.json")["mcpServers"]["archestra"], theirs);
+}
+
+/// A marketplace that the new plan has under another name, at the same
+/// address: its entry takes over the setting of git, and the entry that
+/// goes gives none back.
+#[test]
+fn a_marketplace_under_a_new_name_takes_over_the_setting_of_git() {
+    use crate::connect::undo::{MarketplaceEntry, NoHelper};
+
+    let setting = |address: &str, was_present: bool, file: Option<&str>| NoHelper {
+        address: address.to_owned(),
+        was_present,
+        file: file.map(PathBuf::from),
+    };
+    let entry = |name: &str, no_helper: Vec<NoHelper>| UndoEntry {
+        step_id: "marketplace".to_owned(),
+        part: None,
+        undo: Undo::ClaudeCodeMarketplace(MarketplaceEntry {
+            name: name.to_owned(),
+            was_present: false,
+            claude_config_dir: PathBuf::from("/claude"),
+            restore: None,
+            no_helper,
+        }),
+    };
+    let here = "https://archestra.example/skills/marketplace.git";
+    let before = "http://localhost:3000/skills/marketplace.git";
+    let mut gone = entry(
+        "old-name",
+        vec![
+            setting(here, false, Some("/home/.gitconfig")),
+            setting(before, false, None),
+        ],
+    );
+    // The step of the new name found the setting in place, with no entry
+    // of its own in the old receipt.
+    let mut entries = vec![entry("new-name", vec![setting(here, true, None)])];
+    take_over_no_helper(&mut gone, &mut entries);
+    assert_eq!(
+        entries[0].no_helper(),
+        [setting(here, false, Some("/home/.gitconfig"))]
+    );
+    // The setting of an address that the new plan does not have goes with
+    // the entry.
+    assert_eq!(gone.no_helper(), [setting(before, false, None)]);
+
+    // The setting was the user's own, and the new step wrote none: it
+    // stays the user's.
+    let mut gone = entry("old-name", vec![setting(here, true, None)]);
+    let mut entries = vec![entry("new-name", vec![setting(here, true, None)])];
+    take_over_no_helper(&mut gone, &mut entries);
+    assert_eq!(entries[0].no_helper(), [setting(here, true, None)]);
+    assert!(gone.no_helper().is_empty());
 }

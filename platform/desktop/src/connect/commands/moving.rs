@@ -26,19 +26,20 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use super::ConnectArgs;
-use super::connecting::{Connected, Reporter, failure_text, stop_of};
+use super::connecting::{Connected, Reporter, SETUP_GONE, failure_text, stop_of};
 use super::disconnecting::{Gone, How, remove_client};
 use super::signing_in::{self, SignedIn};
 use super::{
-    Exit, Host, Stop, columns, failed, names, recover_interrupted, runtime, shell_word, usage,
+    Exit, Host, Stop, columns, failed, names, recover_interrupted, report_failed, runtime,
+    shell_word, usage,
 };
-use crate::connect::approval::{self, Fresh, PlanFetchError};
+use crate::connect::approval::{self, Fresh, Mode, PlanFetchError, RequestedApp};
 use crate::connect::apps::{self, App};
 use crate::connect::choice;
 use crate::connect::events::{AppState, Event, SignInState};
 use crate::connect::lock::AppLock;
 use crate::connect::manifest::{self, Manifest};
-use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
+use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part, Plan};
 use crate::connect::progress::Line;
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remembered;
@@ -64,6 +65,14 @@ pub(super) struct Client<'c> {
     /// Parts this run turns on (`archestra connect <app> --part`): they
     /// leave the parts that the kept setup keeps off on this computer.
     pub turn_on: Vec<Part>,
+    /// Parts this run turns off: they join the parts that are kept off,
+    /// and the fresh plan is fitted without them. For an app whose other
+    /// parts depend on the one that goes off
+    /// ([`crate::connect::apps::App::fits_its_parts`]).
+    pub turn_off: Vec<Part>,
+    /// The run takes itself back: the client gets the setup that it had,
+    /// never a new one in its place.
+    pub as_it_was: bool,
 }
 
 impl Client<'static> {
@@ -73,6 +82,8 @@ impl Client<'static> {
             label: app.label,
             spec: app.spec(),
             turn_on: Vec::new(),
+            turn_off: Vec::new(),
+            as_it_was: false,
         }
     }
 }
@@ -99,6 +110,11 @@ pub(super) enum Reconnected {
     /// client is first time, and needs the approval. The id of the setup
     /// that the deployment refused.
     FirstTime(Option<String>),
+    /// The deployment gives the kept setup, and makes none without a part
+    /// that is off and that the kept one cannot leave out. A client that was
+    /// connected stays so, with the fresh plan of its setup; another one
+    /// stays off.
+    Refused(String),
     /// The client is as it was.
     Failed(String),
 }
@@ -279,11 +295,16 @@ pub(super) fn reconnect(
         (Kept::Record, Some(record)) => choice::with_chosen(engine.env.home(), &record.off),
         (Kept::Record, None) => choice::off(engine.env.home()),
     };
-    let off: Vec<Part> = kept_off
+    let mut off: Vec<Part> = kept_off
         .iter()
         .copied()
         .filter(|part| !client.turn_on.contains(part))
         .collect();
+    for part in &client.turn_off {
+        if !off.contains(part) {
+            off.push(*part);
+        }
+    }
     // A part to turn on that the setup does not give needs the approval:
     // the setup changes in Archestra. It starts from the parts that are on
     // here, and the ones this run turns on.
@@ -292,7 +313,9 @@ pub(super) fn reconnect(
     // asked for. An approval for the other parts may bring it; with none
     // to ask for, there is no approval to start.
     let given = plan.shown_parts();
-    let missing = |part: &&Part| !given.contains(part);
+    let carries_skills = plan.tools_carry_the_skills();
+    let gives = |part: &Part| given.contains(part) || (carries_skills && *part == Part::Skills);
+    let missing = |part: &&Part| !gives(part);
     let asks = client
         .turn_on
         .iter()
@@ -310,19 +333,64 @@ pub(super) fn reconnect(
             part.label()
         ));
     }
-    if client.turn_on.iter().any(|part| !given.contains(part)) {
+    let without = |on: &dyn Fn(&Part) -> bool| -> Vec<Part> {
+        Part::ALL
+            .into_iter()
+            .filter(|part| part.is_resource() && !on(part))
+            .collect()
+    };
+    if client.turn_on.iter().any(|part| !gives(part)) {
         stays_off(&plan.revoke_token);
-        let on = |part: &Part| {
-            client.turn_on.contains(part) || (given.contains(part) && !kept_off.contains(part))
-        };
+        let on =
+            |part: &Part| client.turn_on.contains(part) || (gives(part) && !off.contains(part));
         return Reconnected::NeedsParts(Wanted {
-            exclude: Part::ALL
-                .into_iter()
-                .filter(|part| part.is_resource() && !on(part))
-                .collect(),
+            exclude: without(&on),
             off,
         });
     }
+    // The shared skills are off, and they come in the plugin of the tools:
+    // the kept setup cannot leave them out. Signed in, another one with none
+    // is made from its choices, and takes its place.
+    let skills_go = !client.as_it_was
+        && carries_skills
+        && off.contains(&Part::Skills)
+        && !off.contains(&Part::Tools);
+    let mut refused = None;
+    let (plan, replaced) = if skills_go
+        && crate::grant::signed_in(&home, remote.base_url()).is_some()
+    {
+        let exclude = without(&|part| gives(part) && !off.contains(part));
+        match made_anew(engine, reporter, id, &setup_id, exclude) {
+            Ok(anew) => (anew, Some(plan.revoke_token)),
+            // The ask for the fresh plan ended the address of the
+            // marketplace that the client has: it gets the new one.
+            Err(reason) if let Kept::Receipt(receipt) = &kept => {
+                off.retain(|part| *part != Part::Skills || receipt.off.contains(part));
+                refused = Some(format!(
+                    "its setup still has the shared skills, which are off: {reason}"
+                ));
+                (plan, None)
+            }
+            Err(reason) => {
+                stays_off(&plan.revoke_token);
+                return Reconnected::Refused(format!(
+                    "it could not get a setup without the shared skills, which are off: {reason}"
+                ));
+            }
+        }
+    } else {
+        (plan, None)
+    };
+    // The kept setup stays, as it was, when the client does not connect. One
+    // that was made for this run goes.
+    let not_connected = |token: &str| match &replaced {
+        Some(kept) => {
+            report_failed(&home, remote.base_url(), id, token, runtime);
+            stays_off(kept);
+        }
+        // Never `failed`: that would revoke the setup that is kept.
+        None => stays_off(token),
+    };
     let plan = plan.without_parts(&off);
     engine
         .progress
@@ -330,18 +398,15 @@ pub(super) fn reconnect(
     let request = ConnectRequest {
         off,
         base_url: remote.base_url().to_owned(),
-        adopted: match &on_disk {
-            Some(_) => Vec::new(),
-            None => legacy::find(id, engine.env)
-                .map(|setup| setup.entries)
-                .unwrap_or_default(),
-        },
+        // Beside a receipt there is no listed setup of before, only what an
+        // installer left in the way of this plan.
+        adopted: legacy::taken_over(id, engine.env, on_disk.is_none(), &plan, on_disk.as_ref()),
     };
     // With the plan and the lock in hand, and nothing changed yet.
     let room = match make_room(id, client.label, engine) {
         Ok(room) => room,
         Err(reason) => {
-            stays_off(&plan.revoke_token);
+            not_connected(&plan.revoke_token);
             return Reconnected::Failed(reason);
         }
     };
@@ -381,10 +446,14 @@ pub(super) fn reconnect(
             {
                 tracing::warn!(%error, "what a context remembered of a client could not be deleted");
             }
+            // The kept setup, when another one took its place.
+            if let Some(token) = &replaced {
+                removal::revoke_or_keep(&home, remote.base_url(), id, token, RevokeWait::COMMAND);
+            }
             // A setup of another deployment that this one took the place of.
             if let Some(old) = on_disk
                 .as_ref()
-                .filter(|old| old.setup_id != outcome.receipt.setup_id)
+                .filter(|old| old.setup_id != setup_id)
                 .filter(|old| !old.revoke_token.is_empty())
             {
                 removal::revoke_or_keep(
@@ -395,16 +464,65 @@ pub(super) fn reconnect(
                     RevokeWait::COMMAND,
                 );
             }
-            Reconnected::Connected(Box::new(Connected { plan, outcome }))
+            match refused {
+                Some(reason) => Reconnected::Refused(reason),
+                None => Reconnected::Connected(Box::new(Connected { plan, outcome })),
+            }
         }
         // A test stopped the run as if the process had died: nothing is
         // reported, and the next run recovers.
         Err(error @ ConnectError::Stopped) => Reconnected::Failed(error.to_string()),
         Err(error) => {
             drop(session);
-            // Never `failed`: that would revoke the setup that is kept.
-            stays_off(&plan.revoke_token);
+            not_connected(&plan.revoke_token);
             Reconnected::Failed(failure_text(&error))
+        }
+    }
+}
+
+/// The plan of a new setup of the client, without the parts of `exclude`:
+/// the deployment makes it for this computer's sign-in, from the choices of
+/// the setup `kept`. The error says why there is none.
+fn made_anew(
+    engine: &Engine<'_>,
+    reporter: &Reporter<'_>,
+    id: &str,
+    kept: &str,
+    exclude: Vec<Part>,
+) -> Result<Plan, String> {
+    let (remote, runtime) = (reporter.remote, reporter.runtime);
+    let requested = RequestedApp {
+        client_id: id.to_owned(),
+        mode: Mode::Update,
+        previous_setup_id: Some(kept.to_owned()),
+        exclude: Some(exclude),
+    };
+    let device_name = crate::bridge::sign_in::device_name();
+    let prepared = runtime
+        .block_on(approval::prepare(remote, &[requested], &device_name, None))
+        .map_err(|error| error.to_string())?;
+    if let Some(refused) = prepared.refused.first() {
+        return Err(refused.reason.clone());
+    }
+    let setup = prepared.setups.first().ok_or(SETUP_GONE)?;
+    let app_version = crate::connect::apps::version_of(id, engine.env, engine.runner);
+    match runtime.block_on(approval::refresh(
+        remote,
+        &crate::grant::marker(&setup.setup_id),
+        None,
+        app_version.as_deref(),
+    )) {
+        Ok(Fresh::Plan { plan, .. }) => Ok(*plan),
+        Ok(Fresh::FirstTime) => Err(SETUP_GONE.to_owned()),
+        Err(PlanFetchError::Remote(error)) => Err(error.to_string()),
+        Err(PlanFetchError::Refused {
+            source,
+            revoke_token,
+        }) => {
+            if let Some(token) = revoke_token {
+                report_failed(engine.env.home(), remote.base_url(), id, &token, runtime);
+            }
+            Err(source.to_string())
         }
     }
 }
@@ -703,12 +821,16 @@ fn put_on_again(
         runtime,
         details: Cell::new(details),
     };
-    match reconnect(engine, &reporter, &Client::of(app), context, None) {
+    let client = Client {
+        as_it_was: true,
+        ..Client::of(app)
+    };
+    match reconnect(engine, &reporter, &client, context, None) {
         Reconnected::Connected(_) => Ok(()),
         Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
             Err("its deployment no longer gives its setup".to_owned())
         }
-        Reconnected::Failed(reason) => Err(reason),
+        Reconnected::Refused(reason) | Reconnected::Failed(reason) => Err(reason),
     }
 }
 
@@ -1009,6 +1131,15 @@ pub(super) fn make_connected(
                 });
             }
             Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {}
+            // One client that the deployment refuses does not keep the
+            // others from it.
+            Reconnected::Refused(reason) => {
+                engine.progress.event(&Event::ended(
+                    app.id,
+                    AppState::Unchanged,
+                    Some(reason.clone()),
+                ));
+            }
             Reconnected::Failed(reason) => {
                 engine.progress.event(&Event::ended(
                     app.id,
@@ -1056,6 +1187,7 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
                 Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
                     needs_approval_line(moved.app.id)
                 }
+                Reconnected::Refused(reason) => format!("stays disconnected: {reason}"),
                 Reconnected::Failed(reason) => format!("failed: {reason}"),
             },
         ));

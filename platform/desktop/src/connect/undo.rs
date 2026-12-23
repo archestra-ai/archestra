@@ -54,6 +54,11 @@ pub enum Undo {
     /// A TOML key the setup removed; `position` and `text` are not used.
     TomlKeyRemoved(JsonKeyRemoved),
     CodexMarketplace(CodexMarketplaceEntry),
+    /// The setup's profile, listed and applied in Claude Desktop.
+    ClaudeDesktopProfile(DesktopProfileEntry),
+    /// The credential of Claude Desktop's LLM proxy in the credential
+    /// store.
+    ClaudeDesktopSecret(DesktopSecretEntry),
 }
 
 /// The state of a key before a change: absent, or a value.
@@ -160,6 +165,13 @@ pub struct JsonListItems {
     pub file: PathBuf,
     pub at: Vec<String>,
     pub added: Vec<String>,
+    /// Elements that the setup needs and that the setup of another app on
+    /// this computer added before it (the allow rules of one gateway, which
+    /// Claude Code and Claude Desktop both set). Both setups need them: the
+    /// one that leaves first leaves them in the list, and the last one
+    /// takes them out ([`list_items_of_other_apps`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub borrowed: Vec<String>,
     /// Elements a run took out (an update, or a disconnect), each with its
     /// place in the list; a rollback puts them back there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -432,6 +444,24 @@ impl StoredKey {
     }
 }
 
+/// The setting in the git config of the user that keeps the credential of
+/// a marketplace from git's credential helpers
+/// ([`super::git_credentials`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoHelper {
+    /// The address of the marketplace: its clone URL with no user part. It
+    /// holds no credential.
+    pub address: String,
+    /// The setting was the user's own before the first setup: an undo
+    /// leaves it.
+    pub was_present: bool,
+    /// The config file, when it held nothing else after the setup wrote
+    /// the setting: an undo that leaves it empty deletes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+}
+
 /// Claude Code's marketplace, registered by the setup.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -445,6 +475,12 @@ pub struct MarketplaceEntry {
     /// credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<MarketplaceRestore>,
+    /// What keeps the credential of the marketplace from git's credential
+    /// helpers: one setting for each address that the marketplace had in a
+    /// run of the setup. Optional both ways: a receipt of an earlier
+    /// program has none, and an earlier program ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_helper: Vec<NoHelper>,
 }
 
 /// The sources of a marketplace that a run replaced.
@@ -478,6 +514,7 @@ impl fmt::Debug for MarketplaceEntry {
             .field("was_present", &self.was_present)
             .field("claude_config_dir", &self.claude_config_dir)
             .field("restore", &self.restore.as_ref().map(|_| "<hidden>"))
+            .field("no_helper", &self.no_helper)
             .finish()
     }
 }
@@ -493,6 +530,9 @@ pub struct CodexMarketplaceEntry {
     /// which a rollback registers again. It holds a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<CodexMarketplaceRestore>,
+    /// As [`MarketplaceEntry::no_helper`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_helper: Vec<NoHelper>,
 }
 
 /// The source of a Codex marketplace that a run replaced.
@@ -514,8 +554,40 @@ impl fmt::Debug for CodexMarketplaceEntry {
             .field("was_present", &self.was_present)
             .field("codex_home", &self.codex_home)
             .field("restore", &self.restore.as_ref().map(|_| "<hidden>"))
+            .field("no_helper", &self.no_helper)
             .finish()
     }
+}
+
+/// The setup's profile in Claude Desktop's list of profiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProfileEntry {
+    /// The list: `configLibrary/_meta.json`.
+    pub meta: PathBuf,
+    /// The id of the setup's profile.
+    pub id: String,
+    /// The profile that was applied before the first setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_applied: Option<String>,
+    #[serde(default)]
+    pub created_file: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_dirs: Vec<PathBuf>,
+}
+
+/// The credential of Claude Desktop's LLM proxy, by its account in the
+/// credential store. The credential itself is kept nowhere else. Its undo
+/// removes a key of Archestra; the person's Claude subscription stays for
+/// the next connect, until the setup ends for good.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopSecretEntry {
+    pub account: String,
+    /// In a journal: the run found a credential there, so a rollback leaves
+    /// one there.
+    #[serde(default)]
+    pub was_present: bool,
 }
 
 /// What an entry changes: two entries with the same target are the same
@@ -527,6 +599,10 @@ pub(crate) enum Target {
     Block(PathBuf, String),
     Step(String),
     Marketplace(String),
+    Secret(String),
+    /// A profile in Claude Desktop's list, by its id: an installer's of
+    /// before can be there beside the setup's.
+    DesktopProfile(PathBuf, String),
 }
 
 impl UndoEntry {
@@ -545,6 +621,8 @@ impl UndoEntry {
             Undo::TomlKey(e) => Target::Json("tomlKey", e.file.clone(), e.at.clone()),
             Undo::TomlKeyRemoved(e) => Target::Json("tomlKeyRemoved", e.file.clone(), e.at.clone()),
             Undo::CodexMarketplace(e) => Target::Marketplace(format!("codex:{}", e.name)),
+            Undo::ClaudeDesktopProfile(e) => Target::DesktopProfile(e.meta.clone(), e.id.clone()),
+            Undo::ClaudeDesktopSecret(e) => Target::Secret(e.account.clone()),
         }
     }
 
@@ -573,6 +651,25 @@ impl UndoEntry {
             Undo::TomlKey(e) => vec![e.file.clone()],
             Undo::TomlKeyRemoved(e) => vec![e.file.clone()],
             Undo::CodexMarketplace(e) => vec![e.codex_home.join("config.toml")],
+            Undo::ClaudeDesktopProfile(e) => vec![e.meta.clone()],
+            Undo::ClaudeDesktopSecret(_) => Vec::new(),
+        }
+    }
+
+    /// The settings of git that the entry's marketplace has.
+    pub(crate) fn no_helper(&self) -> &[NoHelper] {
+        match &self.undo {
+            Undo::ClaudeCodeMarketplace(e) => &e.no_helper,
+            Undo::CodexMarketplace(e) => &e.no_helper,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn no_helper_mut(&mut self) -> Option<&mut Vec<NoHelper>> {
+        match &mut self.undo {
+            Undo::ClaudeCodeMarketplace(e) => Some(&mut e.no_helper),
+            Undo::CodexMarketplace(e) => Some(&mut e.no_helper),
+            _ => None,
         }
     }
 
@@ -581,7 +678,10 @@ impl UndoEntry {
     pub fn is_command(&self) -> bool {
         matches!(
             self.undo,
-            Undo::Command(_) | Undo::ClaudeCodeMarketplace(_) | Undo::CodexMarketplace(_)
+            Undo::Command(_)
+                | Undo::ClaudeCodeMarketplace(_)
+                | Undo::CodexMarketplace(_)
+                | Undo::ClaudeDesktopSecret(_)
         )
     }
 }
@@ -607,6 +707,12 @@ impl fmt::Display for UndoEntry {
             },
             Undo::ClaudeCodeMarketplace(e) => write!(f, "the \"{}\" marketplace", e.name),
             Undo::CodexMarketplace(e) => write!(f, "the \"{}\" Codex marketplace", e.name),
+            Undo::ClaudeDesktopProfile(e) => {
+                write!(f, "the profile of the setup in {}", e.meta.display())
+            }
+            Undo::ClaudeDesktopSecret(_) => {
+                write!(f, "the credential of Claude Desktop's LLM proxy")
+            }
         }
     }
 }
@@ -695,11 +801,16 @@ pub(crate) struct Undone {
 /// What an undo needs.
 pub(crate) struct UndoCx<'a> {
     pub edit: EditCx<'a>,
+    /// The environment: what the setup of another app shares with this
+    /// one stays ([`list_items_of_other_apps`]).
+    pub env: &'a super::paths::Environment,
     pub paths: &'a Paths,
     pub runner: &'a dyn CommandRunner,
     pub progress: &'a dyn Progress,
     pub command_env: &'a CommandEnv,
     pub app_command: &'a str,
+    /// The app whose setup the undo takes back.
+    pub client_id: &'a str,
 }
 
 impl UndoCx<'_> {
@@ -732,7 +843,7 @@ pub(crate) fn undo_one(
         undo,
     };
     match &entry.undo {
-        Undo::JsonKey(e) => undo_json_key(e, cx, &reverse, journal),
+        Undo::JsonKey(e) => undo_json_key(e, mode, cx, &reverse, journal),
         Undo::JsonKeyRemoved(e) => {
             if mode == Mode::Disconnect && e.owned {
                 return Ok(Undone::default());
@@ -753,6 +864,27 @@ pub(crate) fn undo_one(
             super::steps::toml::undo_key_removed(e, cx, &reverse, journal)
         }
         Undo::CodexMarketplace(e) => super::codex_marketplace::undo(e, mode, cx),
+        Undo::ClaudeDesktopProfile(e) => super::desktop::profile::undo(e, cx, &reverse, journal),
+        Undo::ClaudeDesktopSecret(e) => {
+            let home = cx
+                .paths
+                .home()
+                .ok_or_else(|| StepError::Failed("the home folder is not known".to_owned()))?;
+            // The run found a credential there: the setup of before, which
+            // the rollback puts back, gets it again where the run replaced
+            // it (a key of another setup).
+            if mode == Mode::Rollback && e.was_present {
+                return super::desktop::secret::put_back(home, &e.account)
+                    .map(|()| Undone::default())
+                    .map_err(StepError::Failed);
+            }
+            // The person's Claude subscription stays for the next connect:
+            // only the end of the setup for good removes it
+            // ([`super::desktop::secret::forget`]).
+            super::desktop::secret::drop_key(home, &e.account)
+                .map(|()| Undone::default())
+                .map_err(StepError::Failed)
+        }
     }
 }
 
@@ -886,11 +1018,19 @@ pub(crate) fn blank_of(document: &Document, snapshot: &Snapshot) -> Option<Strin
 
 fn undo_json_key(
     e: &JsonKey,
+    mode: Mode,
     cx: &UndoCx<'_>,
     reverse: &dyn Fn(Undo) -> UndoEntry,
     journal: &mut dyn FnMut(Vec<UndoEntry>) -> Result<(), StepError>,
 ) -> Result<Undone, StepError> {
     let json_error = StepError::json(&e.file);
+    // Nothing in the setup's own profile of Claude Desktop is the person's:
+    // what an installer wrote over the setup there (it can hold a key) goes
+    // with the setup, as the setup's value does. A rollback takes back only
+    // what its run wrote.
+    let setups_own = mode == Mode::Disconnect
+        && e.replaced.value().is_none()
+        && super::desktop::profile::is_the_setups_file(cx.client_id, &e.file);
     let finish = Finish {
         file: &e.file,
         at: &e.at,
@@ -907,7 +1047,8 @@ fn undo_json_key(
         |document, _, _| {
             let current = document.get(&e.at);
             let is_replaced = current == e.replaced.value();
-            let holds_wrote = current.is_some_and(|value| value_hash(value) == e.wrote);
+            let holds_wrote =
+                setups_own || current.is_some_and(|value| value_hash(value) == e.wrote);
             let mut undone = JsonUndone::default();
             if is_replaced {
                 return Ok((document.clone(), undone));
@@ -955,7 +1096,7 @@ fn undo_json_key(
         |document| {
             document
                 .get(&e.at)
-                .is_none_or(|value| value_hash(value) != e.wrote)
+                .is_none_or(|value| !setups_own && value_hash(value) != e.wrote)
         },
     )
 }
@@ -1054,6 +1195,38 @@ pub(crate) fn put_back_items(
     Ok((doc, back))
 }
 
+/// What the setups of the other apps on this computer keep in the list at
+/// `at` of `file`: each entry with the elements it added or shares. Two
+/// apps can need the same elements of one list (Claude Code and Claude
+/// Desktop both set the allow rules of a gateway in Claude Code's
+/// settings): an element goes when the last setup that needs it goes. A
+/// setup from before receipts counts as one with a receipt does
+/// ([`super::legacy::find`]): an installer's Claude Code needs its rules
+/// as much.
+pub(crate) fn list_items_of_other_apps(
+    env: &super::paths::Environment,
+    this: &str,
+    file: &Path,
+    at: &[String],
+) -> Vec<JsonListItems> {
+    let home = env.home();
+    super::apps::APPS
+        .iter()
+        .filter(|app| app.id != this)
+        .flat_map(|app| match super::receipt::load(home, app.id) {
+            Ok(Some(receipt)) => receipt.undo,
+            Ok(None) => super::legacy::find(app.id, env)
+                .map(|setup| setup.entries)
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        })
+        .filter_map(|entry| match entry.undo {
+            Undo::JsonListItems(list) if list.file == file && list.at == at => Some(list),
+            _ => None,
+        })
+        .collect()
+}
+
 fn undo_list_items(
     e: &JsonListItems,
     mode: Mode,
@@ -1062,6 +1235,18 @@ fn undo_list_items(
     journal: &mut dyn FnMut(Vec<UndoEntry>) -> Result<(), StepError>,
 ) -> Result<Undone, StepError> {
     let json_error = StepError::json(&e.file);
+    // What the setup of another app still needs stays in the list.
+    let kept_by_others: Vec<String> =
+        list_items_of_other_apps(cx.env, cx.client_id, &e.file, &e.at)
+            .into_iter()
+            .flat_map(|other| other.added.into_iter().chain(other.borrowed))
+            .collect();
+    let going: Vec<&String> = e
+        .added
+        .iter()
+        .chain(&e.borrowed)
+        .filter(|item| !kept_by_others.contains(item))
+        .collect();
     let finish = Finish {
         file: &e.file,
         at: &e.at,
@@ -1095,6 +1280,7 @@ fn undo_list_items(
                         file: e.file.clone(),
                         at: e.at.clone(),
                         added: values.clone(),
+                        borrowed: Vec::new(),
                         removed: Vec::new(),
                         created_list: true,
                         created_parents: missing_parents(document.value(), &e.at),
@@ -1116,13 +1302,12 @@ fn undo_list_items(
                 return Ok((document.clone(), undone));
             };
             let mut doc = document.clone();
-            let taken_out: Vec<ListItem> = e
-                .added
+            let taken_out: Vec<ListItem> = going
                 .iter()
                 .filter_map(|item| {
-                    let index = items.iter().position(|present| present == item)?;
+                    let index = items.iter().position(|present| present == *item)?;
                     Some(ListItem {
-                        value: item.clone(),
+                        value: (*item).clone(),
                         index,
                     })
                 })
@@ -1144,6 +1329,7 @@ fn undo_list_items(
                         file: e.file.clone(),
                         at: e.at.clone(),
                         added: back,
+                        borrowed: Vec::new(),
                         removed: taken_out,
                         created_list: false,
                         created_parents: 0,
@@ -1156,9 +1342,9 @@ fn undo_list_items(
         },
         |document| {
             let items = strings(document.get(&e.at)).unwrap_or_default();
-            e.added
+            going
                 .iter()
-                .filter(|item| !put_back.iter().any(|back| &back.value == *item))
+                .filter(|item| !put_back.iter().any(|back| &back.value == **item))
                 .all(|item| !items.contains(item))
         },
     )

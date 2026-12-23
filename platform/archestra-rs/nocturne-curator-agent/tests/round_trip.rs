@@ -167,6 +167,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
             "read_file",
             "resolve_target",
             "skip_insights",
+            "spawn_subagent",
             "submit_proposal"
         ]
     );
@@ -180,6 +181,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
             "token": TOKEN,
             "hostTool": "resolve_target",
             "args": host_args,
+            "lane": "main",
             "toolCallId": "call-2"
         })
     );
@@ -485,6 +487,7 @@ fn host_error_fails_the_run_without_stdout() {
             "finish_curation",
             "resolve_target",
             "skip_insights",
+            "spawn_subagent",
             "submit_proposal",
         ]
     );
@@ -529,6 +532,7 @@ fn a_personal_scope_with_evidence_gets_file_tools_and_a_virtual_root() {
             "read_file",
             "resolve_target",
             "skip_insights",
+            "spawn_subagent",
             "submit_proposal"
         ]
     );
@@ -661,4 +665,115 @@ fn three_no_progress_finish_refusals_stop_before_a_fourth_model_call() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("finish_curation"), "{stderr}");
+}
+
+/// Answers each connection with `answer` until the agent's process ends, and returns the requests
+/// it saw.
+fn serve_by(
+    listener: UnixListener,
+    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    mut answer: impl FnMut(&Value) -> Value + Send + 'static,
+) -> thread::JoinHandle<Vec<Value>> {
+    listener.set_nonblocking(true).unwrap();
+    thread::spawn(move || {
+        let mut seen = Vec::new();
+        while !ended.load(std::sync::atomic::Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            writeln!(stream, "{}", answer(&request)).unwrap();
+            seen.push(request);
+        }
+        seen
+    })
+}
+
+#[test]
+fn subagents_of_one_turn_work_in_lanes_of_their_own_with_the_same_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let calls = |calls: &[(&str, &str, Value)]| {
+        let calls: Vec<Value> = calls
+            .iter()
+            .map(|(id, name, arguments)| json!({"id": id, "name": name, "arguments": arguments}))
+            .collect();
+        json!({"content": "", "toolCalls": calls, "usage": {"inputTokens": 1, "outputTokens": 1}})
+    };
+    let skip = |id: &str| json!({"skipped": [{"insight_id": id, "category": "not_actionable", "detail": "d"}]});
+    // The subagents reuse the main agent's call id: a provider may.
+    let resolve = json!({"target": {"kind": "personal_rule"}, "citations": ["p1"]});
+    let mut turns = std::collections::HashMap::<String, usize>::new();
+    let answer = move |request: &Value| {
+        if request.get("hostTool").is_some() {
+            return json!({"result": {"status": "abstain", "reason": "r"}});
+        }
+        let lane = request["lane"].as_str().unwrap().to_owned();
+        let turn = turns.entry(lane.clone()).or_default();
+        *turn += 1;
+        match (lane.as_str(), *turn) {
+            ("main", 1) => calls(&[
+                ("c1", "spawn_subagent", json!({"task": "insight i-1"})),
+                ("c2", "spawn_subagent", json!({"task": "insight i-2"})),
+            ]),
+            ("main", _) => calls(&[("c1", "finish_curation", json!({}))]),
+            (_, 1) => calls(&[("c1", "resolve_target", resolve.clone())]),
+            ("main.1", 2) => calls(&[("c2", "skip_insights", skip("i-1"))]),
+            ("main.2", 2) => calls(&[("c2", "skip_insights", skip("i-2"))]),
+            _ => calls(&[("c3", "finish", json!({"result": "done"}))]),
+        }
+    };
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relay = serve_by(
+        UnixListener::bind(&socket).unwrap(),
+        std::sync::Arc::clone(&ended),
+        answer,
+    );
+    let mut config = input(
+        &socket,
+        dir.path(),
+        "0123456789abcdef0123456789abcdef01234567",
+    );
+    config["repo_root"] = Value::Null;
+    config["canonical_repo"] = Value::Null;
+    config["commit_sha"] = Value::Null;
+    config["insights"] = json!([{"insight_id": "i-1"}, {"insight_id": "i-2"}]);
+    let output = run_agent(&config);
+    ended.store(true, std::sync::atomic::Ordering::SeqCst);
+    let seen = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut skipped = names(printed["skipped"].as_array().unwrap(), "insight_id");
+    skipped.sort_unstable();
+    assert_eq!(skipped, ["i-1", "i-2"]);
+
+    let turn = |lane: &str| {
+        let mut of = seen
+            .iter()
+            .filter(|r| r["lane"] == lane && r.get("tools").is_some());
+        of.next().unwrap()
+    };
+    for (lane, task) in [("main.1", "insight i-1"), ("main.2", "insight i-2")] {
+        let first = turn(lane);
+        let has = |name: &str| names(first["tools"].as_array().unwrap(), "name").contains(&name);
+        assert!(has("submit_proposal") && has("skip_insights") && has("finish"));
+        let asked = first["messages"].as_array().unwrap().last().unwrap();
+        assert!(asked["content"].as_str().unwrap().contains(task));
+    }
+    let mut lanes: Vec<&str> = seen
+        .iter()
+        .filter(|r| r.get("hostTool").is_some())
+        .map(|r| r["lane"].as_str().unwrap())
+        .collect();
+    lanes.sort_unstable();
+    assert_eq!(lanes, ["main.1", "main.2"]);
 }

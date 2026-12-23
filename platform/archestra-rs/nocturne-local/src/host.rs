@@ -14,8 +14,8 @@ use nocturne_core::host_tools::{
 use nocturne_core::sink::Routed;
 use nocturne_curator_agent::claude::{AgentReport, CallObserver};
 use nocturne_curator_agent::ipc::{
-    self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest, TurnPurpose,
-    WireMessage, WireUsage,
+    self, AgentLane, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
+    TurnPurpose, WireMessage, WireUsage,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -248,6 +248,7 @@ impl TurnLog {
     /// answer, and what the model answered. A store that fails loses only the trajectory.
     fn store_turn(
         &self,
+        lane: &AgentLane,
         purpose: TurnPurpose,
         messages: &[WireMessage],
         result: &Result<ChatReply, LlmError>,
@@ -294,16 +295,23 @@ impl TurnLog {
             }),
             Err(_) => json!({"kind": "failed", "reason": "model_failed"}),
         };
-        self.store_raw(purpose, input, output);
+        self.store_raw(Some(lane), purpose, input, output);
     }
 
     /// A turn in the trajectory's shape: what came in since the agent's last answer, and that
     /// answer.
-    fn store_raw(&self, purpose: TurnPurpose, input: Vec<Value>, output: Value) {
+    fn store_raw(
+        &self,
+        lane: Option<&AgentLane>,
+        purpose: TurnPurpose,
+        input: Vec<Value>,
+        output: Value,
+    ) {
         let Some((store, id)) = &self.trajectory else {
             return;
         };
         let turn = NewTurn {
+            lane: lane.map(|lane| lane.as_str().to_owned()),
             purpose: match purpose {
                 TurnPurpose::Agent => "agent",
                 TurnPurpose::Compaction => "compaction",
@@ -370,7 +378,7 @@ impl<L: Llm> CallObserver for AgentCalls<L> {
         });
         self.relay
             .log
-            .store_raw(TurnPurpose::Agent, self.take_results(), output);
+            .store_raw(None, TurnPurpose::Agent, self.take_results(), output);
         self.relay.llm.tick(Stage::Curator);
     }
 
@@ -407,7 +415,7 @@ impl<L: Llm> CallObserver for AgentCalls<L> {
         };
         self.relay
             .log
-            .store_raw(TurnPurpose::Agent, self.take_results(), output);
+            .store_raw(None, TurnPurpose::Agent, self.take_results(), output);
         let usage = report.map(|r| Usage {
             input_tokens: r.input_tokens,
             output_tokens: r.output_tokens,
@@ -532,7 +540,9 @@ impl<L: Llm> Relay<L> {
             serde_json::from_value(frame).map_err(|_| "invalid model turn frame".to_owned())?;
         let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
         let (purpose, messages) = (request.purpose, request.messages.clone());
+        let lane = request.lane.clone();
         let mut turn = json!({
+            "lane": lane,
             "messages": request.messages,
             "tools": tools,
             "tool_choice": request.tool_choice,
@@ -550,7 +560,7 @@ impl<L: Llm> Relay<L> {
             Err(e) => json!({ "error": e.to_string() }),
         };
         self.log.turn(&turn);
-        self.log.store_turn(purpose, &messages, &result);
+        self.log.store_turn(&lane, purpose, &messages, &result);
         let reply = result.map_err(|e| format!("the model call failed: {e}"))?;
         let reply = ChatTurnReply {
             content: reply.content,
@@ -580,6 +590,7 @@ mod tests {
     fn frame(purpose: &str, cache: &str) -> ChatTurnRequest {
         serde_json::from_value(json!({
             "token": "t",
+            "lane": "main",
             "purpose": purpose,
             "cache": cache,
             "messages": [

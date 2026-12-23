@@ -109,6 +109,7 @@ function turn(id: string, ordinal: number): NocturneTrajectoryTurn {
   return {
     id,
     ordinal,
+    lane: "main",
     purpose: "agent",
     input: null,
     output: { kind: "failed", reason: "model_failed" },

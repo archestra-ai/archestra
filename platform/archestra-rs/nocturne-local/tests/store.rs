@@ -59,6 +59,7 @@ fn record(session: &str, day: &str) -> NewRecord {
             prompt_hashes: vec![format!("{session}-prompt")],
         }],
         friction: 0,
+        loads: nocturne_core::PieceLoads::default(),
         triage: None,
         miner_state: MinerState {
             checkpoint: MinerCheckpoint {
@@ -413,7 +414,7 @@ fn proposals_are_listed_heaviest_first_then_by_support_then_by_id() {
 }
 
 #[test]
-fn a_review_score_ranks_a_proposal_in_place_of_its_weight() {
+fn scored_proposals_rank_before_unscored_ones() {
     let store = SqliteStore::in_memory().unwrap();
     let records = store
         .put_records(&[record("sess-a", "2026-12-01")])
@@ -439,7 +440,7 @@ fn a_review_score_ranks_a_proposal_in_place_of_its_weight() {
             .into_iter()
             .map(|p| p.id)
             .collect();
-        assert_eq!(listed, [high.clone(), unscored.clone(), zero.clone()]);
+        assert_eq!(listed, [high.clone(), zero.clone(), unscored.clone()]);
     }
 }
 

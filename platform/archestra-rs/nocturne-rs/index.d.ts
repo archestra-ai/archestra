@@ -53,6 +53,18 @@ export declare function excerpt(text: string): string
 export declare function frozenTargetHash(text: string): string
 
 /**
+ * The `Guidance` JSON of a `GuidanceRequest` JSON: how often the repository's sessions loaded
+ * each of its rule files and skills.
+ */
+export declare function guidance(requestJson: string): string
+
+/**
+ * The `History` JSON of a `HistoryRequest` JSON: the scope's earlier proposals people decided
+ * on, as files its agent reads.
+ */
+export declare function history(requestJson: string): string
+
+/**
  * The Miner's `asked`th answer to the prompt of `part_json` of `session_json` as `MinerAnswer`
  * JSON: `"ask_again"`, or settled as `{ "record": Record }` or `{ "skip": reason }`. A fresh review of a piece that had a record passes that
  * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.

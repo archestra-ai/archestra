@@ -25,6 +25,7 @@ async fn decision_model() -> FakeDecisions {
             json!({"answers": {
                 "friction": {"type": "noul", "noul": 0.8},
                 "chore": {"type": "noul", "noul": 0.1},
+                "setup": {"type": "noul", "noul": 0.0},
                 "sensitive": {"type": "noul", "noul": 0.0},
             }, "usage": {"input_tokens": 100, "output_tokens": 0}}),
         ),

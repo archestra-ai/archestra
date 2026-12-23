@@ -181,6 +181,8 @@ export const NocturneTriageSchema = z.object({
     .object({
       friction: z.number().min(0).max(1),
       chore: z.number().min(0).max(1),
+      /** 0 in a triage stored before the question was asked. */
+      setup: z.number().min(0).max(1).default(0),
       sensitive: z.number().min(0).max(1),
     })
     .nullable(),
@@ -1155,6 +1157,8 @@ export const NocturneTrajectoryTurnSchema = z.object({
   id: z.string().uuid(),
   /** A turn asked again after a restart repeats its ordinal. */
   ordinal: z.number().int(),
+  /** `main`, or a subagent's (`main.2`); null when not known. */
+  lane: z.string().nullable(),
   purpose: NocturneCuratorTurnPurposeSchema,
   input: NocturneCuratorTurnInputSchema.nullable(),
   output: NocturneCuratorTurnOutputSchema,

@@ -4962,6 +4962,21 @@ export type VllmChatCompletionRequestInput = {
             };
         };
     };
+    response_format?: {
+        type: 'text';
+    } | {
+        type: 'json_object';
+    } | {
+        type: 'json_schema';
+        json_schema: {
+            name: string;
+            description?: string;
+            schema?: {
+                [key: string]: unknown;
+            };
+            strict?: boolean | null;
+        };
+    };
     temperature?: number | null;
     max_tokens?: number | null;
     stream?: boolean | null;
@@ -12829,6 +12844,21 @@ export type VllmChatCompletionRequest = {
                     syntax: 'lark' | 'regex';
                 };
             };
+        };
+    };
+    response_format?: {
+        type: 'text';
+    } | {
+        type: 'json_object';
+    } | {
+        type: 'json_schema';
+        json_schema: {
+            name: string;
+            description?: string;
+            schema?: {
+                [key: string]: unknown;
+            };
+            strict?: boolean | null;
         };
     };
     temperature?: number | null;
@@ -35706,14 +35736,14 @@ export type GetArchestraCliConnectManifestResponses = {
             } | {
                 kind: 'path';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'applications';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir' | 'applications';
                     rel: string;
                 };
                 os?: Array<'macos' | 'linux' | 'windows'>;
             }>;
             footprint: Array<{
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 folder?: boolean;
@@ -59082,9 +59112,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'fileWrite';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 content: string;
@@ -59093,9 +59125,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonSet';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59105,9 +59139,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonSetProgramCommand';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59122,9 +59158,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonRemove';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string | {
@@ -59138,9 +59176,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonListAdd';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59149,9 +59189,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonStringLines';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59161,6 +59203,8 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'command';
                 argv: Array<string>;
                 redact?: Array<string>;
@@ -59172,7 +59216,7 @@ export type GetClientConnectionPlanResponses = {
                     cleanup?: Array<{
                         type: 'jsonRemove';
                         file: {
-                            base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                            base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                             rel: string;
                         };
                         at: Array<string | {
@@ -59185,7 +59229,7 @@ export type GetClientConnectionPlanResponses = {
                 };
                 present?: {
                     file: {
-                        base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                        base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                         rel: string;
                     };
                     at: Array<string>;
@@ -59194,6 +59238,8 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'profileBlock';
                 block: string;
                 shells: {
@@ -59205,6 +59251,8 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'claudeCodeMarketplace';
                 name: string;
                 cloneUrl: string;
@@ -59213,9 +59261,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'tomlSet';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59226,9 +59276,11 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'tomlRemove';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string | {
@@ -59242,6 +59294,8 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'codexMarketplace';
                 name: string;
                 cloneUrl: string;
@@ -59249,18 +59303,93 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopProfile';
+                profileId: string;
+                name: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopCredential';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                deployment: string;
+                url: string;
+                headers?: {
+                    [key: string]: string;
+                };
+                model: string;
+                key?: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopGateway';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                at: Array<string>;
+                name: string;
+                url: string;
+                deployment: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopLocalGateway';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                at: Array<string>;
+                url: string;
+                deployment: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopMarketplace';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                at: Array<string>;
+                name: string;
+                cloneUrl: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'codexModelCatalog';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
             } | {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'note';
                 level: 'ok' | 'warn' | 'info';
                 text: string;
+                byHand?: boolean;
             }>;
             ending: {
                 parts: Array<{
@@ -59386,9 +59515,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'fileWrite';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 content: string;
@@ -59397,9 +59528,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonSet';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59409,9 +59542,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonSetProgramCommand';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59426,9 +59561,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonRemove';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string | {
@@ -59442,9 +59579,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonListAdd';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59453,9 +59592,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'jsonStringLines';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59465,6 +59606,8 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'command';
                 argv: Array<string>;
                 redact?: Array<string>;
@@ -59476,7 +59619,7 @@ export type RefreshClientConnectionPlanResponses = {
                     cleanup?: Array<{
                         type: 'jsonRemove';
                         file: {
-                            base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                            base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                             rel: string;
                         };
                         at: Array<string | {
@@ -59489,7 +59632,7 @@ export type RefreshClientConnectionPlanResponses = {
                 };
                 present?: {
                     file: {
-                        base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                        base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                         rel: string;
                     };
                     at: Array<string>;
@@ -59498,6 +59641,8 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'profileBlock';
                 block: string;
                 shells: {
@@ -59509,6 +59654,8 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'claudeCodeMarketplace';
                 name: string;
                 cloneUrl: string;
@@ -59517,9 +59664,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'tomlSet';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string>;
@@ -59530,9 +59679,11 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'tomlRemove';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
                 at: Array<string | {
@@ -59546,6 +59697,8 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'codexMarketplace';
                 name: string;
                 cloneUrl: string;
@@ -59553,18 +59706,93 @@ export type RefreshClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopProfile';
+                profileId: string;
+                name: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopCredential';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                deployment: string;
+                url: string;
+                headers?: {
+                    [key: string]: string;
+                };
+                model: string;
+                key?: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopGateway';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                at: Array<string>;
+                name: string;
+                url: string;
+                deployment: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopLocalGateway';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                at: Array<string>;
+                url: string;
+                deployment: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'claudeDesktopMarketplace';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+                at: Array<string>;
+                name: string;
+                cloneUrl: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'codexModelCatalog';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
                     rel: string;
                 };
             } | {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'note';
                 level: 'ok' | 'warn' | 'info';
                 text: string;
+                byHand?: boolean;
             }>;
             ending: {
                 parts: Array<{

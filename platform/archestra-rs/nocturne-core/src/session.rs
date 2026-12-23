@@ -1,7 +1,7 @@
 //! One coding agent session as the Miner reads it: its typed prompts, the agent's answers, its
 //! tool calls with a short summary each, tool errors and interruptions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 
 use flate2::read::MultiGzDecoder;
@@ -11,7 +11,8 @@ use thiserror::Error;
 
 use crate::corpus::Day;
 use crate::hash::sha256_hex;
-use crate::text::{between, strip, truthy};
+use crate::rules::{self, LoadedRules, SectionId};
+use crate::text::{between, head, strip, truthy};
 
 /// What an event of a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +69,26 @@ pub struct Session {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub first_prompt: usize,
+    /// The skills and /commands that ran in the pieces before this one: the agent goes on
+    /// working by them after a compaction, with no new call to show for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub ran_before: Vec<String>,
+    /// The projects' rule files that came into the context, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub rules: Vec<LoadedRules>,
+    /// The skills the agent could have loaded, as the harness listed them to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub skills_listed: Vec<ListedSkill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ListedSkill {
+    pub name: String,
+    pub description: String,
 }
 
 /// A compaction of the agent's context: the events before `at` were summed up.
@@ -190,6 +211,174 @@ pub struct PieceMeta {
     /// place in the whole session and its text. The same prompt hashes alike in whichever piece
     /// it is cut into, and one typed again hashes apart.
     pub prompt_hashes: Vec<String>,
+    pub loads: PieceLoads,
+}
+
+/// Which guidance a piece's agent had, as code counts it from the tool calls.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PieceLoads {
+    /// The skills and /commands that ran, and the skills whose `SKILL.md` was opened.
+    pub skills: Vec<String>,
+    /// The folder it ran in and those its calls name: a rule file is read by who works under it.
+    pub folders: Vec<String>,
+    /// The folders of the projects' rule files whose text is in the session; none when its
+    /// harness does not write them down, so nothing is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub rules: Vec<String>,
+    /// The sections of those files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub sections: Vec<SectionId>,
+    /// Those the Miner says the work had use for; none when no Miner was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub used: Option<Vec<SectionId>>,
+}
+
+impl PieceLoads {
+    /// A piece's distinct folders kept: past this it worked everywhere.
+    const MAX_FOLDERS: usize = 200;
+
+    fn of(session: &Session) -> Self {
+        let mut skills = BTreeSet::new();
+        let cwd = resolved(&[], &session.cwd);
+        let mut folders = BTreeSet::from([shown(&cwd)]);
+        for e in &session.events {
+            if let Some(name) = e.skill() {
+                skills.insert(name.to_owned());
+            }
+            if e.role != Role::Tool {
+                continue;
+            }
+            for path in paths_in(e) {
+                if let Some(folder) = path.strip_suffix("/SKILL.md") {
+                    skills.extend(folder.rsplit('/').next().map(str::to_owned));
+                }
+                if folders.len() < Self::MAX_FOLDERS {
+                    folders.extend(folder_of(&cwd, &path));
+                }
+            }
+        }
+        let rules: BTreeSet<String> = (session.rules.iter())
+            .filter_map(|file| folder_of(&cwd, &file.path))
+            .collect();
+        let sections: BTreeSet<SectionId> = (session.rules.iter())
+            .flat_map(|file| file.sections.iter().map(|s| s.id.clone()))
+            .collect();
+        Self {
+            skills: skills.into_iter().collect(),
+            folders: folders.into_iter().collect(),
+            rules: rules.into_iter().collect(),
+            sections: sections.into_iter().collect(),
+            used: None,
+        }
+    }
+}
+
+/// Adds the skills and /commands `events` run to `ran`, each once, in the order they first ran.
+pub(crate) fn add_skills<'a>(ran: &mut Vec<String>, events: impl IntoIterator<Item = &'a Event>) {
+    for name in events.into_iter().filter_map(Event::skill) {
+        if !ran.iter().any(|r| r == name) {
+            ran.push(name.to_owned());
+        }
+    }
+}
+
+impl Event {
+    /// The skill or /command the event runs.
+    pub(crate) fn skill(&self) -> Option<&str> {
+        let name = match self.role {
+            Role::Tool if self.tool == "Skill" => strip(&self.text),
+            Role::User => {
+                let typed = self.text.strip_prefix('/')?;
+                typed.split(crate::text::is_space).next()?
+            }
+            _ => return None,
+        };
+        // `/Users/ann/notes.md` opens a prompt too; a skill of a folder is `folder:name`.
+        let is_path = name.contains('/') && !name.contains(':');
+        (!name.is_empty() && !is_path).then_some(name)
+    }
+}
+
+/// The files a tool call names, and `<folder>/` for one it goes to: its file, or the words of a
+/// command that read as a path.
+fn paths_in(call: &Event) -> Vec<String> {
+    match call.tool.as_str() {
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => vec![call.text.clone()],
+        "Bash" => {
+            let mut before = "";
+            // Where a `cd` of the command went: its later paths are taken from there.
+            let mut base = String::new();
+            let mut paths = Vec::new();
+            for word in (call.text)
+                .split(|c: char| c.is_whitespace() || "'\"`;|&()<>=".contains(c))
+                .filter(|w| !w.is_empty())
+            {
+                let is_path = !word.starts_with('-')
+                    && !word.contains("://")
+                    && !word.contains(['$', '*', '{', '~']);
+                match before {
+                    "cd" if is_path => {
+                        base = format!("{}/", from(&base, word));
+                        paths.push(base.clone());
+                    }
+                    _ if is_path && word.contains('/') => paths.push(from(&base, word)),
+                    _ => {}
+                }
+                before = word;
+            }
+            paths
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `path` as a command that went to `base` names it.
+fn from(base: &str, path: &str) -> String {
+    match path.starts_with('/') {
+        true => path.to_owned(),
+        false => format!("{base}{path}"),
+    }
+}
+
+/// The folder of the file `path`, named from `cwd`; `None` for a system path, no work of a
+/// project: not even the disk's first folder is the one `cwd` is in.
+fn folder_of(cwd: &[&str], path: &str) -> Option<String> {
+    let (folder, _) = path.rsplit_once('/')?;
+    let from = match path.starts_with('/') {
+        true => &[],
+        false => cwd,
+    };
+    let folder = resolved(from, folder);
+    let outside = path.starts_with('/') && folder.first() != cwd.first();
+    (!outside).then(|| shown(&folder))
+}
+
+/// The folders of `path` taken from `from`, its `.` and `..` followed.
+fn resolved<'a>(from: &[&'a str], path: &'a str) -> Vec<&'a str> {
+    let mut out = from.to_vec();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// A folder as a record keeps it: the person's home, which names them, is `~`.
+fn shown(folder: &[&str]) -> String {
+    match folder {
+        ["Users" | "home", _, rest @ ..] => ["~"].iter().chain(rest).copied().collect::<Vec<_>>(),
+        other => other.to_vec(),
+    }
+    .join("/")
 }
 
 impl Session {
@@ -215,6 +404,7 @@ impl Session {
                     sha256_hex(key.to_string().as_bytes())
                 })
                 .collect(),
+            loads: PieceLoads::of(self),
         }
     }
 
@@ -234,6 +424,7 @@ impl Session {
     pub fn pieces(&self) -> Vec<Session> {
         let mut out = Vec::new();
         let (mut from, mut start, mut first_prompt) = (0, self.start.clone(), 0);
+        let mut ran = self.ran_before.clone();
         let ends = self
             .compactions
             .iter()
@@ -243,6 +434,8 @@ impl Session {
             let to = to.clamp(from, self.events.len());
             let events = self.events[from..to].to_vec();
             let prompts = events.iter().filter(|e| e.role == Role::User).count();
+            let ran_before = ran.clone();
+            add_skills(&mut ran, &events);
             out.push(Session {
                 id: match n {
                     0 => self.id.clone(),
@@ -256,6 +449,15 @@ impl Session {
                 events,
                 compactions: Vec::new(),
                 first_prompt,
+                ran_before,
+                rules: (self.rules.iter())
+                    .filter(|file| (from..=to).contains(&file.at))
+                    .map(|file| LoadedRules {
+                        at: file.at - from,
+                        ..file.clone()
+                    })
+                    .collect(),
+                skills_listed: self.skills_listed.clone(),
             });
             (from, start, first_prompt) = (to, end, first_prompt + prompts);
         }
@@ -435,6 +637,8 @@ struct Calls {
     next: Seq,
     /// Every id issued so far, to tell a reused id from a new one across cuts and gaps too.
     issued: HashSet<ToolUseId>,
+    /// The rule files opened by calls whose result has not come back.
+    opening: HashMap<ToolUseId, String>,
     pending: HashMap<ToolUseId, Pending>,
     /// The positions of the failures not yet recovered, by call, in increasing order.
     failures: HashMap<CallKey, Vec<Seq>>,
@@ -489,6 +693,7 @@ impl Calls {
     /// A compaction or an unreadable line: what was pending or failing before it is unknown.
     fn cut(&mut self) {
         self.pending.clear();
+        self.opening.clear();
         self.failures.clear();
     }
 }
@@ -503,12 +708,15 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
         }
         return;
     }
-    let Some(msg) = rec.get("message").and_then(Value::as_object) else {
-        return;
-    };
     if truthy(rec.get("isSidechain")) {
         return;
     }
+    if let Some(attachment) = rec.get("attachment").and_then(Value::as_object) {
+        return read_attachment(t, attachment);
+    }
+    let Some(msg) = rec.get("message").and_then(Value::as_object) else {
+        return;
+    };
     if let Some(cwd) = rec.get("cwd").and_then(Value::as_str)
         && !cwd.is_empty()
         && t.cwd.is_empty()
@@ -550,6 +758,11 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
                         let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
                         let summary = tool_summary(b.get("input"));
                         t.events.push(event(Role::Tool, &summary, name));
+                        if let (Some(id), Some(path)) =
+                            (ToolUseId::of(b.get("id")), rules::opened_by(name, &summary))
+                        {
+                            calls.opening.insert(id, path);
+                        }
                         calls.issue(
                             ToolUseId::of(b.get("id")),
                             CallKey {
@@ -563,6 +776,72 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
             }
         }
         _ => {}
+    }
+}
+
+/// What the harness put into the context: the rule files and the list of skills.
+fn read_attachment(t: &mut Session, attachment: &Map<String, Value>) {
+    let text = |x: &Value, key: &str| {
+        let text = x.get(key).and_then(Value::as_str);
+        text.unwrap_or_default().to_owned()
+    };
+    let items = |key: &str| {
+        attachment
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    match attachment.get("type").and_then(Value::as_str) {
+        Some("instructions") => {
+            for file in items("files") {
+                add_rules(t, text(file, "path"), &text(file, "content"));
+            }
+        }
+        // A hook that brings in the rule file of a folder says so as the harness does.
+        Some("hook_additional_context") => {
+            for context in items("content").filter_map(Value::as_str) {
+                let file = context
+                    .strip_prefix("Contents of ")
+                    .and_then(|rest| rest.split_once(":\n"));
+                if let Some((path, content)) = file {
+                    add_rules(t, path.to_owned(), content);
+                }
+            }
+        }
+        Some("skill_listing") => {
+            let content = attachment.get("content").and_then(Value::as_str);
+            for line in content.unwrap_or_default().lines() {
+                // `- plugin:name: what it is for`
+                let Some((name, description)) = line
+                    .strip_prefix("- ")
+                    .and_then(|line| line.split_once(": "))
+                else {
+                    continue;
+                };
+                if !t.skills_listed.iter().any(|s| s.name == name) {
+                    t.skills_listed.push(ListedSkill {
+                        name: name.to_owned(),
+                        description: head(description, LISTED_CHARS).to_owned(),
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The characters of a listed skill's description kept: what it is for and when to use it.
+const LISTED_CHARS: usize = 400;
+
+fn add_rules(t: &mut Session, path: String, text: &str) {
+    let sections = rules::sections(text);
+    if rules::is_project_rules(&path) && !sections.is_empty() {
+        t.rules.push(LoadedRules {
+            at: t.events.len(),
+            path,
+            sections,
+        });
     }
 }
 
@@ -593,6 +872,13 @@ fn read_user(
         let kind = b.get("type").and_then(Value::as_str);
         if kind == Some("tool_result") {
             let is_error = truthy(b.get("is_error"));
+            let opened = ToolUseId::of(b.get("tool_use_id"))
+                .and_then(|id| calls.opening.remove(&id))
+                .filter(|_| !is_error);
+            if let Some(path) = opened {
+                let text = rules::unnumbered(&block_text(b.get("content")));
+                add_rules(t, path, &text);
+            }
             if is_error {
                 t.events
                     .push(event(Role::Error, &block_text(b.get("content")), ""));
@@ -774,6 +1060,46 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_has_the_rule_files_and_skills_the_harness_showed_and_the_agent_opened() {
+        let rules = |topic: &str| {
+            format!("# {topic}\nRun the focused checks of {topic} before you push.\n")
+        };
+        let attached = |a: Value| json!({"type": "attachment", "attachment": a}).to_string();
+        let said = |kind: &str, content: Value| {
+            json!({"type": kind, "cwd": "/w/app", "message": {"content": content}}).to_string()
+        };
+        let read = |id: &str, path: &str| json!([{"type": "tool_use", "id": id, "name": "Read", "input": {"file_path": path}}]);
+        let result = |id: &str, error: bool, text: &str| json!([{"type": "tool_result", "tool_use_id": id, "is_error": error, "content": text}]);
+        let file = [
+            attached(json!({"type": "instructions", "files": [
+                {"path": "/w/app/AGENTS.md", "content": rules("app")},
+                {"path": "/Users/ann/.claude/CLAUDE.md", "content": rules("ann")},
+            ]})),
+            attached(json!({"type": "skill_listing", "content": "- ops:release: Cut a release.\n- review: Read a diff.\n"})),
+            said("user", json!("fix the page")),
+            attached(json!({"type": "hook_additional_context", "content": [
+                format!("Contents of /w/app/web/AGENTS.md:\n\n{}", rules("web")), "a reminder",
+            ]})),
+            said("assistant", read("a", "/w/app/api/AGENTS.md")),
+            said("user", result("a", false, &rules("api"))),
+            said("assistant", read("b", "/w/app/docs/AGENTS.md")),
+            said("user", result("b", true, &rules("docs"))),
+        ]
+        .join("\n");
+
+        let session = Session::read_claude_code("s", file.as_bytes());
+
+        let loads = session.meta("s").loads;
+        assert_eq!(loads.rules, ["w/app", "w/app/api", "w/app/web"]);
+        assert_eq!(loads.sections.len(), 3);
+        assert_eq!(loads.used, None);
+        let names: Vec<&str> = (session.skills_listed.iter())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["ops:release", "review"]);
+    }
+
+    #[test]
     fn a_pieces_meta_counts_its_friction_and_hashes_prompts_by_their_place_in_the_session() {
         let event = |role, text: &str| Event {
             role,
@@ -802,6 +1128,42 @@ mod tests {
             ..piece
         };
         assert_eq!(undated.meta("s1").day, None);
+    }
+
+    #[test]
+    fn a_piece_counts_the_skills_and_folders_its_calls_name() {
+        let call = |tool: &str, text: &str| event(Role::Tool, text, tool);
+        let piece = Session {
+            cwd: "/Users/ann/dev/app/platform".into(),
+            events: vec![
+                event(Role::User, "/release 1.2", ""),
+                event(Role::User, "/Users/ann/notes.md says why", ""),
+                call("Skill", "ops:deploy"),
+                call("Read", "/Users/ann/dev/app/.agents/skills/review/SKILL.md"),
+                call("Edit", "/Users/ann/dev/app/platform/web/src/a.ts"),
+                call(
+                    "Bash",
+                    "cd ../docs/pages && cat 'x.md' | tee /tmp/out/x https://a.b/c",
+                ),
+                call("Bash", "cd web && cat lib/b.ts"),
+                call("Read", "/etc/ssl/cert.pem"),
+                event(Role::Error, "/Users/ann/dev/app/hidden/x", ""),
+            ],
+            ..Session::default()
+        };
+        let loads = piece.meta("s1").loads;
+        assert_eq!(loads.skills, ["ops:deploy", "release", "review"]);
+        assert_eq!(
+            loads.folders,
+            [
+                "~/dev/app/.agents/skills/review",
+                "~/dev/app/docs/pages",
+                "~/dev/app/platform",
+                "~/dev/app/platform/web",
+                "~/dev/app/platform/web/lib",
+                "~/dev/app/platform/web/src",
+            ]
+        );
     }
 
     #[test]
@@ -1107,6 +1469,25 @@ mod tests {
         assert_eq!(read(""), 1);
         let oversized = format!("{}\n", "x".repeat(MAX_LINE_BYTES + 1));
         assert_eq!(read(&oversized), 0);
+    }
+
+    #[test]
+    fn a_piece_knows_the_skills_that_ran_before_its_compaction() {
+        let skill = |name: &str| Event {
+            role: Role::Tool,
+            text: name.into(),
+            tool: "Skill".into(),
+        };
+        let cut = |at| Compaction { at, time: None };
+        let session = Session {
+            events: vec![skill("review"), skill("deploy"), skill("review")],
+            compactions: vec![cut(1), cut(2)],
+            ..Session::default()
+        };
+        let known: Vec<Vec<String>> = (session.pieces().into_iter())
+            .map(|p| p.ran_before)
+            .collect();
+        assert_eq!(known, [vec![], vec!["review"], vec!["review", "deploy"]]);
     }
 
     #[test]

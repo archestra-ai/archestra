@@ -33,6 +33,8 @@ export const CacheKey = {
   ModelsDevSync: "models-dev-sync",
   /** Recent scheduled model sync attempt for an LLM provider API key */
   LlmModelSyncAttempt: "llm-model-sync-attempt",
+  /** Recent model sync of a provider key, run because it lacked a picked model */
+  LlmModelSyncOnMiss: "llm-model-sync-on-miss",
   /** MCP tools for chat feature */
   ChatMcpTools: "chat-mcp-tools",
   /** Last verified provider tool-token count, bounded to one slot per gateway. */

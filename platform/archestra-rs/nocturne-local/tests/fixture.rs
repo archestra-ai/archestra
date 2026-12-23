@@ -560,6 +560,7 @@ fn triage_answer(transcript: &str) -> Value {
         "answers": {
             "friction": {"type": "noul", "noul": friction},
             "chore": {"type": "noul", "noul": chore},
+            "setup": {"type": "noul", "noul": 0.0},
             "sensitive": {"type": "noul", "noul": sensitive},
         },
         "usage": {"input_tokens": 100, "output_tokens": 0},
@@ -763,9 +764,8 @@ async fn triage_skips_a_private_piece_and_keeps_an_empty_record_for_one_with_no_
     assert_eq!(scored, 1);
     let routed = &report["scopes"][0]["routed"][0];
     let score = &routed["decision_score"];
-    let weight = routed["weight"].as_f64().unwrap();
     let review = score["review_score"].as_f64().unwrap();
-    assert!((review - weight * 0.875 * 0.8).abs() < 1e-9, "{score}");
+    assert!((review - 0.875 * 0.8).abs() < 1e-9, "{score}");
     assert_eq!(score["cost"]["costUsd"], json!(0.0));
     assert_eq!(report["decisions"]["proposals_scored"], json!(1));
     let body: String = conn
@@ -876,6 +876,7 @@ fn triaged((friction, chore, sensitive): (f64, f64, f64)) -> Reply {
         json!({"answers": {
             "friction": {"type": "noul", "noul": friction},
             "chore": {"type": "noul", "noul": chore},
+            "setup": {"type": "noul", "noul": 0.0},
             "sensitive": {"type": "noul", "noul": sensitive},
         },
         "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),

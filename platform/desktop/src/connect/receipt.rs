@@ -51,6 +51,12 @@ pub struct Receipt {
     /// ways, as `parts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<Part>,
+    /// The origins (`https://host:port`) of the LLM proxy, the gateway and
+    /// the marketplace of Claude Desktop's setup: each can have a host of
+    /// its own. They tell what an installer of the same deployment left.
+    /// Optional both ways, as `parts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub origins: Vec<String>,
 }
 
 /// A part of a setup as it was left. The names and states are texts, so
@@ -296,6 +302,7 @@ mod tests {
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
+            origins: Vec::new(),
         }
     }
 

@@ -180,6 +180,7 @@ fn triage_answer(friction: f64) -> Value {
     json!({"answers": {
         "friction": {"type": "noul", "noul": friction},
         "chore": {"type": "noul", "noul": 0.0},
+        "setup": {"type": "noul", "noul": 0.0},
         "sensitive": {"type": "noul", "noul": 0.0},
     }})
 }

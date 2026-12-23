@@ -17355,6 +17355,75 @@
             ],
             "description": "Tool choice option"
           },
+          "response_format": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "json_object"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "json_schema"
+                    ]
+                  },
+                  "json_schema": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "schema": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      },
+                      "strict": {
+                        "nullable": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "json_schema"
+                ]
+              }
+            ]
+          },
           "temperature": {
             "nullable": true,
             "type": "number"
@@ -46270,6 +46339,79 @@
               }
             ],
             "description": "Tool choice option"
+          },
+          "response_format": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "json_object"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "json_schema"
+                    ]
+                  },
+                  "json_schema": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "schema": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      },
+                      "strict": {
+                        "nullable": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "type",
+                  "json_schema"
+                ],
+                "additionalProperties": false
+              }
+            ]
           },
           "temperature": {
             "nullable": true,
@@ -131333,6 +131475,8 @@
                                             "claudeConfigDir",
                                             "claudeConfigHome",
                                             "codexHome",
+                                            "claudeDesktopDir",
+                                            "claudeDesktopStandardDir",
                                             "applications"
                                           ]
                                         },
@@ -131383,7 +131527,9 @@
                                         "archestraDir",
                                         "claudeConfigDir",
                                         "claudeConfigHome",
-                                        "codexHome"
+                                        "codexHome",
+                                        "claudeDesktopDir",
+                                        "claudeDesktopStandardDir"
                                       ]
                                     },
                                     "rel": {
@@ -221579,6 +221725,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -221595,7 +221767,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -221649,6 +221823,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -221665,7 +221865,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -221721,6 +221923,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -221737,7 +221965,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -221815,6 +222045,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -221831,7 +222087,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -221917,6 +222175,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -221933,7 +222217,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -221991,6 +222277,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222007,7 +222319,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -222071,6 +222385,32 @@
                                       "plugins",
                                       "launch"
                                     ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
                                   },
                                   "type": {
                                     "type": "string",
@@ -222137,7 +222477,9 @@
                                                     "archestraDir",
                                                     "claudeConfigDir",
                                                     "claudeConfigHome",
-                                                    "codexHome"
+                                                    "codexHome",
+                                                    "claudeDesktopDir",
+                                                    "claudeDesktopStandardDir"
                                                   ]
                                                 },
                                                 "rel": {
@@ -222216,7 +222558,9 @@
                                               "archestraDir",
                                               "claudeConfigDir",
                                               "claudeConfigHome",
-                                              "codexHome"
+                                              "codexHome",
+                                              "claudeDesktopDir",
+                                              "claudeDesktopStandardDir"
                                             ]
                                           },
                                           "rel": {
@@ -222274,6 +222618,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222328,6 +222698,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222375,6 +222771,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222391,7 +222813,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -222459,6 +222883,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222475,7 +222925,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -222561,6 +223013,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222604,6 +223082,534 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopProfile"
+                                    ]
+                                  },
+                                  "profileId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "profileId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopCredential"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "headers": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "deployment",
+                                  "url",
+                                  "model"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "name",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopLocalGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopMarketplace"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "name",
+                                  "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222620,7 +223626,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -222662,6 +223670,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -222678,6 +223712,9 @@
                                   },
                                   "text": {
                                     "type": "string"
+                                  },
+                                  "byHand": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "required": [
@@ -223194,6 +224231,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223210,7 +224273,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -223264,6 +224329,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223280,7 +224371,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -223336,6 +224429,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223352,7 +224471,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -223430,6 +224551,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223446,7 +224593,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -223532,6 +224681,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223548,7 +224723,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -223606,6 +224783,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223622,7 +224825,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -223686,6 +224891,32 @@
                                       "plugins",
                                       "launch"
                                     ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
                                   },
                                   "type": {
                                     "type": "string",
@@ -223752,7 +224983,9 @@
                                                     "archestraDir",
                                                     "claudeConfigDir",
                                                     "claudeConfigHome",
-                                                    "codexHome"
+                                                    "codexHome",
+                                                    "claudeDesktopDir",
+                                                    "claudeDesktopStandardDir"
                                                   ]
                                                 },
                                                 "rel": {
@@ -223831,7 +225064,9 @@
                                               "archestraDir",
                                               "claudeConfigDir",
                                               "claudeConfigHome",
-                                              "codexHome"
+                                              "codexHome",
+                                              "claudeDesktopDir",
+                                              "claudeDesktopStandardDir"
                                             ]
                                           },
                                           "rel": {
@@ -223889,6 +225124,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223943,6 +225204,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -223990,6 +225277,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -224006,7 +225319,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -224074,6 +225389,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -224090,7 +225431,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -224176,6 +225519,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -224219,6 +225588,534 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopProfile"
+                                    ]
+                                  },
+                                  "profileId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "profileId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopCredential"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "headers": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "deployment",
+                                  "url",
+                                  "model"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "name",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopLocalGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopMarketplace"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "name",
+                                  "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -224235,7 +226132,9 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
                                         ]
                                       },
                                       "rel": {
@@ -224277,6 +226176,32 @@
                                       "launch"
                                     ]
                                   },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
                                   "type": {
                                     "type": "string",
                                     "enum": [
@@ -224293,6 +226218,9 @@
                                   },
                                   "text": {
                                     "type": "string"
+                                  },
+                                  "byHand": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "required": [

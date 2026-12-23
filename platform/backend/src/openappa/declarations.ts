@@ -267,10 +267,7 @@ class OpenAppaDeclarations {
     );
     return {
       entries,
-      aliases: [
-        ...declarations.serverAliases,
-        ...ownServerAliases(entries, declarations.serverAliases),
-      ],
+      aliases: declarations.serverAliases,
       credentials: Object.fromEntries(
         declarations.credentials.map(({ variable, key }) => [variable, key]),
       ),
@@ -887,29 +884,6 @@ function classify(entry: string): EntrySpelling | null {
   if (uploaded)
     return { name: uploaded[1], source: "upload", packageHash: uploaded[2] };
   return null;
-}
-
-/**
- * The servers a repository battery governs without an alias: a tool's native
- * name starts with its server's prefix, so a namespace the root binds to no
- * server is the prefix itself.
- */
-function ownServerAliases(
-  entries: readonly EntryResolution[],
-  bound: readonly AliasDeclaration[],
-): AliasDeclaration[] {
-  const named = new Set(bound.map((alias) => alias.namespace));
-  return entries
-    .filter((entry) => entry.source === "repository")
-    .flatMap((entry) =>
-      (entry.battery?.namespaces ?? [])
-        .filter((namespace) => !named.has(namespace))
-        .map((namespace) => ({
-          namespace,
-          servers: [namespace],
-          line: entry.line,
-        })),
-    );
 }
 
 /** What identifies a grant across revisions: the battery and the variable, not the key. */

@@ -50,9 +50,9 @@ import {
 } from "@/openappa/declarations";
 import {
   asRecord,
-  includesRepositoryBatteries,
   isPolicyChangeBranch,
   isServerRulesBranch,
+  includesRepositoryBatteries,
   isServerRulesFile,
   isServerRulesFolder,
   REPOSITORY_BATTERIES_INCLUDE,
@@ -2882,7 +2882,7 @@ async function judgeGithubPull(params: {
     });
     if (!permissions.guardrailsPolicy?.includes("update")) {
       // A server's editor may change the policy file only to attach or
-      // detach a bundled battery for servers they may edit, from a server's
+      // detach a bundled or repository battery for servers they may edit, from a server's
       // branch, while self-service is in force.
       const batteries =
         policyFiles.length === 1 &&
@@ -2925,7 +2925,7 @@ async function judgeGithubPull(params: {
 /**
  * Whether a member without the permission to update guardrails may make a
  * pull request's change to the policy file: false when it only attaches or
- * detaches bundled batteries for MCP servers they may edit, else the refusal
+ * detaches bundled or repository batteries for MCP servers they may edit, else the refusal
  * to post. Null for a read that failed for now.
  */
 async function batteryChangeRefusal(params: {
@@ -2986,14 +2986,28 @@ async function batteryChangeRefusal(params: {
   // What every battery either version includes declares, uploaded packages
   // too: a binding another battery declares is that battery's server list.
   let included: Map<string, readonly string[] | null>;
+  let repositoryNamespaces: string[][];
   try {
-    const resolutions = await Promise.all(
-      [before, after].map((content) =>
-        openappaDeclarations.resolve({
-          organizationId: source.organizationId,
-          content,
-        }),
+    const [resolutions, repository] = await Promise.all([
+      Promise.all(
+        [before, after].map((content) =>
+          openappaDeclarations.resolve({
+            organizationId: source.organizationId,
+            content,
+          }),
+        ),
       ),
+      // Read where the pull request starts from: what it does to a battery's
+      // folder is no server editor's to change.
+      includesRepositoryBatteries(after)
+        ? openappaRepositoryIncludes.readBatteries({
+            source,
+            commit: mergeBase,
+          })
+        : null,
+    ]);
+    repositoryNamespaces = [...(repository?.batteries.values() ?? [])].map(
+      ({ namespaces }) => namespaces,
     );
     included = new Map(
       resolutions.flatMap(({ entries }) =>
@@ -3025,6 +3039,7 @@ async function batteryChangeRefusal(params: {
       openappaRepositoryIncludes.isRepositoryFile(entry)
         ? []
         : (included.get(entry) ?? null),
+    repositoryNamespaces,
   });
   if ("refused" in change) return refuse(change.refused);
   for (const prefix of change.prefixes) {

@@ -1363,6 +1363,43 @@ test("under Git sync a manager's attaches and detaches wait for Save, which asks
   ]);
 });
 
+test("a battery of the policy repository is attached like a bundled one, and the include every one of them shares stays", async () => {
+  const helpdesk: Battery = {
+    ...githubBattery(),
+    name: "helpdesk",
+    description: "Helpdesk rules",
+    source: "repository",
+    contentHash: uploadHash,
+    namespaces: ["helpdesk"],
+    credentials: [],
+    helpers: [],
+  };
+  batteries = [helpdesk];
+  declarations = emptyDeclarations({ managedInGithub: true });
+  server.use(githubSyncSource());
+  show();
+  expect(await tableRow("helpdesk")).toHaveTextContent("Not configured");
+  const row = await entry("helpdesk");
+  const user = userEvent.setup();
+  await user.click(within(row).getByRole("combobox", { name: "MCP server" }));
+  await user.click(screen.getByRole("option", { name: "Docs" }));
+  await waitFor(() =>
+    expect(within(row).getByRole("button", { name: "Attach" })).toBeEnabled(),
+  );
+  await user.click(within(row).getByRole("button", { name: "Attach" }));
+  await user.click(within(row).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(vi.mocked(useRouter)().push).toHaveBeenCalled());
+  const [href] = vi.mocked(vi.mocked(useRouter)().push).mock.lastCall ?? [];
+  const prompt = new URLSearchParams(String(href).split("?")[1]).get(
+    "user_prompt",
+  );
+  expect(prompt).toContain('Attach the battery "helpdesk"');
+  expect(prompt).toContain("Include entry: batteries/*/appa.toml");
+  expect(prompt).toContain("leave `include` as it is");
+  expect(prompt).not.toContain("add its entry");
+});
+
 test("with self-service on, a server's editor without the permission to update guardrails stages attaches and detaches for the servers they may edit only, and Save asks the agent", async () => {
   // Reads everything; may not update guardrails.
   vi.mocked(useHasPermissions).mockImplementation(

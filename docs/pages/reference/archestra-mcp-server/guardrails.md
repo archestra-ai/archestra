@@ -389,8 +389,8 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
-| `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
-| `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
+| `battery` | `object` | No | Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
+| `battery.name` | `string` | Yes | The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
 | `battery.others` | `object[]` | No | Every other MCP server the same battery is attached to or detached from in this request. When the user asks for several servers at once, call this tool once, for one of them, and name the rest here: one call per server opens pull requests that change the same lines and conflict. The user must be able to edit each one. |
 | `battery.others[].mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
@@ -408,8 +408,8 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
-| `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
-| `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
+| `battery` | `object` | No | Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
+| `battery.name` | `string` | Yes | The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
 | `battery.others` | `object[]` | No | Every other MCP server the same battery is attached to or detached from in this request. When the user asks for several servers at once, call this tool once, for one of them, and name the rest here: one call per server opens pull requests that change the same lines and conflict. The user must be able to edit each one. |
 | `battery.others[].mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |

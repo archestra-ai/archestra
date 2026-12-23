@@ -314,7 +314,7 @@ struct SignedInChatGpt(World);
 
 #[cfg(target_os = "macos")]
 impl SignedInChatGpt {
-    fn connected() -> Self {
+    fn not_connected() -> Self {
         let mock = MockDeployment::start();
         let mut offered = manifest();
         offered["cliGrant"] = json!(true);
@@ -336,11 +336,15 @@ impl SignedInChatGpt {
             "ada@example.com",
         );
         let before = computer.tree();
-        let this = Self(World {
+        Self(World {
             mock,
             computer,
             before,
-        });
+        })
+    }
+
+    fn connected() -> Self {
+        let this = Self::not_connected();
         this.connect(Vec::new());
         assert_eq!(this.0.mock.prepares().len(), 1);
         assert_eq!(asked_of(&this.0.mock).get("exclude"), None);
@@ -614,6 +618,84 @@ fn a_refused_setup_without_the_skills_does_not_hold_a_switch() {
     assert!(chatgpt.0.mock.keeps_setup(&first));
 }
 
+/// The same for a ChatGPT that is connected: it stays connected, with the
+/// fresh plan of its setup. The address of the marketplace that it had ended
+/// with the ask for that plan.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_setup_without_the_skills_renews_the_connected_one() {
+    let chatgpt = SignedInChatGpt::connected();
+    let mock = &chatgpt.0.mock;
+    let first = chatgpt.receipt().setup_id;
+    let config = || {
+        std::fs::read_to_string(chatgpt.0.computer.home().join(".codex/config.toml"))
+            .expect("the settings of Codex")
+    };
+    assert!(config().contains("archestra_skl_token123"), "{}", config());
+    rotate_marketplace_credential(&chatgpt.0, "chatgpt");
+    chatgpt.0.computer.name_marketplace(
+        &format!(
+            "{}/skill-marketplace/archestra_skl_token456/repo.git",
+            mock.base_url
+        ),
+        "acme-extensions",
+    );
+    let why = "You may not make virtual keys.";
+    mock.refuse_prepares(why);
+
+    let (exit, person) = parts_off(&chatgpt.0, Part::Skills);
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        person.text().contains(&format!(
+            "its setup still has the shared skills, which are off: {why}"
+        )),
+        "{}",
+        person.text()
+    );
+    assert!(config().contains("archestra_skl_token456"), "{}", config());
+    assert!(!config().contains("archestra_skl_token123"), "{}", config());
+    let receipt = chatgpt.receipt();
+    assert_eq!(receipt.setup_id, first);
+    assert!(!receipt.off.contains(&Part::Skills), "they are still on");
+    assert!(mock.keeps_setup(&first));
+}
+
+/// A deployment can refuse the first setup of a client. A connect by its
+/// name fails with the reason, so that the tray icon waits before the next
+/// try and shows why. A connect of every client goes on without it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_first_setup_fails_the_connect_by_name() {
+    let chatgpt = SignedInChatGpt::not_connected();
+    let why = "Personal subscriptions are off.";
+    chatgpt.0.mock.refuse_prepares(why);
+
+    let (exit, person) = chatgpt.try_connect(Vec::new());
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        person.text().contains(&format!("failed: {why}")),
+        "{}",
+        person.text()
+    );
+
+    let mut person = Person::away();
+    let every = ConnectArgs {
+        all: true,
+        url: Some(chatgpt.0.mock.base_url.clone()),
+        yes: true,
+        grant_only: true,
+        ..ConnectArgs::default()
+    };
+    let exit = chatgpt.0.connect(every, &mut person, &Machine::default());
+    assert_eq!(exit, Exit::Done, "{}", person.text());
+    assert!(
+        person.text().contains(&format!("not changed: {why}")),
+        "{}",
+        person.text()
+    );
+    assert!(!chatgpt.is_connected());
+}
+
 /// A switch that the person cancels gives ChatGPT the setup that it had, and
 /// makes no new one, also when the skills in it are off since.
 #[cfg(target_os = "macos")]
@@ -666,15 +748,14 @@ fn kept_with(edit: impl Fn(&mut Value)) -> World {
 
 /// The deployment's next plans give the marketplace a new credential, as a
 /// fresh plan does.
-fn rotate_marketplace_credential(world: &World) {
-    let plan = world.mock.plan("claude-code").expect("a plan is served");
+fn rotate_marketplace_credential(world: &World, app: &str) {
+    let plan = world.mock.plan(app).expect("a plan is served");
     let text = serde_json::to_string(&plan)
         .expect("the plan as JSON")
         .replace("archestra_skl_token123", "archestra_skl_token456");
-    world.mock.set_plan(
-        "claude-code",
-        serde_json::from_str(&text).expect("the plan"),
-    );
+    world
+        .mock
+        .set_plan(app, serde_json::from_str(&text).expect("the plan"));
 }
 
 fn enabled_plugins(world: &World) -> Value {
@@ -704,7 +785,7 @@ fn an_earlier_marketplace_with_another_credential_goes_with_its_part() {
         .expect("enabled plugins")
         .remove("acme-skills@acme-skills");
     std::fs::write(&settings, document.to_string()).expect("settings are written");
-    rotate_marketplace_credential(&world);
+    rotate_marketplace_credential(&world, "claude-code");
 
     let (exit, person) = parts_off(&world, Part::Skills);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);

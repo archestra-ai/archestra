@@ -392,11 +392,11 @@ fn run(
     // A client that this run asked for by name fails when the deployment
     // refuses it. One of a run over several stays as it was, and the others
     // go on.
-    let refused = |id: &str, reason: String| {
+    let refusal = |id: &str, reason: String| {
         if whole || !ids.iter().any(|asked| asked == id) {
-            Ended::Refused(reason)
+            (AppState::Unchanged, Ended::Refused(reason))
         } else {
-            Ended::Failed(reason)
+            (AppState::Failed, Ended::Failed(reason))
         }
     };
     // What the deployment connected again on its way in.
@@ -420,7 +420,7 @@ fn run(
                 ended.push((row, Ended::NeedsApproval));
             }
             Reconnected::Refused(reason) => {
-                ended.push((row, refused(&row.app.id, reason)));
+                ended.push((row, refusal(&row.app.id, reason).1));
             }
             Reconnected::Failed(reason) => ended.push((row, Ended::Failed(reason))),
         }
@@ -492,13 +492,9 @@ fn run(
                 first.push((*row, None));
             }
             Reconnected::Refused(reason) => {
-                let refused = refused(id, reason.clone());
-                let state = match &refused {
-                    Ended::Failed(_) => AppState::Failed,
-                    _ => AppState::Unchanged,
-                };
+                let (state, end) = refusal(id, reason.clone());
                 progress.event(&Event::ended(id, state, Some(reason)));
-                ended.push((*row, refused));
+                ended.push((*row, end));
             }
             Reconnected::Failed(reason) => {
                 progress.event(&Event::ended(id, AppState::Failed, Some(reason.clone())));
@@ -615,12 +611,13 @@ fn run(
                         .iter()
                         .find(|(row, _)| row.app.id == refused.client_id)
                     {
+                        let (state, end) = refusal(&row.app.id, refused.reason.clone());
                         progress.event(&Event::ended(
                             &row.app.id,
-                            AppState::Unchanged,
+                            state,
                             Some(refused.reason.clone()),
                         ));
-                        ended.push((*row, Ended::Refused(refused.reason.clone())));
+                        ended.push((*row, end));
                     }
                 }
                 let approved: Vec<String> = prepared

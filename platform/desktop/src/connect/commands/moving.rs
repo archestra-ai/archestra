@@ -111,8 +111,9 @@ pub(super) enum Reconnected {
     /// that the deployment refused.
     FirstTime(Option<String>),
     /// The deployment gives the kept setup, and makes none without a part
-    /// that is off and that the kept one cannot leave out. The client is as
-    /// it was.
+    /// that is off and that the kept one cannot leave out. A client that was
+    /// connected stays so, with the fresh plan of its setup; another one
+    /// stays off.
     Refused(String),
     /// The client is as it was.
     Failed(String),
@@ -354,12 +355,22 @@ pub(super) fn reconnect(
         && carries_skills
         && off.contains(&Part::Skills)
         && !off.contains(&Part::Tools);
+    let mut refused = None;
     let (plan, replaced) = if skills_go
         && crate::grant::signed_in(&home, remote.base_url()).is_some()
     {
         let exclude = without(&|part| gives(part) && !off.contains(part));
         match made_anew(engine, reporter, id, &setup_id, exclude) {
             Ok(anew) => (anew, Some(plan.revoke_token)),
+            // The ask for the fresh plan ended the address of the
+            // marketplace that the client has: it gets the new one.
+            Err(reason) if let Kept::Receipt(receipt) = &kept => {
+                off.retain(|part| *part != Part::Skills || receipt.off.contains(part));
+                refused = Some(format!(
+                    "its setup still has the shared skills, which are off: {reason}"
+                ));
+                (plan, None)
+            }
             Err(reason) => {
                 stays_off(&plan.revoke_token);
                 return Reconnected::Refused(format!(
@@ -453,7 +464,10 @@ pub(super) fn reconnect(
                     RevokeWait::COMMAND,
                 );
             }
-            Reconnected::Connected(Box::new(Connected { plan, outcome }))
+            match refused {
+                Some(reason) => Reconnected::Refused(reason),
+                None => Reconnected::Connected(Box::new(Connected { plan, outcome })),
+            }
         }
         // A test stopped the run as if the process had died: nothing is
         // reported, and the next run recovers.

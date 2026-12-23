@@ -14,13 +14,17 @@ import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
-import { packageContentHash } from "@/openappa/declarations";
+import {
+  openappaDeclarations,
+  packageContentHash,
+} from "@/openappa/declarations";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { getChatRosterBootstrap } from "@/routes/agent";
 import { secretManager } from "@/secrets-manager";
 import { createGitlabToken } from "@/services/git-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { githubJson } from "@/services/openappa-github";
+import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
 import { resolveOpenAppaGithubAccess } from "@/services/openappa-github-access";
 import {
   checkDueAppaGithubSyncs,
@@ -3490,6 +3494,8 @@ async function serveAutoMergeRepository(params: {
    * pull request changes that much more of the policy file.
    */
   batteryChange?: boolean | { more: string };
+  /** The battery is a folder of the policy repository, by this name. */
+  repositoryBattery?: string;
   /** Permissions the installation does not grant. */
   refuse?: string[];
 }) {
@@ -3497,7 +3503,9 @@ async function serveAutoMergeRepository(params: {
     organizationId: params.organizationId,
     ...(params.refuse ? { refuse: params.refuse } : {}),
   });
-  const root = `include = ["mcp/*.toml"]\n${RULES}`;
+  const root = `include = ["mcp/*.toml"${
+    params.repositoryBattery ? ', "batteries/*/appa.toml"' : ""
+  }]\n${RULES}`;
   const results = Object.fromEntries(
     [1, 2, 3, 4, 5].map((number) => [number, String(number + 4).repeat(40)]),
   ) as Record<number, string>;
@@ -3667,7 +3675,7 @@ async function serveAutoMergeRepository(params: {
       "appa.toml": `${root.replace(
         'include = ["mcp/*.toml"]',
         'include = ["mcp/*.toml", "batteries/microsoft-learn/appa.toml"]',
-      )}\n[aliases.mcp]\nmicrosoft-learn = ["payments_api"]\n${
+      )}\n[aliases.mcp]\n${params.repositoryBattery ?? "microsoft-learn"} = ["payments_api"]\n${
         params.batteryChange === true ? "" : params.batteryChange.more
       }`,
     };
@@ -4124,6 +4132,7 @@ async function batteryOwners(fixtures: {
   const checked = async (params: {
     requester: string;
     batteryChange: boolean | { more: string };
+    repositoryBattery?: string;
   }) => {
     const { results, runs, merges } = await serveAutoMergeRepository({
       organizationId: org.id,
@@ -4162,6 +4171,56 @@ test("with self-service and auto-merge on, a battery change the APPA Keeper open
     await checked({ requester: editor.email, batteryChange: true }),
   ).toMatchObject({ run: { conclusion: "success" }, merged: true });
 });
+
+for (const { holds, battery, conclusion } of [
+  { holds: "holds", battery: "refunds", conclusion: "success" },
+  { holds: "does not hold", battery: "invoices", conclusion: "failure" },
+])
+  test(`a server's editor attaching a battery the policy repository ${holds} ends in ${conclusion}`, async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const files = [
+      {
+        path: "appa-package.toml",
+        text: 'schema = 1\nname = "refunds"\ndescription = "Refund rules"\n\n[battery]\npolicy = "appa.toml"\nhosts = ["claude-code"]\nnamespaces = ["refunds"]\n',
+      },
+      {
+        path: "appa.toml",
+        text: '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "mcp/refunds/refund_payment"\ndelta = {}\n',
+      },
+    ];
+    const contentHash = packageContentHash(files);
+    const read = vi
+      .spyOn(openappaRepositoryIncludes, "readBatteries")
+      .mockResolvedValue({
+        errors: [],
+        batteries: new Map([
+          [
+            contentHash,
+            await openappaDeclarations.inspectFiles({ contentHash, files }),
+          ],
+        ]),
+      });
+    try {
+      const { editor, checked } = await batteryOwners({
+        makeOrganization,
+        makeUser,
+        makeMember,
+      });
+      expect(
+        await checked({
+          requester: editor.email,
+          batteryChange: true,
+          repositoryBattery: battery,
+        }),
+      ).toMatchObject({ run: { conclusion } });
+    } finally {
+      read.mockRestore();
+    }
+  });
 
 test("a battery change opened for a member who may not edit the server fails its check and is not merged", async ({
   makeOrganization,

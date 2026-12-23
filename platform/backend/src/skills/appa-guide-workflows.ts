@@ -72,6 +72,7 @@ Use this to set up a policy that is not an unsaved local starter. Approval and p
 - Check which batteries \`include\` declares and which \`effective.batteries\` marks \`active\`.
 - Call \`archestra__list_guardrails_battery_fits\` without \`mcpServerId\`. Propose only the batteries it returns, described from the rules it returns. Never guess a battery name or what its rules do. Fits are incomplete inventory: servers with a declared battery or no matching battery are absent.
 - Declare a battery with its \`include\` entry, point each namespace at the server's \`toolPrefixes\` in \`[aliases.mcp]\`, and bind each \`credentials\` variable with \`archestra__bind_guardrails_credential\`; collect missing tokens as **Add batteries** in \`references/first-policy.md\` says.
+- The policy repository's own batteries share the entry \`batteries/*/appa.toml\`. Attach or detach one through \`[aliases.mcp]\` alone and leave that entry as it is; until one is attached, \`effective.batteries\` does not list it.
 - An organization-wide annotator-only battery governs no server and stays \`unrouted\` until a tool rule names its annotator. If it needs a credential, calls routed to it are refused until the credential is bound.
 - If the root config changes a battery's default behavior, explain the result in plain English.
 

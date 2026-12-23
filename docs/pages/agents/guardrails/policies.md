@@ -47,6 +47,9 @@ If the built-in batteries don't support your case, you can write your own:
 1. Connect [Git sync](/docs/agents/guardrails/git-sync). The `batteries/` folder in this repository is reserved: Archestra loads batteries from it.
 2. Install the [`appa-battery` skill](https://www.openappa.com/write-a-battery) in your coding agent.
 3. Ask the agent to write a battery for your MCP server, and put it in the `batteries/` folder.
+4. After Git sync, the battery appears on the **Batteries** tab, like the built-in ones. Attach it to your MCP server there.
+
+![A custom battery on the Batteries tab, about to be attached to the Acme Helpdesk MCP server](/docs/automated_screenshots/platform-openappa_custom-battery.webp)
 
 <a id="validations"></a>
 

@@ -715,6 +715,25 @@ export const SHOTS: Shot[] = [
     route: () => "/openappa/batteries",
   },
   {
+    asset: "automated_screenshots/platform-openappa_custom-battery",
+    route: () => "/openappa/batteries?search=helpdesk&battery=helpdesk",
+    viewport: { width: 1440, height: 760 },
+    beforeNavigate: showRepositoryBattery,
+    prepare: async (page) => {
+      const dialog = page.getByRole("dialog", { name: /^helpdesk/ });
+      await dialog.getByRole("combobox", { name: "MCP server" }).click();
+      await page.getByRole("option", { name: "Acme Helpdesk" }).click();
+      await expect(
+        dialog.getByRole("button", { name: "Attach", exact: true }),
+      ).toBeEnabled();
+      // Drop the focus ring of the last control.
+      await page.evaluate(() =>
+        (document.activeElement as HTMLElement | null)?.blur(),
+      );
+    },
+    target: (page) => page.getByRole("dialog", { name: /^helpdesk/ }),
+  },
+  {
     asset: "automated_screenshots/platform-openappa_policy",
     // The file workspace, which the Policy tab does not open yet.
     route: () => "/openappa/policy/workspace",
@@ -1339,3 +1358,75 @@ const INCIDENT_COMMAND_CENTER_HTML = `<!DOCTYPE html>
   </div>
 </body>
 </html>`;
+
+/**
+ * A battery from the policy repository's `batteries/` folder, and an installed
+ * MCP server to attach it to. It needs a synced repository, which is absent in local/CI
+ * captures: add it to the responses without changing the instance's policy.
+ */
+async function showRepositoryBattery(page: Page) {
+  const catalogId = "c3e9f400-0000-4000-8000-000000000001";
+  const extend = (
+    url: string,
+    change: (body: Record<string, unknown> & unknown[]) => unknown,
+  ) =>
+    page.route(url, async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      await route.fulfill({ response, json: change(await response.json()) });
+    });
+  await extend("**/api/openappa/batteries", (batteries) => [
+    ...batteries,
+    {
+      name: "helpdesk",
+      source: "repository",
+      scope: "catalogs",
+      helpers: [],
+      credentials: [],
+      description: "Keeps customer tickets with the support team",
+      contentHash: "b".repeat(64),
+      namespaces: ["helpdesk"],
+      annotators: [],
+      setup: null,
+      installs: [],
+    },
+  ]);
+  await extend("**/api/openappa/policy-declarations", (policy) => ({
+    ...policy,
+    managedInGithub: true,
+  }));
+  await extend("**/api/internal_mcp_catalog/registry/issue-index", (index) => ({
+    ...index,
+    servers: [
+      ...(index.servers as object[]),
+      {
+        id: "c3e9f400-0000-4000-8000-000000000002",
+        catalogId,
+        scope: "org",
+        localInstallationStatus: "success",
+        updatedAt: FIXTURE_TIME,
+        canUseCredential: true,
+      },
+    ],
+  }));
+  await page.route(
+    `**/api/openappa/battery-matches?catalogId=${catalogId}`,
+    (route) => route.fulfill({ json: { attach: "ready", matches: [] } }),
+  );
+  await extend("**/api/internal_mcp_catalog", (catalog) => [
+    ...catalog,
+    {
+      ...(catalog[0] as object),
+      id: catalogId,
+      name: "Acme Helpdesk",
+      description: "Customer tickets",
+      icon: null,
+      serverType: "remote",
+      serverUrl: "https://helpdesk.example.com/mcp",
+      localConfig: null,
+    },
+  ]);
+}

@@ -23,7 +23,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "b875b298ca91a1d8173a27d6a87a13e4728410d1:archestra-live-v3";
+    "dff9789d108831602b90e224ec4c47335bf5d02c:archestra-live-v3";
 const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 /// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.
@@ -561,8 +561,8 @@ mod tests {
         );
     }
 
-    /// A block with no remedy gives the agent no reasons; the report lists them from the
-    /// recorded cause, and `error` stays exactly the agent's text.
+    /// A block with no remedy gives the agent only a plain sentence; the report lists the reasons
+    /// from the recorded cause, and `error` stays exactly the agent's text.
     #[tokio::test]
     async fn a_blocked_mismatch_with_no_remedy_lists_the_reasons_of_its_recorded_cause() {
         let response = run(request(

@@ -186,6 +186,7 @@ export function BatteryEditDialog({
         declarations: policy,
         name,
         variables: summary.credentials ?? [],
+        optional: summary.optionalCredentials,
       })}
       catalogName={(catalogId) =>
         catalog.data
@@ -505,6 +506,7 @@ export function BatteriesPanel() {
             declarations: declarations.data,
             name: editingRow.name,
             variables: editingRow.summary?.credentials ?? [],
+            optional: editingRow.summary?.optionalCredentials,
           })}
           catalogName={catalogName}
           status={editingRow.included ? statusOf(editingRow.included) : null}
@@ -1015,6 +1017,12 @@ function BatteryDialog({
           )}
         </DialogSection>
       )}
+      {(included ?? summary)?.principalCredentials.length ? (
+        <DialogSection
+          title="Personal accounts"
+          description="Each person uses their own connection to this server. A call that needs it stops until they connect."
+        />
+      ) : null}
       {credentials.length > 0 && (
         <CredentialsSection
           batteryName={row.name}
@@ -1057,6 +1065,14 @@ function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
     ["Namespaces", names(summary.namespaces)],
     ["Annotators", names(summary.annotators)],
     ["Credentials", names(summary.credentials)],
+    ...(summary.principalCredentials.length > 0
+      ? [
+          ["From each person", names(summary.principalCredentials)] satisfies [
+            string,
+            ReactNode,
+          ],
+        ]
+      : []),
   ];
   return (
     <DialogSection
@@ -1411,9 +1427,11 @@ function CredentialsSection({
       title="Credentials"
       description={
         bindable
-          ? credentials.length === 1
-            ? "This battery needs an API token. Choose a saved credential for it."
-            : "This battery needs API tokens. Choose a saved credential for each one."
+          ? credentials.every((credential) => credential.optional)
+            ? "This battery also works without a shared credential."
+            : credentials.length === 1
+              ? "This battery needs an API token. Choose a saved credential for it."
+              : "This battery needs API tokens. Choose a saved credential for each one."
           : "Changing a key takes permission to update guardrails and credentials."
       }
       action={
@@ -1491,8 +1509,11 @@ function CredentialRow({
   const id = `${batteryName}-${credential.variable}`;
   return (
     <div className="space-y-2">
-      <Label htmlFor={id} className="font-mono text-xs">
-        {credential.variable}
+      <Label htmlFor={id} className="text-xs">
+        <span className="font-mono">{credential.variable}</span>
+        {credential.optional && (
+          <span className="font-normal text-muted-foreground">Optional</span>
+        )}
       </Label>
       <Select
         value={value}

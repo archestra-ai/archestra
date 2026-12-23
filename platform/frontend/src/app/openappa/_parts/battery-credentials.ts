@@ -16,8 +16,10 @@ export function batteryCredentials(params: {
   name: string;
   /** The variables the battery's manifest reads. */
   variables: readonly string[];
+  /** The ones it works without. */
+  optional?: readonly string[];
 }): BatteryCredential[] {
-  const { declarations, name, variables } = params;
+  const { declarations, name, variables, optional = [] } = params;
   const included = declarations.batteries.find(
     (battery) => battery.name === name,
   );
@@ -36,11 +38,12 @@ export function batteryCredentials(params: {
   );
   return variables.map((variable) => {
     const known = composed.get(variable);
-    if (known) return known;
+    if (known) return { ...known, optional: optional.includes(variable) };
     const key = stored.get(variable) ?? null;
     return {
       variable,
       key,
+      optional: optional.includes(variable),
       source: key === null ? null : "binding",
       readers: [],
     };

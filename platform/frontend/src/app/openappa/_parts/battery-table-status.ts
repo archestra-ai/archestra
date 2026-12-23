@@ -22,9 +22,16 @@ export function batteryTableStatus(
     case "active":
     case "unrouted":
     case "refused":
-      return "configured";
+      return attachedCatalogs(battery).size > 1 &&
+        battery.principalCredentials.length > 0
+        ? "conflict"
+        : "configured";
   }
 }
+
+/** A person's own key comes from their connection to one server. */
+const attachedCatalogs = ({ servers }: PolicyBattery) =>
+  new Set(servers.flatMap(({ catalogId }) => catalogId ?? []));
 
 const ADD_VALUE = "Add the value in Settings › Credentials.";
 
@@ -41,7 +48,7 @@ export function batteryStatusHint(params: {
   const { credentials, servers } = battery;
   switch (batteryTableStatus(battery)) {
     case "credential": {
-      if (credentials.some(({ key }) => key === null))
+      if (credentials.some(({ key, optional }) => key === null && !optional))
         return "Choose a credential for this battery. Open the battery and select one under Credentials.";
       return credentials.length === 1
         ? `The credential ${credentials[0].key} has no value for the organization. ${ADD_VALUE}`
@@ -58,6 +65,8 @@ export function batteryStatusHint(params: {
         return `More than one MCP server has the tool prefix ${shared
           .map(({ target }) => target)
           .join(", ")}. The battery cannot tell which server to check.`;
+      if (battery.status !== "naming_conflict")
+        return "This battery uses each person's own connection, so it works with one MCP server only. Open the battery and detach the others.";
       const only = servers.length === 1 ? servers[0].catalogId : null;
       return only
         ? `The tools of ${catalogName(only)} have "__" in their prefix. Batteries cannot check these tools.`

@@ -4,6 +4,7 @@ import { userHasPermission } from "@/auth";
 import { enterpriseTier } from "@/enterprise-tier";
 import { LRUCacheManager } from "@/in-memory-lru-cache";
 import logger from "@/logging";
+import MemberModel from "@/models/member";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import { memberRosters, openappaBatteriesService } from "@/openappa/batteries";
@@ -306,6 +307,14 @@ async function evaluateWithDraftHelpers(
         organizationId: params.organizationId,
         batteries: bound.repositoryBatteries,
       });
+    const catalogs =
+      bound && deployed && consultsHelpers
+        ? await openappaBatteriesService.personalCatalogs({
+            organizationId: params.organizationId,
+            resolution: bound.resolution,
+            deployed,
+          })
+        : new Map<string, string>();
     const composed =
       bound && deployed
         ? await openappaDeclarations.composeForCheck({
@@ -327,6 +336,7 @@ async function evaluateWithDraftHelpers(
                       batteryName: entry.name,
                       packageHash: entry.packageHash,
                       target: battery.target?.name ?? null,
+                      catalogId: catalogs.get(entry.name) ?? null,
                       credentialBindings: Object.fromEntries(
                         battery.credentials.flatMap((variable) => {
                           const key = bound.resolution.credentials[variable];
@@ -404,12 +414,16 @@ async function evaluateWithDraftHelpers(
     validation.valid && params.files.length
       ? await replayCredentials(params.organizationId, effective.content)
       : { values: {} };
+  const runner = params.userId
+    ? await MemberModel.findByIdOrEmail(params.userId, params.organizationId)
+    : undefined;
   const replayInput = (annotatorContext?: string) =>
     JSON.stringify({
       content,
       files: params.files,
       credentials: "values" in credentials ? credentials.values : {},
       annotatorContext,
+      principal: runner?.email,
     });
   const capacityError =
     Buffer.byteLength(content) > REPLAY_POLICY_MAX_BYTES

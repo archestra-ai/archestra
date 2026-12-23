@@ -663,7 +663,6 @@ const layerTable = [
       "src/openappa/replay-owner.ts",
       "src/openappa/rule-targets.ts",
       "src/openappa/template.generated.ts",
-      "src/openappa/validation-inspection.ts",
       "src/services/agent-runtime/runtime-credentials.ts",
       "src/services/cursor-web-setup-tool-name.ts",
       "src/services/docs-mcp-tool-names.ts",

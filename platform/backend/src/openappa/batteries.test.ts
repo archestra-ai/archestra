@@ -1754,6 +1754,7 @@ describe("a server editor's battery change", () => {
     // The policy includes the uploaded package under the bundled name.
     vi.spyOn(openappaDeclarations, "resolve").mockResolvedValue({
       entries: [{ entry: uploaded, name: "microsoft-learn" }],
+      credentials: {},
     } as never);
     for (const change of ["attach", "detach"] as const)
       await expect(
@@ -1798,6 +1799,7 @@ describe("a server editor's battery change", () => {
         },
       ],
       aliases: [{ namespace: "microsoft-learn", servers: ["other_docs"] }],
+      credentials: {},
     } as never);
     for (const change of ["attach", "detach"] as const)
       await expect(
@@ -1840,6 +1842,7 @@ describe("a server editor's battery change", () => {
         { entry: missing, name: "gone", battery: null },
       ],
       aliases: [{ namespace: "microsoft-learn", servers: ["other_docs"] }],
+      credentials: {},
     } as never);
     await expect(
       openappaBatteriesService.serverChangeContent({

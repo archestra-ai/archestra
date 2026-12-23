@@ -1,1 +1,5 @@
-<!-- TODO: agentic version of git-sync.md -->
+## Custom Batteries in Git
+
+- **Custom battery folders:** a folder in `batteries/` counts as a battery when it holds `appa.toml` or `appa-package.toml`, and it must have the battery's name. Hidden files and Python caches are left out. The check refuses a submodule or symbolic link in a battery's place, a battery that claims the tools of a battery OpenAPPA ships, and two batteries that claim the same tools. One repository holds at most 64 batteries with 64 text files each, and 1,000 files and 8 MiB together.
+- **Custom batteries include:** `appa.toml` loads the battery folders through `"batteries/*/appa.toml"` in its `include` list. Archestra adds this line when you connect a repository. If you enabled Git sync before custom batteries were supported, add it yourself, or the batteries do not load.
+- **Batteries at setup:** when you connect a repository that already holds battery folders your current policy does not have, the first pull request removes them and names them. Restore a folder on that branch to keep it.

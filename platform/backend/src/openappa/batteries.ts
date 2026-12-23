@@ -59,6 +59,7 @@ import type {
 } from "@/types/openappa-batteries";
 import { mapWithConcurrency } from "@/utils/concurrency";
 import {
+  type DeployedBattery,
   type DeployedFile,
   declaredAnnotators,
   declaredCredentials,
@@ -193,7 +194,7 @@ class OpenAppaBatteriesService {
           {
             benefit: battery.benefit ?? null,
             setup: deployment.setup,
-            credentials: deployment.credentials,
+            ...credentialNeeds(deployment),
           },
         ];
       }),
@@ -252,7 +253,7 @@ class OpenAppaBatteriesService {
                 }),
           description: found.package.description,
           namespaces: found.package.namespaces,
-          credentials: deployment.credentials,
+          ...credentialNeeds(deployment),
           benefit: found.package.benefit ?? null,
           setup: deployment.setup,
           files: deployedFiles(deployment),
@@ -782,6 +783,7 @@ class OpenAppaBatteriesService {
           catalogId: catalog.id,
         });
         assertAttachable({ catalog: catalog.name, readiness });
+        await this.assertOnlyServer({ organizationId, battery, catalog });
         return [
           { kind: "addInclude", entry },
           ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
@@ -842,7 +844,7 @@ class OpenAppaBatteriesService {
           resolution,
           catalog,
           batteryName: existing.batteryName,
-          namespaces: battery?.namespaces ?? [],
+          battery,
           enabled: changes.enabled,
         });
       },
@@ -1110,6 +1112,7 @@ class OpenAppaBatteriesService {
     let edits: PolicyEditInput[];
     if (change === "attach") {
       assertAttachable({ catalog: catalog.name, readiness });
+      await this.assertOnlyServer({ organizationId, battery, catalog });
       const entry = included?.entry ?? bundledEntry(batteryName);
       edits = [
         ...(included ? [] : [{ kind: "addInclude" as const, entry }]),
@@ -2206,17 +2209,44 @@ class OpenAppaBatteriesService {
       : this.requireCatalog({ organizationId, catalogId });
   }
 
+  /**
+   * A battery that reads each person's own key finds it in their connection to
+   * the one server it is attached to, so a second server would stop its checks.
+   */
+  private async assertOnlyServer(params: {
+    organizationId: string;
+    battery: NativeBatteryPackage | null;
+    catalog: { id: string; name: string };
+  }): Promise<void> {
+    const { organizationId, battery, catalog } = params;
+    if (!battery?.multiUser?.principalCredentials.length) return;
+    const installs = await OpenAppaBatteryInstallModel.list(organizationId);
+    if (
+      installs.some(
+        (install) =>
+          install.batteryName === battery.name &&
+          install.catalogId !== null &&
+          install.catalogId !== catalog.id,
+      )
+    )
+      throw new ApiError(
+        409,
+        `${battery.name} uses each person's own connection, so it works with one MCP server only. Detach it from the other server before you attach it to ${catalog.name}.`,
+      );
+  }
+
   /** The alias edits that attach or detach one catalog from an included battery. */
   private async catalogBindingEdits(params: {
     organizationId: string;
     resolution: PolicyResolution;
     catalog: { id: string; name: string };
     batteryName: string;
-    namespaces: readonly string[];
+    battery: NativeBatteryPackage | null;
     enabled: boolean | undefined;
   }): Promise<PolicyEditInput[]> {
-    const { organizationId, resolution, catalog, batteryName, namespaces } =
+    const { organizationId, resolution, catalog, batteryName, battery } =
       params;
+    const namespaces = battery?.namespaces ?? [];
     const { targets, readiness } = await this.attachTargets({
       organizationId,
       catalogId: catalog.id,
@@ -2224,6 +2254,7 @@ class OpenAppaBatteriesService {
     switch (params.enabled) {
       case true:
         assertAttachable({ catalog: catalog.name, readiness });
+        await this.assertOnlyServer({ organizationId, battery, catalog });
         return bindEdits({ resolution, namespaces, targets });
       case false: {
         const unbind = unbindEdits({
@@ -2389,13 +2420,23 @@ type AvailableBatteries = Map<
 type BatterySetup = {
   benefit: string | null;
   setup: string[];
-  credentials: string[];
-};
+} & CredentialNeeds;
+
+type CredentialNeeds = Pick<
+  DeployedBattery,
+  "credentials" | "optionalCredentials" | "principalCredentials"
+>;
+
+/** What a deployment reads, for the views that ask someone to supply it. */
+function credentialNeeds(deployment: DeployedBattery): CredentialNeeds {
+  const { credentials, optionalCredentials, principalCredentials } = deployment;
+  return { credentials, optionalCredentials, principalCredentials };
+}
 
 /** A catalog's battery: its install, or the match it could install. */
 type CatalogBattery =
   | { battery: string; status: BatteryInstallStatus }
-  | {
+  | ({
       battery: string;
       status: "available";
       evidence: BatteryMatchEvidence;
@@ -2403,13 +2444,11 @@ type CatalogBattery =
       include: string;
       description: string;
       namespaces: string[];
-      /** Credential variables that need a runtime credential key bound. */
-      credentials: string[];
       benefit: string | null;
       setup: string[];
       /** Its policy files in compose order, the target before its base. */
       files: DeployedFile[];
-    };
+    } & CredentialNeeds);
 
 type CatalogPrefixes = {
   byCatalog: Map<string, Set<string>>;
@@ -2460,7 +2499,7 @@ type Slot<T> = { running: Promise<T>; queued: Promise<T> | null };
 
 /**
  * The status precedence of the design: an entry that resolves to nothing first,
- * then a variable no key can be bound to, then an ambiguous prefix, then a target
+ * then a needed variable without a value, then an ambiguous prefix, then a target
  * no catalog carries. A battery governing the organization has no server to
  * resolve: after its credentials, `plan` checks a rule routes to its annotators.
  */
@@ -2477,8 +2516,8 @@ function batteryStatus(params: {
   const { resolved, credentials, bindable, governs } = params;
   if (!resolved) return "unavailable";
   if (
-    credentials.some(({ key, optional }) =>
-      key ? !bindable.has(key) : !optional,
+    credentials.some(
+      ({ key, optional }) => !optional && !(key && bindable.has(key)),
     )
   )
     return "missing_credentials";

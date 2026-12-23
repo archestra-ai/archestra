@@ -47,6 +47,7 @@
     "src/services/guardrails-policy.ts",
     "src/services/integration-overrides.ts",
     "src/services/model-sync.ts",
+    "src/services/oauth-refresh-classification.ts",
     "src/services/openappa-external-consults.ts",
     "src/services/openappa-github-access.ts",
     "src/services/openappa-github-app-setup.ts",

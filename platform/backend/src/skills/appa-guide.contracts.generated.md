@@ -1715,9 +1715,9 @@ A command can act for the [session principal](#session-principal). Two fields of
 
 `APPA_PRINCIPAL` contains the email address of the session principal. Names in `principal_token_env` must start with `APPA_PROVIDER_`. A name must not be in `token_env` too.
 
-If the session has no principal, or the principal did not supply a credential, OpenAPPA does not start the command. The consult has no answer, and the call is refused. OpenAPPA does not use a variable of its own environment or a `token_env` credential instead.
+If the session has no principal, or the principal did not supply a credential, OpenAPPA does not start the command, and the consult has no answer. For an audience source, a sanitizer, or an annotator without `on_no_answer`, the call is refused. An annotator with `on_no_answer` uses that fallback. An authority does not approve. A context provider reports an error in place of its facts, and the annotator still judges the call. OpenAPPA does not use a variable of its own environment or a `token_env` credential instead.
 
-A person supplies a credential with `appa ui --battery <name> --principal <address>`. OpenAPPA keeps it in the credential store beside the root config, separately for each principal.
+A person supplies a credential with `APPA_BATTERY_TARGET=multi-user appa ui --battery <name> --principal <address>`. OpenAPPA keeps it in the credential store beside the root config, separately for each principal.
 
 In a battery, only the policy file of the `multi-user` target can contain these fields.
 

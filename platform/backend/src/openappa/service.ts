@@ -1496,8 +1496,14 @@ function processedResult(
     decision.decision === "mcp_result"
       ? refusalGuidance
       : withheldOutputGuidance;
+  const ownConnection = ownConnectionGuidance({
+    missingFact: "missing_fact" in decision ? decision.missing_fact : undefined,
+    executed: decision.decision !== "mcp_result",
+  });
   return {
-    content: unjudged ? content + guidance(unjudged) : content,
+    content: unjudged
+      ? content + (ownConnection ?? guidance(unjudged))
+      : content,
     outputSource,
     ...((!unknownControl || outcome?.kind === "hard_block") &&
     (decision.decision === "block" ||

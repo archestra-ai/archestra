@@ -2093,6 +2093,46 @@ describe("APPA feature boundary", () => {
     ).toContain("administrator");
   });
 
+  test("withheld output of a call that ran sends the person to connect, and never asks for the call again", async () => {
+    const ruling = {
+      decision: "replace_output",
+      approved_output: "[appa] Tool output withheld.",
+      output_source: "runtime",
+      outcomes: ["missing_fact"],
+      deciding: "missing_fact",
+      retry: "after_repair",
+      missing_fact: {
+        refused: "result",
+        tool: "mcp/custom/tool",
+        retry: "after_repair",
+        unobtained: [
+          {
+            role: "annotator",
+            external: "custom.readers",
+            class: "principal_credential_missing",
+            status: null,
+          },
+        ],
+      },
+    };
+    native.dispatchHook.mockImplementation(async (raw: string) =>
+      JSON.stringify(
+        JSON.parse(raw).event === "tool_result" ? ruling : { decision: "ack" },
+      ),
+    );
+    const { toolResultUpdates } = await processProxyResults({
+      session,
+      canonicalize: (name) => name,
+      results: [
+        { id: "call", name: "read_file", content: "secret", isError: false },
+      ],
+    });
+    const content = toolResultUpdates.call?.content;
+    expect(content).toContain("connect their own account");
+    expect(content).toContain("already ran");
+    expect(content).not.toContain("administrator");
+  });
+
   test.each([
     {
       stated: {

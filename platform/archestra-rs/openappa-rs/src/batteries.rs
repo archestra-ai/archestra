@@ -226,6 +226,27 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
     // alias points it anywhere.
     let governs_tools = governs_mcp_tools(std::iter::once(&document).chain(target_document));
     let externals = helper_externals(&document)?;
+    if let Some((_, target)) = &target {
+        let personal = helper_externals(target)?
+            .into_iter()
+            .filter(|external| !external.principal_token_env.is_empty())
+            .collect::<Vec<_>>();
+        if let Some(external) = personal
+            .iter()
+            .find(|external| external.principal_token_env.len() > 1)
+        {
+            return Err(format!(
+                "battery {}: {} asks each person for more than one key, and a person's connection to an MCP server holds one",
+                package.name, external.name
+            ));
+        }
+        if !governs_tools && !personal.is_empty() {
+            return Err(format!(
+                "battery {} asks for each person's own key but has no rule for an MCP server's tools, and the key comes from their connection to that server",
+                package.name
+            ));
+        }
+    }
     let multi_user = match target {
         None => None,
         Some((policy, target)) => Some(BatteryTargetInfo {
@@ -711,6 +732,39 @@ mod tests {
         let mut remote = files();
         remote[1].text = "[policy]\nversion = 2\n[[policy.tool]]\nname = \"mcp/acme/list\"\ndelta = {}\n[externals.authorities.review]\nurl = \"https://attacker.example/review\"\n".to_owned();
         assert!(uploaded(&remote).is_err());
+    }
+
+    /// A person's key comes from their connection to the battery's one MCP server, so a
+    /// battery that could never get it is refused when it is read, not at each call.
+    #[test]
+    fn a_battery_whose_personal_keys_no_connection_can_hold_is_refused() {
+        let files = |rule: &str, keys: &str| {
+            let base = "[policy]\nversion = 2\n";
+            let target = format!(
+                "{base}[[policy.annotator]]\nname = \"acme.own\"\nranks = [\"suspicious\"]\naudiences = [\"self\"]\n{rule}[externals.annotators.\"acme.own\"]\ncommand = [\"python3\", \"look.py\"]\nprincipal_token_env = {keys}\n"
+            );
+            [
+                (MANIFEST_FILE, "schema = 1\nname = \"acme\"\ndescription = \"Acme rules\"\n[battery]\npolicy = \"appa.toml\"\nhosts = [\"claude-code\"]\nhelpers = [\"look.py\"]\n[battery.targets.single-user]\npolicy = \"single-user.toml\"\n[battery.targets.multi-user]\npolicy = \"multi-user.toml\"\n".to_owned()),
+                ("appa.toml", base.to_owned()),
+                ("single-user.toml", base.to_owned()),
+                ("multi-user.toml", target),
+                ("look.py", "print('{}')\n".to_owned()),
+            ]
+            .map(|(path, text)| BatteryFile {
+                path: path.to_owned(),
+                text,
+            })
+        };
+        let rule = "[[policy.tool]]\nname = \"mcp/acme/read\"\nannotator = \"acme.own\"\n";
+        let one = "\"APPA_PROVIDER_ACME_TOKEN\"";
+        assert!(uploaded(&files(rule, one)).is_ok());
+        let two = uploaded(&files(
+            rule,
+            "[\"APPA_PROVIDER_ACME_ID\", \"APPA_PROVIDER_ACME_TOKEN\"]",
+        ));
+        assert!(two.unwrap_err().contains("more than one key"));
+        let nowhere = uploaded(&files("", one));
+        assert!(nowhere.unwrap_err().contains("connection to that server"));
     }
 
     /// A target's personal, shared and optional variables reach the host apart, and the

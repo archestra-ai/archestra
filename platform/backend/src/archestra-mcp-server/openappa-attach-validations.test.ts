@@ -215,6 +215,34 @@ describe("validations of attached batteries", () => {
     expect(await savedPaths()).toEqual([other.path]);
   });
 
+  test("a saved validation that no longer checks the battery keeps its name: the new one takes the next, and both go when the battery is detached", async () => {
+    const older = {
+      path: PATH,
+      content:
+        'appa/do_something {\n  requires: {"trust": "trusted"}\n}\nexpect allow\n',
+    };
+    shown(
+      await publish(`# Reviewed.\n${initialPolicy()}`, {
+        validationFiles: [older],
+      }),
+    );
+    const next = PATH.replace(".appa", "-2.appa");
+    expect(shown(await preview(attached()))).toMatchObject({
+      needsValidation: [{ server: "docs", path: next }],
+    });
+    expect(refusal(await publish(attached()))).toContain(next);
+    shown(
+      await publish(attached(), {
+        validationFiles: [{ ...VALIDATION, path: next }],
+      }),
+    );
+    expect((await savedPaths()).sort()).toEqual([next, PATH]);
+    expect(shown(await publish(initialPolicy()))).toMatchObject({
+      removedValidations: expect.arrayContaining([PATH, next]),
+    });
+    expect(await savedPaths()).toEqual([]);
+  });
+
   test("an organization-wide battery, a server that is not connected and an unrelated change ask for no validation", async () => {
     for (const content of [
       including("batteries/jev/appa.toml"),

@@ -584,6 +584,7 @@ export async function createAppaGithubRepository(params: {
         policyPath: "appa.toml",
         files,
       });
+      const batteries = batteryFoldersOf("appa.toml", remove);
       const outcome = await commitSetupFiles({
         base,
         token,
@@ -594,14 +595,10 @@ export async function createAppaGithubRepository(params: {
         message: await setupMessage(params.userId),
         pull: {
           title: SETUP_TITLE,
-          body: setupPullBody(
-            transfer,
-            false,
-            "github",
-            batteryFoldersOf("appa.toml", remove),
-          ),
+          body: setupPullBody(transfer, false, "github", batteries),
         },
-        direct: true,
+        // A battery holds an organization's own code: a person sees it go.
+        direct: batteries.length === 0,
       });
       setupPullRequestNumber = outcome.setupPullRequestNumber;
       setupCommit = outcome.setupCommit;

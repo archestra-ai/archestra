@@ -41,7 +41,6 @@ import { serverValidationsRefusal } from "@/openappa/validation-inspection";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { policyDiff } from "@/services/guardrails-policy-proposal";
 import {
-  attachValidationPath,
   requireAttachValidations,
   validationsForChange,
 } from "@/services/openappa-attach-validations";
@@ -571,17 +570,13 @@ async function batteryValidations(params: {
     userId: null,
     before,
     after,
-    added: (directory) =>
+    added: (pathFor) =>
       servers.flatMap(({ server, validation }) =>
         validation === undefined
           ? []
           : [
               {
-                path: attachValidationPath({
-                  directory,
-                  battery,
-                  server: server.prefix,
-                }),
+                path: pathFor({ battery, server: server.prefix }),
                 content: validation,
               },
             ],

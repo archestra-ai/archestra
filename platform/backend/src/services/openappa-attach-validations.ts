@@ -42,6 +42,9 @@ export type NeededValidation = {
   rulesOmitted?: number;
 };
 
+/** A battery on one server, by the server's tool prefix. */
+type Attachment = { battery: string; server: string };
+
 /** What a policy change does to the validations of the batteries it attaches and detaches. */
 type ChangeValidations = {
   collection: PolicyTestCollection;
@@ -64,11 +67,11 @@ export async function validationsForChange(params: {
   userId: string | null;
   before: string;
   after: string;
-  /** The new validations, placed in the directory they are saved in. */
-  added: (directory: string) => PolicyTestFile[];
+  /** The new validations; `pathFor` names the one of a battery on a server. */
+  added: (pathFor: (attachment: Attachment) => string) => PolicyTestFile[];
 }): Promise<ChangeValidations | null> {
   const { organizationId } = params;
-  const adds = params.added("").length > 0;
+  const adds = params.added(() => "").length > 0;
   try {
     const collection = await getOpenAppaPolicyTests(
       organizationId,
@@ -83,7 +86,6 @@ export async function validationsForChange(params: {
       );
     }
     const directory = collection.activeDirectory;
-    const added = params.added(directory);
     const [before, after] = await Promise.all(
       [params.before, params.after].map((content) =>
         resolved(organizationId, content),
@@ -91,19 +93,23 @@ export async function validationsForChange(params: {
     );
     const was = new Map(attachments(before).map((one) => [keyOf(one), one]));
     const is = new Map(attachments(after).map((one) => [keyOf(one), one]));
-    const detached = new Set(
-      [...was]
-        .filter(([key]) => !is.has(key))
-        .map(([, one]) => attachValidationPath({ directory, ...one })),
-    );
+    const detached = [...was]
+      .filter(([key]) => !is.has(key))
+      .map(([, one]) => one);
+    const isOf = (path: string, attachments: Iterable<Attachment>) =>
+      [...attachments].some((one) =>
+        isAttachValidationPath({ directory, path, ...one }),
+      );
     const removed = collection.files
       .map((file) => file.path)
-      .filter((path) => detached.has(path));
-    const files = await withAdded({
-      saved: collection.files.filter((file) => !detached.has(file.path)),
-      added,
-      directory,
-    });
+      .filter((path) => isOf(path, detached) && !isOf(path, is.values()));
+    const saved = collection.files.filter(
+      (file) => !removed.includes(file.path),
+    );
+    const pathFor = (one: Attachment) =>
+      freeValidationPath({ directory, saved, ...one });
+    const added = params.added(pathFor);
+    const files = await withAdded({ saved, added, directory });
     return {
       collection,
       files,
@@ -116,7 +122,7 @@ export async function validationsForChange(params: {
           .filter(([key]) => !was.has(key))
           .map(([, one]) => one),
         files,
-        directory,
+        pathFor,
       }),
     };
   } catch (error) {
@@ -129,13 +135,30 @@ export async function validationsForChange(params: {
   }
 }
 
-/** Where the validation of one battery on one server is saved. */
-export function attachValidationPath(params: {
-  directory: string;
-  battery: string;
-  server: string;
-}): string {
-  return `${params.directory}/${params.server}-${params.battery}.appa`;
+/**
+ * Where the validation of one battery on one server is saved. A file saved
+ * under that name before is left alone, and the new one takes a number.
+ */
+function freeValidationPath(
+  params: Attachment & { directory: string; saved: PolicyTestFile[] },
+): string {
+  const taken = new Set(params.saved.map((file) => file.path));
+  const name = `${params.directory}/${params.server}-${params.battery}`;
+  let path = `${name}.appa`;
+  for (let number = 2; taken.has(path); number++)
+    path = `${name}-${number}.appa`;
+  return path;
+}
+
+/** Whether `path` is a name `freeValidationPath` gives this attachment. */
+function isAttachValidationPath(
+  params: Attachment & { directory: string; path: string },
+): boolean {
+  const name = `${params.directory}/${params.server}-${params.battery}`;
+  return (
+    params.path.startsWith(name) &&
+    /^(-[1-9]\d*)?\.appa$/.test(params.path.slice(name.length))
+  );
 }
 
 /**
@@ -276,9 +299,9 @@ async function neededValidations(params: {
   after: PolicyResolution;
   attached: ReturnType<typeof attachments>;
   files: PolicyTestFile[];
-  directory: string;
+  pathFor: (attachment: Attachment) => string;
 }): Promise<NeededValidation[]> {
-  const { organizationId, after, attached, directory } = params;
+  const { organizationId, after, attached, pathFor } = params;
   if (attached.length === 0) return [];
   const [tools, deployed, inspected] = await Promise.all([
     InternalMcpCatalogModel.findIdsVisibleToOrganization(organizationId).then(
@@ -314,7 +337,7 @@ async function neededValidations(params: {
   return needed.map(({ battery, server, rules }) => ({
     battery,
     server,
-    path: attachValidationPath({ directory, battery, server }),
+    path: pathFor({ battery, server }),
     rules: rules.slice(0, shown),
     ...(rules.length > shown ? { rulesOmitted: rules.length - shown } : {}),
   }));
@@ -394,7 +417,7 @@ function attachments(resolution: PolicyResolution) {
   });
 }
 
-function keyOf(attachment: { battery: string; server: string }): string {
+function keyOf(attachment: Attachment): string {
   return `${attachment.battery}\n${attachment.server}`;
 }
 

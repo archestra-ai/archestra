@@ -1686,109 +1686,157 @@ describe("APPA GitHub sync", () => {
     });
   });
 
-  test("a private repository holding the template's example and a stray rules file is seeded over, the stray file removed", async () => {
-    const root = `include = ["rules/*.toml"]\n\n${policy}`;
-    const current =
-      '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
-    const example =
-      OPENAPPA_TEMPLATE.files.find((file) => file.path === "appa.toml")
-        ?.content ?? "";
-    server.use(
-      contentsOf("example/policies", () => ({
-        "guardrails/appa.toml": root,
-        "guardrails/rules/current.toml": current,
-      })),
-    );
-    await OpenAppaGithubSyncModel.save(organizationId, source);
-    const row = await OpenAppaGithubSyncModel.find(organizationId);
-    await OpenAppaGithubSyncModel.finish({
-      organizationId,
-      revision: row?.revision as string,
-      outcome: {
-        content: root,
-        contentHash: createHash("sha256").update(root).digest("hex"),
-        sourceCommit: commit,
-      },
-    });
-    const { privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      publicKeyEncoding: { type: "spki", format: "pem" },
-    });
-    const installationId = randomUUID();
-    const secret = await secretManager().createSecret(
-      { apiToken: privateKey },
-      "test-example-app",
-    );
-    const githubApp = await GithubAppConfigModel.create({
-      organizationId,
-      name: "Policy App",
-      githubUrl: "https://api.github.com",
-      appId: "123",
-      installationId,
-      secretId: secret.id,
-    });
-    const git = fakeGitData("example/new-policy", {
-      head: {
-        "appa.toml": example,
-        "rules/legacy.toml":
-          '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "legacy__anything"\ndelta = {}\n',
-      },
-    });
-    server.use(
-      http.post(
-        `https://api.github.com/app/installations/${installationId}/access_tokens`,
-        () =>
+  test.each([
+    {
+      holds: "a stray rules file is seeded over, the stray file removed",
+      stray: ["rules/legacy.toml"],
+      pull: null,
+    },
+    {
+      holds: "a battery is seeded by a pull request that names the battery",
+      stray: ["batteries/legacy/appa.toml", "batteries/legacy/label.py"],
+      pull: 1,
+    },
+  ])(
+    "a private repository holding the template's example and $holds",
+    async ({ stray, pull }) => {
+      const root = `include = ["rules/*.toml"]\n\n${policy}`;
+      const current =
+        '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
+      const example =
+        OPENAPPA_TEMPLATE.files.find((file) => file.path === "appa.toml")
+          ?.content ?? "";
+      server.use(
+        contentsOf("example/policies", () => ({
+          "guardrails/appa.toml": root,
+          "guardrails/rules/current.toml": current,
+        })),
+      );
+      await OpenAppaGithubSyncModel.save(organizationId, source);
+      const row = await OpenAppaGithubSyncModel.find(organizationId);
+      await OpenAppaGithubSyncModel.finish({
+        organizationId,
+        revision: row?.revision as string,
+        outcome: {
+          content: root,
+          contentHash: createHash("sha256").update(root).digest("hex"),
+          sourceCommit: commit,
+        },
+      });
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const installationId = randomUUID();
+      const secret = await secretManager().createSecret(
+        { apiToken: privateKey },
+        "test-example-app",
+      );
+      const githubApp = await GithubAppConfigModel.create({
+        organizationId,
+        name: "Policy App",
+        githubUrl: "https://api.github.com",
+        appId: "123",
+        installationId,
+        secretId: secret.id,
+      });
+      const git = fakeGitData("example/new-policy", {
+        head: {
+          "appa.toml": example,
+          ...Object.fromEntries(
+            stray.map((path) => [
+              path,
+              '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "legacy__anything"\ndelta = {}\n',
+            ]),
+          ),
+        },
+      });
+      let body = "";
+      let advanced = false;
+      server.use(
+        http.patch(
+          "https://api.github.com/repos/example/new-policy/git/refs/heads/main",
+          () => {
+            advanced = true;
+            return HttpResponse.json({});
+          },
+        ),
+        http.post(
+          "https://api.github.com/repos/example/new-policy/pulls",
+          async ({ request }) => {
+            body = ((await request.json()) as { body: string }).body;
+            return HttpResponse.json({ number: 1 });
+          },
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/pulls/1",
+          () =>
+            HttpResponse.json({
+              merged: false,
+              state: "open",
+              head: { sha: SETUP_COMMIT },
+            }),
+        ),
+        http.post(
+          `https://api.github.com/app/installations/${installationId}/access_tokens`,
+          () =>
+            HttpResponse.json({
+              token: "test-installation-token",
+              expires_at: new Date(Date.now() + 3600000).toISOString(),
+            }),
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/commits",
+          () => HttpResponse.json([{ sha: commit }]),
+        ),
+        // Not GitHub's copy of the template: no link, the example's bytes.
+        http.get("https://api.github.com/repos/example/new-policy", () =>
           HttpResponse.json({
-            token: "test-installation-token",
-            expires_at: new Date(Date.now() + 3600000).toISOString(),
+            full_name: "example/new-policy",
+            default_branch: "main",
+            private: true,
           }),
-      ),
-      http.get("https://api.github.com/repos/example/new-policy/commits", () =>
-        HttpResponse.json([{ sha: commit }]),
-      ),
-      // Not GitHub's copy of the template: no link, the example's bytes.
-      http.get("https://api.github.com/repos/example/new-policy", () =>
-        HttpResponse.json({
-          full_name: "example/new-policy",
-          default_branch: "main",
-          private: true,
-        }),
-      ),
-      http.get(
-        "https://api.github.com/repos/example/new-policy/commits/main",
-        () => HttpResponse.json({ sha: commit }),
-      ),
-      contentsOf("example/new-policy", git.files),
-    );
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/openappa/github-sync/repository",
-      payload: {
-        owner: "example",
-        name: "new-policy",
-        githubAppConfigId: githubApp.id,
-        interval: "1h",
-        existing: true,
-        replace: true,
-      },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(git.written()).toEqual({
-      "appa.toml": await seeded(root),
-      "rules/current.toml": current,
-    });
-    expect(git.removed()).toEqual(["rules/legacy.toml"]);
-    expect(response.json().source).toMatchObject({
-      repo: "example/new-policy",
-      sourceCommit: commit,
-      setupPullRequestNumber: null,
-      lastSyncError: null,
-    });
-    expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      await seeded(root),
-    );
-  });
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/commits/main",
+          () => HttpResponse.json({ sha: commit }),
+        ),
+        contentsOf("example/new-policy", git.files),
+      );
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/openappa/github-sync/repository",
+        payload: {
+          owner: "example",
+          name: "new-policy",
+          githubAppConfigId: githubApp.id,
+          interval: "1h",
+          existing: true,
+          replace: true,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(git.written()).toEqual({
+        "appa.toml": await seeded(root),
+        "rules/current.toml": current,
+      });
+      expect(git.removed()).toEqual(stray);
+      // An organization's own battery never leaves its branch unseen.
+      expect(advanced).toBe(pull === null);
+      expect(body.includes("`batteries/legacy/`")).toBe(pull !== null);
+      expect(response.json().source).toMatchObject({
+        repo: "example/new-policy",
+        setupPullRequestNumber: pull,
+        lastSyncError: null,
+      });
+      if (pull !== null) return;
+      expect(response.json().source.sourceCommit).toBe(commit);
+      expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
+        await seeded(root),
+      );
+    },
+  );
 
   test("an empty repository gets the template, the policy and its files; an App without the Workflows permission gets all but the workflow", async () => {
     const root = `include = ["rules/*.toml"]\n\n${policy}`;

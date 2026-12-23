@@ -1767,93 +1767,114 @@ test("a server's editor attaches a bundled battery to several of their servers i
   );
 });
 
-test("attaching a battery asks a server's editor for a validation of that server and carries it in the pull request; it may call no other server's tools", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const editor = await makeUser({ name: "Pat" });
-  await makeMember(editor.id, org.id, { role: "member" });
-  const catalog = await InternalMcpCatalogModel.create(
-    {
-      name: "guides",
-      serverType: "remote",
-      serverUrl: "https://guides.example.com/mcp",
-      scope: "org",
-    },
-    {
+test.for([
+  { repository: "without validations", saved: [], name: "" },
+  {
+    repository: "with an older file under the validation's name",
+    saved: ["traces/guides-microsoft-learn.appa"],
+    name: "-2",
+  },
+])(
+  "attaching a battery asks a server's editor for a validation of that server and carries it in the pull request; it may call no other server's tools ($repository)",
+  async ({ saved, name }, { makeOrganization, makeUser, makeMember }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const editor = await makeUser({ name: "Pat" });
+    await makeMember(editor.id, org.id, { role: "member" });
+    const catalog = await InternalMcpCatalogModel.create(
+      {
+        name: "guides",
+        serverType: "remote",
+        serverUrl: "https://guides.example.com/mcp",
+        scope: "org",
+      },
+      {
+        organizationId: org.id,
+        initialPermissionGrants: [
+          {
+            subject: { type: "user", id: editor.id },
+            actions: ["read", "use", "update"],
+          },
+        ],
+      },
+    );
+    await ToolModel.createToolIfNotExists({
+      name: "guides__microsoft_docs_search",
+      description: "search",
+      parameters: {},
+      catalogId: catalog.id,
+    });
+    await connectApp({
       organizationId: org.id,
-      initialPermissionGrants: [
+      validationDirectory: "traces",
+    });
+    serveRepository({
+      head: FIRST,
+      files: { [FIRST]: { "appa.toml": RULES } },
+    });
+    server.use(
+      http.get(`${REPO}/contents/traces`, () =>
+        saved.length === 0
+          ? HttpResponse.json({ message: "Not Found" }, { status: 404 })
+          : HttpResponse.json(
+              saved.map((path) => ({
+                type: "file",
+                name: path.slice("traces/".length),
+                path,
+                sha: "6".repeat(40),
+                size: 40,
+              })),
+            ),
+      ),
+      // It calls none of the server's tools, so it checks nothing there.
+      http.get(`${REPO}/contents/traces/:file`, () =>
+        HttpResponse.text("appa/do_something {}\nexpect allow\n"),
+      ),
+    );
+    await syncAppaGithubPolicy(org.id);
+
+    const change = {
+      organizationId: org.id,
+      userId: editor.id,
+      catalogId: catalog.id,
+      battery: "microsoft-learn",
+      change: "attach" as const,
+      expectedCommit: FIRST,
+    };
+    const path = `traces/guides-microsoft-learn${name}.appa`;
+    const asked = await previewServerBatteryChange(change);
+    expect(asked).toMatchObject({
+      valid: true,
+      needsValidation: [
         {
-          subject: { type: "user", id: editor.id },
-          actions: ["read", "use", "update"],
+          battery: "microsoft-learn",
+          server: "guides",
+          path,
+          // Only the battery's rules for tools this server has.
+          rules: [{ name: "mcp/guides/microsoft_docs_search" }],
         },
       ],
-    },
-  );
-  await ToolModel.createToolIfNotExists({
-    name: "guides__microsoft_docs_search",
-    description: "search",
-    parameters: {},
-    catalogId: catalog.id,
-  });
-  await connectApp({
-    organizationId: org.id,
-    validationDirectory: "traces",
-  });
-  serveRepository({ head: FIRST, files: { [FIRST]: { "appa.toml": RULES } } });
-  // The repository has no validations yet.
-  server.use(
-    http.get(`${REPO}/contents/traces`, () =>
-      HttpResponse.json({ message: "Not Found" }, { status: 404 }),
-    ),
-  );
-  await syncAppaGithubPolicy(org.id);
+      instruction: expect.stringContaining("Do not propose this yet"),
+    });
 
-  const change = {
-    organizationId: org.id,
-    userId: editor.id,
-    catalogId: catalog.id,
-    battery: "microsoft-learn",
-    change: "attach" as const,
-    expectedCommit: FIRST,
-  };
-  const path = "traces/guides-microsoft-learn.appa";
-  const asked = await previewServerBatteryChange(change);
-  expect(asked).toMatchObject({
-    valid: true,
-    needsValidation: [
-      {
-        battery: "microsoft-learn",
-        server: "guides",
-        path,
-        // Only the battery's rules for tools this server has.
-        rules: [{ name: "mcp/guides/microsoft_docs_search" }],
-      },
-    ],
-    instruction: expect.stringContaining("Do not propose this yet"),
-  });
+    await expect(
+      previewServerBatteryChange({
+        ...change,
+        validation: "mcp/helpdesk/close_ticket {}\nexpect allow\n",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("not a tool of guides"),
+    });
+    await expect(
+      previewServerBatteryChange({
+        ...change,
+        change: "detach",
+        validation: "appa/do_something {}\nexpect allow\n",
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
 
-  await expect(
-    previewServerBatteryChange({
-      ...change,
-      validation: "mcp/helpdesk/close_ticket {}\nexpect allow\n",
-    }),
-  ).rejects.toMatchObject({
-    statusCode: 400,
-    message: expect.stringContaining("not a tool of guides"),
-  });
-  await expect(
-    previewServerBatteryChange({
-      ...change,
-      change: "detach",
-      validation: "appa/do_something {}\nexpect allow\n",
-    }),
-  ).rejects.toMatchObject({ statusCode: 400 });
-
-  const validation = `# Microsoft Learn's text is not trusted
+    const validation = `# Microsoft Learn's text is not trusted
 mcp/guides/microsoft_docs_search {
   query: "storage"
 }
@@ -1863,50 +1884,54 @@ appa/do_something {
 }
 expect deny
 `;
-  await expect(
-    proposeServerBatteryChange({ ...change, summary: "Without one" }),
-  ).rejects.toMatchObject({
-    statusCode: 400,
-    message: expect.stringContaining(path),
-  });
-  const written = await previewServerBatteryChange({ ...change, validation });
-  expect(written).not.toHaveProperty("needsValidation");
-  expect(written).toMatchObject({
-    validationFiles: [{ path, content: validation }],
-    validations: [{ path, status: "passed" }],
-  });
+    await expect(
+      proposeServerBatteryChange({ ...change, summary: "Without one" }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining(path),
+    });
+    const written = await previewServerBatteryChange({ ...change, validation });
+    expect(written).not.toHaveProperty("needsValidation");
+    expect(written).toMatchObject({
+      validationFiles: [{ path, content: validation }],
+      validations: [{ path, status: "passed" }],
+    });
 
-  const trees: Array<{ tree: Array<{ path: string; content: string }> }> = [];
-  const pulls: Array<{ body: string }> = [];
-  server.use(
-    http.get(`${REPO}/git/commits/${FIRST}`, () =>
-      HttpResponse.json({ tree: { sha: TREE } }),
-    ),
-    http.post(`${REPO}/git/trees`, async ({ request }) => {
-      trees.push((await request.json()) as (typeof trees)[number]);
-      return HttpResponse.json({ sha: "4".repeat(40) });
-    }),
-    http.post(`${REPO}/git/commits`, () =>
-      HttpResponse.json({ sha: "5".repeat(40) }),
-    ),
-    http.post(`${REPO}/git/refs`, () => HttpResponse.json({})),
-    http.post(`${REPO}/pulls`, async ({ request }) => {
-      pulls.push((await request.json()) as (typeof pulls)[number]);
-      return HttpResponse.json({
-        number: 9,
-        html_url: "https://github.com/example/policies/pull/9",
-      });
-    }),
-  );
-  await proposeServerBatteryChange({
-    ...change,
-    validation,
-    summary: "The guides server reads Microsoft Learn under its rules",
-  });
-  expect(trees[0]?.tree.map((file) => file.path)).toEqual(["appa.toml", path]);
-  expect(trees[0]?.tree[1]?.content).toBe(validation);
-  expect(pulls[0]?.body).toContain(`It adds \`${path}\``);
-});
+    const trees: Array<{ tree: Array<{ path: string; content: string }> }> = [];
+    const pulls: Array<{ body: string }> = [];
+    server.use(
+      http.get(`${REPO}/git/commits/${FIRST}`, () =>
+        HttpResponse.json({ tree: { sha: TREE } }),
+      ),
+      http.post(`${REPO}/git/trees`, async ({ request }) => {
+        trees.push((await request.json()) as (typeof trees)[number]);
+        return HttpResponse.json({ sha: "4".repeat(40) });
+      }),
+      http.post(`${REPO}/git/commits`, () =>
+        HttpResponse.json({ sha: "5".repeat(40) }),
+      ),
+      http.post(`${REPO}/git/refs`, () => HttpResponse.json({})),
+      http.post(`${REPO}/pulls`, async ({ request }) => {
+        pulls.push((await request.json()) as (typeof pulls)[number]);
+        return HttpResponse.json({
+          number: 9,
+          html_url: "https://github.com/example/policies/pull/9",
+        });
+      }),
+    );
+    await proposeServerBatteryChange({
+      ...change,
+      validation,
+      summary: "The guides server reads Microsoft Learn under its rules",
+    });
+    expect(trees[0]?.tree.map((file) => file.path)).toEqual([
+      "appa.toml",
+      path,
+    ]);
+    expect(trees[0]?.tree[1]?.content).toBe(validation);
+    expect(pulls[0]?.body).toContain(`It adds \`${path}\``);
+  },
+);
 
 test("MCP servers whose tools share a prefix share one rules file: a change takes edit access to each shared server, and members' personal copies follow it", async ({
   makeOrganization,

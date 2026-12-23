@@ -252,15 +252,7 @@ fn replay_runtime(
         .map_err(|error| format!("The effective policy cannot load: {error}"))?;
     let externals = &config.externals;
     let elsewhere = |(name, binding): (&String, &Implementation)| match binding {
-        // The ones answered in process. Another one asks a model, or is not one of this host's.
-        Implementation::Builtin(builtin)
-            if matches!(
-                builtin.as_str(),
-                "approve" | "hitl" | "redact-email" | "redact-secrets" | "archestra"
-            ) =>
-        {
-            None
-        }
+        Implementation::Builtin(builtin) if replays_builtin(builtin) => None,
         Implementation::Builtin(_) => Some(name.clone()),
         Implementation::Transport(Transport::Url(endpoint))
             if helpers_url.is_some_and(|base| is_battery_script(base, &endpoint.url)) =>
@@ -274,6 +266,7 @@ fn replay_runtime(
         .iter()
         .chain(&externals.sanitizers)
         .find_map(elsewhere)
+        .or_else(|| declared_sanitizer_elsewhere(&request.content))
     {
         return Err(format!(
             "Validation cannot run {name:?}: it runs the built-in approve, hitl, redact-email, redact-secrets and archestra, and the scripts of a battery."
@@ -292,6 +285,35 @@ fn replay_runtime(
         Some(context) => runtime.with_archestra_context(context.clone()),
         None => runtime,
     })
+}
+
+/// Whether a validation stands in for this built-in authority or sanitizer. Another one is
+/// answered by a model or a process this host does not run.
+fn replays_builtin(builtin: &str) -> bool {
+    matches!(
+        builtin,
+        "approve" | "hitl" | "redact-email" | "redact-secrets" | "archestra"
+    )
+}
+
+/// A sanitizer that names a built-in outside those on its own declaration: it takes no
+/// binding, so the externals do not show it.
+fn declared_sanitizer_elsewhere(content: &str) -> Option<String> {
+    let document: toml::Table = toml::from_str(content).ok()?;
+    document
+        .get("policy")?
+        .get("sanitizer")?
+        .as_array()?
+        .iter()
+        .find(|sanitizer| {
+            sanitizer
+                .get("builtin")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|builtin| !replays_builtin(builtin))
+        })?
+        .get("name")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Whether `url` is a battery's script behind the host's own helper bridge.
@@ -679,6 +701,10 @@ mod tests {
             ),
             (
                 "\n[externals.sanitizers.remote]\nbuiltin = 'claude-code'\n",
+                elsewhere,
+            ),
+            (
+                "\n[[policy.sanitizer]]\nname = 'remote'\non = ['tool_output']\nbuiltin = 'claude-code'\n\n[policy.sanitizer.permits]\ntrust = { from = 'suspicious', to = 'trusted' }\n",
                 elsewhere,
             ),
         ] {

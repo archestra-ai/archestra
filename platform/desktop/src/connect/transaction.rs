@@ -7,7 +7,7 @@
 //! The caller then redeems its ticket (network, not here) and hands the
 //! plan to [`AppSession::connect`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -97,7 +97,8 @@ pub struct Rollback {
     pub not_put_back: Vec<String>,
     /// Changes that stay in place of what was there, each a sentence that
     /// says what stays (a marketplace whose earlier source could not be
-    /// registered again keeps the source of the run).
+    /// registered again keeps the source of the run; a new file that another
+    /// program made while the run changed the one from before).
     pub kept: Vec<String>,
 }
 
@@ -421,6 +422,9 @@ struct RunCx<'r, 'a> {
     paths: Paths,
     command_env: CommandEnv,
     stats: Arc<LockStats>,
+    /// What the edits of the run could not put back at its name
+    /// ([`EditCx::set_aside`]).
+    set_aside: RefCell<Vec<String>>,
     /// What names the setup of the run, and where an earlier one is.
     earlier: Earlier,
 }
@@ -434,6 +438,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             paths,
             command_env,
             stats: Arc::default(),
+            set_aside: RefCell::default(),
             earlier: Earlier::default(),
         }
     }
@@ -444,6 +449,8 @@ impl<'r, 'a> RunCx<'r, 'a> {
             hooks: &self.engine.options.hooks,
             stats: &self.stats,
             progress: self.engine.progress,
+            set_aside: &self.set_aside,
+            journal: Some((self.engine.env.home(), &self.app.client_id)),
             before_change,
         }
     }
@@ -655,10 +662,13 @@ impl AppSession<'_, '_> {
             journal.entries = remaining(&entries, &undone);
             let _ = journal.save(home);
         }
+        // The edit that found each said so already.
+        let mut kept = replayed.kept;
+        kept.append(&mut run.set_aside.borrow_mut());
         Rollback {
             left_alone: replayed.left_alone,
             not_put_back,
-            kept: replayed.kept,
+            kept,
         }
     }
 
@@ -1925,7 +1935,7 @@ fn stays_connected(id: &str, put_back: &Rollback) -> String {
 /// A run that died between a write and its rename left a temporary file
 /// beside a file of its journal, its journal or its receipt.
 fn remove_dead_temporaries(home: &std::path::Path, client_id: &str, journal: &Journal) {
-    let mut folders: Vec<PathBuf> = journal
+    let files: Vec<PathBuf> = journal
         .entries
         .iter()
         .flat_map(|entry| [&entry.before, &entry.entry, &entry.settled])
@@ -1935,11 +1945,8 @@ fn remove_dead_temporaries(home: &std::path::Path, client_id: &str, journal: &Jo
             journal::journal_path(home, client_id),
             receipt::receipt_path(home, client_id),
         ])
-        .filter_map(|file| file.parent().map(std::path::Path::to_path_buf))
         .collect();
-    folders.sort();
-    folders.dedup();
-    files::remove_dead_temporaries(&folders);
+    files::remove_dead_temporaries(&files);
 }
 
 #[cfg(test)]

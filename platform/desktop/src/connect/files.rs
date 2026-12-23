@@ -187,11 +187,17 @@ pub(crate) fn write_temporary(path: &Path, bytes: &[u8], mode: u32) -> io::Resul
     }
 }
 
-/// Removes the temporary files in these folders that a process left when
-/// it died between the write and the rename. The file of a process that is
-/// still running stays, as does every file of this process.
-pub(crate) fn remove_dead_temporaries(folders: &[PathBuf]) {
-    let mut folders: Vec<&PathBuf> = folders.iter().collect();
+/// Removes the temporary files beside these files that a process left when
+/// it died between the write and the rename. An edit of a link writes beside
+/// the file that the link names. The file of a process that is still running
+/// stays, as does every file of this process, and one that a moved file
+/// waits for ([`drop_temporary`]).
+pub(crate) fn remove_dead_temporaries(files: &[PathBuf]) {
+    let mut folders: Vec<PathBuf> = files
+        .iter()
+        .flat_map(|file| [file.clone(), end_of_links(file)])
+        .filter_map(|file| file.parent().map(Path::to_path_buf))
+        .collect();
     folders.sort();
     folders.dedup();
     for folder in folders {
@@ -200,26 +206,97 @@ pub(crate) fn remove_dead_temporaries(folders: &[PathBuf]) {
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(pid) = name.to_str().and_then(temporary_pid) else {
+            let Some((_, pid)) = name.to_str().and_then(temporary_parts) else {
                 continue;
             };
             let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
             if is_file && pid != std::process::id() && !is_running(pid) {
-                let _ = fs::remove_file(entry.path());
+                drop_temporary(&entry.path());
             }
         }
     }
 }
 
-/// The process in the name of a temporary file that
+/// The temporary files beside `path` whose replace on Windows left `path`
+/// without its file ([`put_back`]), because it failed or its process died:
+/// the file from before is still at [`aside_of`] each of them. Only under
+/// the lock of the file it is certain that no replace is just at it. A
+/// replace that is done has no temporary file any more. An old copy alone
+/// is not listed: the person can have deleted the file since.
+pub(crate) fn unfinished_replaces(path: &Path) -> Vec<PathBuf> {
+    // The exchange of the other systems has no halfway.
+    if !cfg!(any(windows, test)) {
+        return Vec::new();
+    }
+    let (Some(folder), Some(file)) = (path.parent(), path.file_name()) else {
+        return Vec::new();
+    };
+    // The full form of a path has no length limit.
+    let Ok(entries) = fs::canonicalize(folder).and_then(fs::read_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let parts = name.to_str().and_then(temporary_parts);
+            parts.is_some_and(|(of, _)| file == of)
+        })
+        .map(|entry| entry.path())
+        .filter(|temporary| aside_of(temporary).exists())
+        .collect()
+}
+
+/// Ends a replace that [`unfinished_replaces`] lists for `path`: its file
+/// goes back to its name. When another program made a new file there, the
+/// one from before stays where it is, and this gives its path. An error says
+/// where the file is, and leaves all as it is for the next try.
+pub(crate) fn finish_replace(path: &Path, temporary: &Path) -> io::Result<Option<PathBuf>> {
+    let path = temporary.with_file_name(path.file_name().unwrap_or_default());
+    let aside = aside_of(temporary);
+    let cause = io::Error::other("an earlier replace did not end");
+    let end = put_back(temporary, &path, &aside, cause)?;
+    let _ = fs::remove_file(temporary);
+    Ok(matches!(end, Exchange::Gone).then_some(aside))
+}
+
+/// Removes a temporary file that did not get its place. One whose replace
+/// moved the file away stays: it tells the next edit of the file to put
+/// that file back ([`unfinished_replaces`]).
+pub(crate) fn drop_temporary(temporary: &Path) {
+    if aside_of(temporary).exists() {
+        return;
+    }
+    let _ = fs::remove_file(temporary);
+}
+
+/// A path as a person writes it: without what the full form of a path on
+/// Windows starts with.
+pub(crate) fn plain(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => rest.to_owned(),
+        _ => text,
+    }
+}
+
+/// Where a replace on Windows moves the old file while the new one is still
+/// at `temporary`.
+fn aside_of(temporary: &Path) -> PathBuf {
+    let mut aside = temporary.as_os_str().to_owned();
+    aside.push(".old");
+    PathBuf::from(aside)
+}
+
+/// The file and the process in the name of a temporary file that
 /// [`write_temporary`] made: `<name>.<pid>.<n>.archestra-tmp`.
-fn temporary_pid(name: &str) -> Option<u32> {
+fn temporary_parts(name: &str) -> Option<(&str, u32)> {
     let rest = name.strip_suffix(".archestra-tmp")?;
     let (rest, counter) = rest.rsplit_once('.')?;
     let (file, pid) = rest.rsplit_once('.')?;
     counter.parse::<u64>().ok()?;
     (!file.is_empty()).then_some(())?;
-    pid.parse().ok()
+    Some((file, pid.parse().ok()?))
 }
 
 /// `false` only when no process has this id.
@@ -291,6 +368,8 @@ pub(crate) fn rename(temporary: &Path, path: &Path) -> io::Result<()> {
 /// An error does not say that `path` still has its file: on Windows it can
 /// be under another name, which the error gives then ([`put_back`]).
 pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<bool> {
+    #[cfg(test)]
+    use tests::exchange_unless_it_fails as exchange;
     match exchange(temporary, path)? {
         Exchange::Done => return Ok(true),
         Exchange::Gone => return Ok(false),
@@ -304,6 +383,16 @@ pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<
         return Ok(false);
     }
     rename(temporary, path).map(|()| true)
+}
+
+/// Whether [`rename_over_existing`] can fail with the file at another name
+/// ([`put_back`]): only on Windows.
+pub(crate) fn replace_can_stop_halfway() -> bool {
+    #[cfg(test)]
+    if tests::REPLACE_FAILS.get() {
+        return true;
+    }
+    cfg!(windows)
 }
 
 /// What [`exchange`] did.
@@ -361,10 +450,8 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
     };
     // Windows moves the file that was there to this name first. It is not
     // the name of a temporary file: should this process die right then, it
-    // is the only copy, and `remove_dead_temporaries` must leave it.
-    let mut aside = temporary.clone().into_os_string();
-    aside.push(".old");
-    let aside = PathBuf::from(aside);
+    // is the only copy, and the next edit of the file puts it back.
+    let aside = aside_of(&temporary);
     // SAFETY: the three names are NUL-terminated and live for the call; the
     // last two parameters are reserved.
     let replaced = unsafe {
@@ -391,9 +478,7 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
 
 /// How often, and how long apart, a file that another program holds for a
 /// moment (a scanner) is tried again.
-#[cfg(any(windows, test))]
-const HELD_TRIES: usize = 5;
-#[cfg(any(windows, test))]
+pub(crate) const HELD_TRIES: usize = 5;
 const HELD_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// After a replace that moved the file of `path` to `aside` and then failed
@@ -402,9 +487,11 @@ const HELD_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
 /// holds it). A file that another program made at `path` meanwhile stays,
 /// and only that is [`Exchange::Gone`]: it can have less in it than the file
 /// of before, so `aside` stays too, and the log names it. When nothing works
-/// for a moment, the error names `aside`, which keeps the file.
-#[cfg(any(windows, test))]
+/// for a moment, the error names `aside`, which keeps the file: the next edit
+/// of the file tries again ([`unfinished_replaces`]).
 fn put_back(temporary: &Path, path: &Path, aside: &Path, cause: io::Error) -> io::Result<Exchange> {
+    #[cfg(test)]
+    use tests::rename_unless_refused as rename_to_empty;
     let is_taken = |error: &io::Error| error.kind() == io::ErrorKind::AlreadyExists;
     let mut tries = 0;
     loop {
@@ -423,9 +510,11 @@ fn put_back(temporary: &Path, path: &Path, aside: &Path, cause: io::Error) -> io
         }
         tries += 1;
         if tries == HELD_TRIES {
+            // Still true once the file is back: the message of a run can
+            // have both.
             return Err(io::Error::other(format!(
-                "the file is now at {} and could not be put back: {held}",
-                aside.display()
+                "another program held it ({held}), and it was moved to {}",
+                plain(aside)
             )));
         }
         std::thread::sleep(HELD_PAUSE);
@@ -454,8 +543,8 @@ fn rename_to_empty(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The same for the tests of [`put_back`] on the other systems.
-#[cfg(all(unix, test))]
+/// [`rename`] that fails with `AlreadyExists` when there is a file at `to`.
+#[cfg(unix)]
 fn rename_to_empty(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
@@ -463,7 +552,6 @@ fn rename_to_empty(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Removes the old copy that a replace left at `aside`. It can hold secrets
 /// and no cleanup looks for it, so one that stays is logged.
-#[cfg(any(windows, test))]
 fn remove_aside(aside: &Path) {
     let mut tries = 0;
     while let Err(error) = fs::remove_file(aside) {
@@ -557,9 +645,52 @@ pub(crate) fn real_path(path: &Path) -> Result<PathBuf, LinkError> {
     }
 }
 
+/// The file that a path names through symbolic links, also when that file
+/// is not there: a run that died in a replace on Windows moved it away.
+pub(crate) fn end_of_links(path: &Path) -> PathBuf {
+    let mut end = path.to_path_buf();
+    // Links can name each other in a circle.
+    for _ in 0..40 {
+        let Ok(target) = fs::read_link(&end) else {
+            break;
+        };
+        end = end.parent().unwrap_or(Path::new("")).join(target);
+    }
+    end
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// How many more moves of [`put_back`] fail on this thread, as they
+        /// do while another program holds the file. A try is two moves.
+        pub(crate) static REFUSED_MOVES: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+        /// The next replace on this thread moves the file away and fails, as
+        /// one on Windows can.
+        pub(crate) static REPLACE_FAILS: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn exchange_unless_it_fails(temporary: &Path, path: &Path) -> io::Result<Exchange> {
+        if !REPLACE_FAILS.take() {
+            return exchange(temporary, path);
+        }
+        let aside = aside_of(temporary);
+        fs::rename(path, &aside)?;
+        put_back(temporary, path, &aside, io::Error::other("it failed"))
+    }
+
+    pub(super) fn rename_unless_refused(from: &Path, to: &Path) -> io::Result<()> {
+        let refused = REFUSED_MOVES.get();
+        if refused > 0 {
+            REFUSED_MOVES.set(refused - 1);
+            return Err(io::Error::other("refused"));
+        }
+        rename_to_empty(from, to)
+    }
 
     #[test]
     fn a_snapshot_sees_a_replaced_file() {

@@ -1433,3 +1433,25 @@ fn a_launch_takes_the_leftover_out_and_skips_when_a_run_holds_the_app() {
     // The lock folders of the sweep are gone with it.
     assert!(!home.file(".archestra/connect").exists());
 }
+
+/// A sweep keeps no journal, and the next one looks for the leftover in the
+/// file itself: a file that a replace moved away for good would never come
+/// back. It uses no replace that can stop halfway.
+#[test]
+fn a_sweep_leaves_no_file_at_another_name() {
+    use crate::connect::files::tests::{REFUSED_MOVES, REPLACE_FAILS};
+    use crate::connect::leftover::{Swept, sweep};
+    let home = Home::new();
+    let env = Environment::new(home.path());
+    let progress = Recorder::default();
+    let engine = engine(&env, &progress);
+    let user = left_behind(&home);
+    REPLACE_FAILS.set(true);
+    REFUSED_MOVES.set(usize::MAX);
+    let swept = sweep(&engine, &codex());
+    REPLACE_FAILS.set(false);
+    REFUSED_MOVES.set(0);
+    assert!(home.file(".codex/config.toml").exists(), "the file is gone");
+    assert_eq!(swept, Swept::Changed);
+    assert_eq!(home.read(".codex/config.toml"), user);
+}

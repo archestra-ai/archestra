@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 
 import { z } from "zod";
-import { DRIVE_API, type DriveRequest } from "./google-drive-reach";
+import { cacheManager } from "@/cache-manager";
+import { ApiError } from "@/types";
+import type { NameLookup } from "./google-drive-lookup";
+import {
+  DRIVE_API,
+  driveCacheKey,
+  type DriveRequest,
+} from "./google-drive-reach";
+import { GoogleStatusError, getGoogleJson } from "./google-workspace-directory";
 
 // === Calls the host makes through the Drive API, in place of Drive MCP ===
 
@@ -17,13 +25,57 @@ export type DriveAnswer = {
  * no Drive data, and Drive MCP's own answer describes the file. Clients expect
  * structured content, because Drive MCP declares an output schema.
  */
-export function driveReceipt(answer: unknown): DriveAnswer {
-  const receipt = Receipt.catch({}).parse(answer);
-  return {
-    isError: false,
-    content: [{ type: "text", text: JSON.stringify(receipt) }],
-    structuredContent: receipt,
-  };
+function driveReceipt(answer: unknown): DriveAnswer {
+  return success(Receipt.catch({}).parse(answer));
+}
+
+// === One session does not save over a change that it has not seen ===
+
+/** A Drive call and the session that makes it. */
+type SessionRequest = Omit<DriveRequest, "labels"> & { sessionId: string };
+
+/**
+ * Note which version of a file a session reads. This runs before the read, so
+ * a change in between counts as not seen.
+ */
+export async function noteVersionRead(request: SessionRequest) {
+  if (!CONTENT_READS.has(request.tool)) return;
+  const version = await latestVersion(request).catch((error) => {
+    // Drive MCP says better what is wrong with a file that the member cannot open.
+    if (error instanceof GoogleStatusError && error.status < 500)
+      return undefined;
+    throw error;
+  });
+  await noteVersion(request, version);
+}
+
+/**
+ * Refuse a new text that is based on an older one. It replaces the whole file,
+ * and Drive MCP compares versions only when Claude passes an etag.
+ */
+export async function requireVersionSeen(request: SessionRequest) {
+  if (request.tool !== NEW_TEXT) return;
+  const seen = await cacheManager.get<string>(versionKey(request), {
+    throwOnError: true,
+  });
+  if (seen && seen !== (await latestVersion(request)))
+    throw new ApiError(
+      409,
+      "Nothing was written. This Google Drive file changed after you read it. Read it again, and make your change in the new text.",
+    );
+}
+
+/** The receipt of a write. The session has seen the version that it saved. */
+export async function receiptOfWrite(
+  request: SessionRequest,
+  answer: unknown,
+): Promise<DriveAnswer> {
+  const receipt = driveReceipt(answer);
+  const version = receipt.structuredContent?.id;
+  if (request.tool === NEW_TEXT && typeof version === "string")
+    // Without the note, the next save asks for a new read. This one is done.
+    await noteVersion(request, version).catch(() => {});
+  return receipt;
 }
 
 /**
@@ -86,18 +138,7 @@ export async function readAsViewer(
 ): Promise<DriveAnswer> {
   const { fileId } = Read.parse(params.args);
   const file = `${DRIVE_API}/files/${encodeURIComponent(fileId)}`;
-  const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
-  const get = async (url: string) => {
-    const response = await fetch(url, {
-      redirect: "error",
-      headers: { Authorization: `Bearer ${params.accessToken}` },
-      signal: params.signal
-        ? AbortSignal.any([params.signal, timeout])
-        : timeout,
-    });
-    if (!response.ok) throw new Error(`Drive answered ${response.status}`);
-    return response;
-  };
+  const get = driveReader(params);
   try {
     const [named, exported] = await Promise.all([
       get(`${file}?supportsAllDrives=true&fields=name,webViewLink`),
@@ -109,18 +150,64 @@ export async function readAsViewer(
       title: name,
       viewUrl: webViewLink,
     };
-    return {
-      isError: false,
-      content: [{ type: "text", text: JSON.stringify(answer) }],
-      structuredContent: answer,
-    };
+    return success(answer);
   } catch {
     return failure("Google Drive did not return this document. Try again.");
   }
 }
 
+/**
+ * Look one file up by its name and return its ID, and nothing else that Drive
+ * holds: the policy lets the answer into a session that anyone may read.
+ */
+export async function findByName(
+  { query, name }: NameLookup,
+  params: Pick<DriveRequest, "accessToken"> & { signal?: AbortSignal },
+): Promise<DriveAnswer> {
+  const search = new URLSearchParams({
+    q: query,
+    // What the member made, opened or was given, shared drives included.
+    corpora: "user",
+    includeItemsFromAllDrives: "true",
+    supportsAllDrives: "true",
+    pageSize: "100",
+    fields:
+      "nextPageToken,incompleteSearch,files(id,name,ownedByMe,viewedByMe)",
+  });
+  try {
+    const response = await driveReader(params)(`${DRIVE_API}/files?${search}`);
+    const page = Matches.parse(await response.json());
+    // Anyone can share a file under a name that the member uses. Claude would
+    // then write to that person, so the member must know the file already.
+    const known = page.files.filter(
+      (file) => file.ownedByMe || file.viewedByMe,
+    );
+    const exact = known.filter((file) => file.name.toLowerCase() === name);
+    const [file, ...others] = exact.length === 1 ? exact : known;
+    if (others.length || page.nextPageToken || page.incompleteSearch)
+      return failure(
+        "More than one file can have this name, and a lookup returns only one. Look up the full name with title = '...'. If that does not settle it, ask the user for the file's link. A search for the text of files lists them all, but it limits this session to the user.",
+      );
+    return success({ files: file ? [{ id: file.id }] : [] });
+  } catch {
+    return failure("Google Drive did not answer the lookup. Try again.");
+  }
+}
+
 // === Internal ===
 
+const Matches = z.object({
+  files: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string(),
+      ownedByMe: z.boolean().optional(),
+      viewedByMe: z.boolean().optional(),
+    }),
+  ),
+  nextPageToken: z.string().optional(),
+  incompleteSearch: z.boolean().optional(),
+});
 const READ_TIMEOUT_MS = 30_000;
 const Read = z.object({ fileId: z.string().min(1) });
 const Named = z.object({
@@ -152,6 +239,62 @@ const Created = z.object({
 });
 const Refusal = z.object({ error: z.object({ message: z.string() }) });
 class InvalidWrite extends Error {}
+
+const NEW_TEXT = "upload_file_revision";
+const CONTENT_READS = new Set(["read_file_content", "download_file_content"]);
+/** Longer than most sessions work on one file. */
+const VERSION_TTL_MS = 24 * 60 * 60_000;
+const Version = z.object({ headRevisionId: z.string().optional() });
+
+/** Undefined for a Google Doc, whose text Drive MCP cannot replace. */
+async function latestVersion({ args, accessToken }: SessionRequest) {
+  const { fileId } = Read.parse(args);
+  const path = `files/${encodeURIComponent(fileId)}`;
+  const query = "fields=headRevisionId&supportsAllDrives=true";
+  const file = await getGoogleJson(
+    `${DRIVE_API}/${path}?${query}`,
+    accessToken,
+  );
+  return Version.parse(file).headRevisionId;
+}
+
+async function noteVersion(
+  request: SessionRequest,
+  version: string | undefined,
+) {
+  if (version)
+    await cacheManager.set(versionKey(request), version, VERSION_TTL_MS);
+}
+
+function versionKey({ install, email, sessionId, args }: SessionRequest) {
+  const { fileId } = Read.parse(args);
+  return driveCacheKey([install.id, email, "version", sessionId, fileId]);
+}
+
+/** Reads from Drive as the member, all within one time limit. */
+function driveReader({
+  accessToken,
+  signal,
+}: Pick<DriveRequest, "accessToken"> & { signal?: AbortSignal }) {
+  const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
+  return async (url: string) => {
+    const response = await fetch(url, {
+      redirect: "error",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (!response.ok) throw new Error(`Drive answered ${response.status}`);
+    return response;
+  };
+}
+
+function success(answer: Record<string, unknown>): DriveAnswer {
+  return {
+    isError: false,
+    content: [{ type: "text", text: JSON.stringify(answer) }],
+    structuredContent: answer,
+  };
+}
 
 function failure(text: string): DriveAnswer {
   return { isError: true, content: [{ type: "text", text }] };

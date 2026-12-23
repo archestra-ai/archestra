@@ -662,6 +662,7 @@ const layerTable = [
       "src/openappa/failure.ts",
       "src/openappa/github-context-noop.ts",
       "src/openappa/google-drive-labels.ts",
+      "src/openappa/google-drive-lookup.ts",
       "src/openappa/google-drive-reach.ts",
       "src/openappa/google-drive-calls.ts",
       "src/openappa/google-workspace-directory.ts",

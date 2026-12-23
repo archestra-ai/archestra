@@ -11,6 +11,7 @@ import {
   labelVerdict,
   limitsFiles,
 } from "./google-drive-labels";
+import { type NameLookup, nameLookup } from "./google-drive-lookup";
 import {
   GoogleStatusError,
   getGoogleJson,
@@ -21,7 +22,10 @@ export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 
 /** Audiences from narrowest to widest: the member alone, the Workspace, anyone. */
 const CHAIN = ["self", "company", "public"] as const;
-type Audience = (typeof CHAIN)[number];
+type Level = (typeof CHAIN)[number];
+/** Exactly the people who can open one file: the selector that names them, and a digest of the list. */
+type FileReaders = `file/${string}#${string}`;
+type Audience = Level | FileReaders;
 
 /** Who a Drive call shows content to, and whose content it carries. */
 export type DriveReach = {
@@ -35,6 +39,8 @@ export type DriveReach = {
   mark?: DriveMark;
   /** `source` counts viewers, who do not see a Google Doc's pending suggestions. */
   asViewer?: boolean;
+  /** The search only looks up a name, so it returns nothing that Drive holds. */
+  lookup?: NameLookup;
 };
 
 /** One Drive call, as the member who makes it. */
@@ -55,6 +61,8 @@ export type DriveRequest = {
  * member alone for a read.
  */
 export async function driveReach(request: DriveRequest): Promise<DriveReach> {
+  const lookup = request.tool === SEARCH && nameLookup(request.args);
+  if (lookup) return { lookup };
   const args = Targets.parse(request.args);
   const drive = await openDrive(request);
   const [reach, label] = await Promise.all([
@@ -66,15 +74,53 @@ export async function driveReach(request: DriveRequest): Promise<DriveReach> {
   if (!label) return reach;
   return {
     ...reach,
-    ...(reach.source && { source: narrowest(reach.source, label.audience) }),
+    ...(reach.source && { source: inBoth(reach.source, label.audience) }),
     ...(label.mark && { mark: label.mark }),
   };
 }
 
+/** True for a tool that changes nothing in Drive. */
+export function isDriveRead(tool: string) {
+  return READS.has(tool);
+}
+
+/**
+ * Everyone who can open one file, for the audience that names its readers.
+ * Without an access token, the member is the only one it can vouch for.
+ */
+export async function fileReaders(
+  request: Pick<DriveRequest, "install" | "email"> & {
+    accessToken: string | null;
+  },
+  fileId: string,
+): Promise<string[]> {
+  const { accessToken } = request;
+  const drive = accessToken && (await openDrive({ ...request, accessToken }));
+  const people = drive ? await drive.people(fileId) : null;
+  const judged = await cacheManager.get<string>(targetKey(request, fileId), {
+    throwOnError: true,
+  });
+  // A write waits for this list. Its check saw other readers a moment ago.
+  if (judged && judged !== digest(people))
+    throw new Error("The readers of the file changed during the check");
+  // Too few readers only makes what the session read from the file stricter,
+  // while an error would stop every later call of the session.
+  return people ?? [request.email];
+}
+
 /** The annotation for a read: its result enters at the readers of the file. */
-export function readAnnotation({ source, mark }: DriveReach) {
+export function readAnnotation(
+  tool: string,
+  { source, mark, lookup }: DriveReach,
+) {
   return {
-    delta: { audience: written(source ?? "self") },
+    delta: lookup
+      ? {}
+      : {
+          // The battery itself says this of the other reads.
+          ...(tool === SEARCH && { trust: "suspicious" }),
+          audience: written(source ?? "self"),
+        },
     requires: { history: [], attention: mark ? [mark] : [] },
     emits: [],
   };
@@ -116,6 +162,13 @@ export async function rememberReach(
     reach: earlier ? mostAllowed(earlier.reach, reach) : reach,
   };
   await cacheManager.set(key, judged, REACH_TTL_MS);
+  const [selector, people] = reach.target?.split("#") ?? [];
+  if (people)
+    await cacheManager.set(
+      targetKey(request, selector.slice("file/".length)),
+      people,
+      TARGET_TTL_MS,
+    );
 }
 
 /** Check that a released call still reaches nobody that Guardrails did not judge. */
@@ -144,18 +197,18 @@ export async function recheckReach(
       `${nothing} This organization limits some Google Drive files by their label, so a list of files cannot include their text. Set excludeContentSnippets to true and call again.`,
     );
   const now = await driveReach({ ...request, labels });
-  if (
-    (now.target && rank(now.target) > rank(reach.target ?? "self")) ||
-    (now.source && rank(now.source) < rank(reach.source ?? "self"))
-  )
-    throw new ApiError(
-      409,
-      `${nothing} The people who can see this Google Drive file or folder changed after Guardrails checked it. Try again in 10 minutes.`,
-    );
   if (strictness(now.mark) > strictness(reach.mark))
     throw new ApiError(
       409,
       `${nothing} The label on this Google Drive file changed after Guardrails checked it. Try again in 10 minutes.`,
+    );
+  if (
+    (now.target && !isWithin(now.target, reach.target ?? "self")) ||
+    (now.source && !isWithin(reach.source ?? "self", now.source))
+  )
+    throw new ApiError(
+      409,
+      `${nothing} The people who can see this Google Drive file or folder changed after Guardrails checked it. Try again in 10 minutes.`,
     );
   return now;
 }
@@ -177,10 +230,13 @@ const SHORTCUT = "application/vnd.google-apps.shortcut";
 const WITHOUT_SUGGESTIONS = [undefined, "text/plain", "text/html"];
 /** Longer than a client takes to run a released call, short enough to retry after. */
 const REACH_TTL_MS = 10 * 60_000;
+/** Longer than Guardrails takes to ask for the readers of a write's target. */
+const TARGET_TTL_MS = 60_000;
 /** Directory lookups in flight for one file. */
 const LOOKUPS = 10;
 
-const LISTS = new Set(["search_files", "list_recent_files"]);
+const SEARCH = "search_files";
+const LISTS = new Set([SEARCH, "list_recent_files"]);
 /** Reads that return more than the content of one file, so their results stay with the member. */
 const PRIVATE_READS = new Set([
   ...LISTS,
@@ -261,8 +317,8 @@ async function unlabelledReach(
       const fileId = z.string().parse(args.fileId);
       const comments = args.includeComments === true;
       const [source, everything] = await Promise.all([
-        drive.contentReaders(fileId, { comments }),
-        drive.contentReaders(fileId, { comments, suggestions: true }),
+        drive.content(fileId, { comments }),
+        drive.content(fileId, { comments, suggestions: true }),
       ]);
       return { source, ...(source !== everything && { asViewer: true }) };
     }
@@ -271,7 +327,7 @@ async function unlabelledReach(
       // Only editors can open an earlier revision.
       if (args.revisionId !== undefined) return { source: "self" };
       const suggestions = !WITHOUT_SUGGESTIONS.includes(args.exportMimeType);
-      return { source: await drive.contentReaders(fileId, { suggestions }) };
+      return { source: await drive.content(fileId, { suggestions }) };
     }
     case "create_file": {
       const folder = args.parentId ?? ROOT_FOLDER;
@@ -289,7 +345,11 @@ async function unlabelledReach(
     case "update_file":
     case "upload_file_revision": {
       const fileId = z.string().parse(args.fileId);
-      if (!args.parentId) return { target: await drive.readers(fileId) };
+      if (!args.parentId)
+        return {
+          target:
+            (await drive.namedReaders(fileId)) ?? (await drive.readers(fileId)),
+        };
       // A move adds the folder's readers to the file's own.
       const [file, folder, editors] = await Promise.all([
         drive.readers(fileId),
@@ -377,18 +437,15 @@ async function openDrive({
   });
   const isMemberDomain = (permission: Permission) =>
     permission.type === "domain" && permission.domain?.toLowerCase() === domain;
-  const grantee = async (permission: Permission): Promise<Audience> => {
+  const grantee = async (permission: Permission): Promise<Level> => {
     const address = permission.emailAddress?.toLowerCase();
     if (isMemberDomain(permission)) return "company";
     if (!address) return "public";
     if (permission.type === "user") {
       if (address === viewer) return "self";
-      if (await directory.isActiveUser(address)) return "company";
+      if (await directory.activeUser(address)) return "company";
     }
-    if (
-      permission.type === "group" &&
-      (await directory.hasOnlyActiveUsers(address))
-    )
+    if (permission.type === "group" && (await directory.activeMembers(address)))
       return "company";
     return "public";
   };
@@ -399,18 +456,103 @@ async function openDrive({
         async ({ emailAddress: address }) =>
           !!address &&
           !address.toLowerCase().endsWith(`@${domain}`) &&
-          !(await directory.isActiveUser(address)),
+          !(await directory.activeUser(address)),
       ),
     );
     return outside.length > 0 && outside.every(Boolean);
   };
 
+  /** The readers one permission adds, or null where it does not say who they are. */
+  const readersOf = async (
+    permission: Permission,
+    fileId: string,
+  ): Promise<string[] | null> => {
+    const { type } = permission;
+    const address = permission.emailAddress?.toLowerCase();
+    // A group, a domain or a link outside the Workspace counts as one reader:
+    // who is behind it is unknown, but it is the same people each time.
+    const outside = (kind: string, id: string) =>
+      `google-workspace:${kind}-${id}`;
+    if (type === "anyone")
+      return permission.allowFileDiscovery
+        ? null
+        : [outside("link", fileId), ...(await directory.everyone())];
+    if (type === "domain")
+      return isMemberDomain(permission)
+        ? directory.everyone()
+        : permission.domain
+          ? [outside("domain", permission.domain.toLowerCase())]
+          : null;
+    if (!address) return null;
+    if (type === "user")
+      return [
+        address === viewer
+          ? email
+          : ((await directory.activeUser(address)) ?? address),
+      ];
+    if (type === "group")
+      return (
+        (await directory.activeMembers(address)) ?? [outside("group", address)]
+      );
+    return null;
+  };
+  /** Everyone who can open one file, or null where Drive's list cannot say so. */
+  const people = once(async (fileId) => {
+    const [file, listed] = await Promise.all([
+      fileOf(fileId),
+      permissionsOf(fileId),
+    ]);
+    if (
+      !file ||
+      !listed ||
+      // It has its own sharing, not that of the file it opens.
+      file.mimeType === SHORTCUT ||
+      // Its owner lets only editors pass the content on.
+      file.copyRequiresWriterPermission ||
+      // A published copy has readers of its own.
+      listed.some(({ view }) => view)
+    )
+      return null;
+    const found = new Set([email]);
+    for (let at = 0; at < listed.length; at += LOOKUPS) {
+      const next = await Promise.all(
+        listed.slice(at, at + LOOKUPS).map((one) => readersOf(one, fileId)),
+      );
+      for (const readers of next) {
+        if (!readers) return null;
+        for (const reader of readers) found.add(reader);
+      }
+    }
+    return [...found].sort();
+  });
+
   return {
-    /** The narrowest audience that holds everyone who can read it. */
-    async readers(
+    people,
+    /** The readers of a file by name, or null where a level says it as well or nobody can. */
+    async namedReaders(fileId: string): Promise<FileReaders | null> {
+      const [least, most] = await Promise.all([
+        this.contentReaders(fileId),
+        this.readers(fileId),
+      ]);
+      const list = least === most ? null : await people(fileId);
+      return list && `file/${fileId}#${digest(list)}`;
+    },
+    /** Everyone who can already open what a read of the file returns. */
+    async content(
       fileId: string,
-      { beyondView = false } = {},
+      seen: { comments?: boolean; suggestions?: boolean },
     ): Promise<Audience> {
+      const [file, listed, level] = await Promise.all([
+        fileOf(fileId),
+        permissionsOf(fileId),
+        this.contentReaders(fileId, seen),
+      ]);
+      const some =
+        file && listed?.some(({ role }) => unseenBy(file, seen).includes(role));
+      return some ? level : ((await this.namedReaders(fileId)) ?? level);
+    },
+    /** The narrowest level that holds everyone who can read it. */
+    async readers(fileId: string, { beyondView = false } = {}): Promise<Level> {
       // Nobody can share the My Drive root.
       if (fileId === ROOT_FOLDER) return "self";
       const listed = await permissionsOf(fileId);
@@ -418,7 +560,7 @@ async function openDrive({
       const permissions = listed.filter(
         ({ role }) => !beyondView || role !== "reader",
       );
-      let audience: Audience = "self";
+      let audience: Level = "self";
       for (let at = 0; at < permissions.length; at += LOOKUPS) {
         const next = permissions.slice(at, at + LOOKUPS).map(grantee);
         audience = widest([audience, ...(await Promise.all(next))]);
@@ -426,24 +568,18 @@ async function openDrive({
       }
       return audience;
     },
-    /** The widest audience of which everyone can open its content. */
+    /** The widest level of which everyone can open its content. */
     async contentReaders(
       fileId: string,
-      { comments = false, suggestions = false } = {},
-    ): Promise<Audience> {
+      seen: { comments?: boolean; suggestions?: boolean } = {},
+    ): Promise<Level> {
       const [file, listed] = await Promise.all([
         fileOf(fileId),
         permissionsOf(fileId),
       ]);
       // A shortcut has its own sharing, not that of the file it opens.
       if (!file || !listed || file.mimeType === SHORTCUT) return "self";
-      // A viewer sees no comments or suggestions. The owner can also keep
-      // everyone but editors from passing the content on.
-      const without = file.copyRequiresWriterPermission
-        ? ["reader", "commenter"]
-        : comments || (suggestions && file.mimeType === DOCUMENT)
-          ? ["reader"]
-          : [];
+      const without = unseenBy(file, seen);
       // A published or metadata view does not read the content.
       const permissions = listed.filter(
         ({ view, role }) => !view && !without.includes(role),
@@ -502,6 +638,19 @@ async function openDrive({
   };
 }
 
+/** The roles that do not see what a read of the file returns. */
+function unseenBy(
+  file: z.infer<typeof File>,
+  { comments, suggestions }: { comments?: boolean; suggestions?: boolean },
+) {
+  // A viewer sees no comments or suggestions. The owner can also keep
+  // everyone but editors from passing the content on.
+  if (file.copyRequiresWriterPermission) return ["reader", "commenter"];
+  return comments || (suggestions && file.mimeType === DOCUMENT)
+    ? ["reader"]
+    : [];
+}
+
 /** One lookup for each file, also while it is in flight. */
 function once<Value>(look: (fileId: string) => Promise<Value>) {
   const known = new Map<string, Promise<Value>>();
@@ -512,16 +661,18 @@ function once<Value>(look: (fileId: string) => Promise<Value>) {
   };
 }
 
-function rank(audience: Audience) {
-  return CHAIN.indexOf(audience);
+function widest(levels: Level[]) {
+  return levels.reduce((a, b) => (CHAIN.indexOf(a) < CHAIN.indexOf(b) ? b : a));
 }
 
-function widest(audiences: Audience[]) {
-  return audiences.reduce((a, b) => (rank(a) < rank(b) ? b : a));
+/** True where everyone in `a` is surely in `b`. Two lists of readers compare as a whole. */
+function isWithin(a: Audience, b: Audience) {
+  return a === b || a === "self" || b === "public";
 }
 
-function narrowest(a: Audience, b: Audience) {
-  return rank(a) < rank(b) ? a : b;
+/** An audience inside both. */
+function inBoth(a: Audience, b: Audience) {
+  return isWithin(a, b) ? a : isWithin(b, a) ? b : "self";
 }
 
 /**
@@ -530,7 +681,9 @@ function narrowest(a: Audience, b: Audience) {
  */
 function written(audience: Audience) {
   if (audience === "public") return audience;
-  return [audience === "company" ? "@google-workspace:full-members" : audience];
+  if (audience === "self") return [audience];
+  const selector = audience === "company" ? "full-members" : audience;
+  return [`@google-workspace:${selector.split("#")[0]}`];
 }
 
 function strictness(mark: DriveMark | undefined) {
@@ -542,8 +695,16 @@ function mostAllowed(a: DriveReach, b: DriveReach): DriveReach {
   const mark = strictness(a.mark) < strictness(b.mark) ? a.mark : b.mark;
   return {
     ...(b.folder && { folder: b.folder }),
-    ...(a.target && b.target && { target: narrowest(a.target, b.target) }),
-    ...(a.source && b.source && { source: widest([a.source, b.source]) }),
+    ...(a.target && b.target && { target: inBoth(a.target, b.target) }),
+    ...(a.source &&
+      b.source && {
+        // Two lists that differ fit no later answer but `public`.
+        source: isWithin(a.source, b.source)
+          ? b.source
+          : isWithin(b.source, a.source)
+            ? a.source
+            : ("public" as const),
+      }),
     ...(mark && { mark }),
   };
 }
@@ -557,8 +718,21 @@ function reachKey({
   // The runtime and the gateway can order one call's arguments differently.
   const entries = Object.entries(z.record(z.string(), z.unknown()).parse(args));
   entries.sort(([a], [b]) => (a < b ? -1 : 1));
-  const digest = createHash("sha256")
-    .update(JSON.stringify([install.id, email, tool, entries]))
-    .digest("hex");
-  return `${CacheKey.OpenAppaDriveReach}-${digest}` as const;
+  return driveCacheKey([install.id, email, tool, entries]);
+}
+
+/** Where the readers that a write into the file was checked for are kept. */
+function targetKey(
+  { install, email }: Pick<DriveRequest, "install" | "email">,
+  fileId: string,
+) {
+  return driveCacheKey([install.id, email, "target", fileId]);
+}
+
+export function driveCacheKey(parts: unknown[]) {
+  return `${CacheKey.OpenAppaDriveReach}-${digest(parts)}` as const;
+}
+
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }

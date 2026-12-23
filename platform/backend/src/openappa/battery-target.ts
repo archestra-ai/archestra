@@ -4,8 +4,13 @@ import { type ToolEntry, toolEntries, toolHeaderLines } from "./policy-text";
 
 // The native package loader reserves this name for the bundled battery.
 export const WORKSPACE_BATTERY = "google-workspace";
-export const DRIVE_ACCOUNT = "google-workspace.drive-account";
-export const DRIVE_READERS = "google-workspace.drive-readers";
+/** What the host answers about a Drive call with the member's own grant. */
+export const DRIVE_CHECKS = [
+  "google-workspace.drive-account",
+  "google-workspace.drive-search",
+  "google-workspace.file-readers",
+  "google-workspace.drive-readers",
+] as const;
 export const WORKSPACE_DIRECTORY = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
 
 /** A battery as this deployment composes it: its base, and the target before it. */

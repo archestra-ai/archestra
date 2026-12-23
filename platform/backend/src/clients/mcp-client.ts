@@ -1838,7 +1838,7 @@ class McpClient {
               toolCall,
               owner,
               mcpServerName,
-              ...driveReceipt(result.structuredContent),
+              ...(await driveReceipt(result.structuredContent)),
               authInfo,
               encryptedChatContent,
               startedAt,

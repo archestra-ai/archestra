@@ -5,12 +5,9 @@ import { z } from "zod";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import ToolModel from "@/models/tool";
 import { ApiError } from "@/types";
-import {
-  DRIVE_ACCOUNT,
-  DRIVE_READERS,
-  WORKSPACE_BATTERY,
-} from "./battery-target";
+import { DRIVE_CHECKS, WORKSPACE_BATTERY } from "./battery-target";
 import { openappaDeclarations } from "./declarations";
+import { isDriveRead } from "./google-drive-reach";
 import { parsePolicyToml, toolEntries } from "./policy-text";
 
 export const DRIVE_SCOPES = [
@@ -63,7 +60,7 @@ export async function requireDriveCatalog(
       tool.clonedPendingDiscovery ||
       tool.rawName !== toolName ||
       !remaining.delete(toolName) ||
-      (rule && !compatibleSchema(rule, tool.parameters))
+      (rule && !compatibleSchema(toolName, rule.schema, tool.parameters))
     ) {
       throw new ApiError(
         400,
@@ -96,7 +93,7 @@ const Target = z.object({
     tool: z.array(
       z.object({
         name: z.string().startsWith(`mcp/${WORKSPACE_BATTERY}/`),
-        annotator: z.enum([DRIVE_ACCOUNT, DRIVE_READERS]),
+        annotator: z.enum(DRIVE_CHECKS),
         parameters: z.record(z.string(), z.unknown()),
       }),
     ),
@@ -131,15 +128,15 @@ async function driveContract() {
 // can have more arguments, such as ones that share the file: the policy
 // refuses a call that uses them.
 function compatibleSchema(
-  rule: { annotator: string; schema: z.infer<typeof Schema> },
+  tool: string,
+  expected: z.infer<typeof Schema>,
   input: unknown,
 ) {
-  const expected = rule.schema;
   const actual = Schema.safeParse(input);
   if (!actual.success) return false;
   const { properties, required } = actual.data;
   return (
-    (rule.annotator === DRIVE_READERS ||
+    (!isDriveRead(tool) ||
       Object.keys(properties).length ===
         Object.keys(expected.properties).length) &&
     Object.entries(expected.properties).every(

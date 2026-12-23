@@ -10,8 +10,8 @@ use appa_package::PackageName;
 use appa_runtime::{
     api::{ExternalRole, OpenError, Runtime},
     config::{
-        ArchestraEndpoint, Config, ConfigError, HostDefaults, HostedBattery, IncludeResolution,
-        Transport,
+        ArchestraEndpoint, AudienceImplementation, Config, ConfigError, HostDefaults,
+        HostedBattery, IncludeResolution, Transport,
     },
 };
 use std::{
@@ -81,12 +81,20 @@ pub(crate) fn compile(
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    for check in DRIVE_CHECKS {
-        if let Some(Transport::Url(endpoint)) = config.externals.annotators.get(check)
-            && let Ok(base) = std::env::var(HELPERS_URL_ENV)
-            && let Some(url) = drive_check_url(&base, check, &endpoint.url)
+    if let Ok(base) = std::env::var(HELPERS_URL_ENV) {
+        for check in DRIVE_CHECKS {
+            if let Some(Transport::Url(endpoint)) = config.externals.annotators.get(check)
+                && let Some(url) = drive_check_url(&base, check, &endpoint.url)
+            {
+                config.enable_consult_principal(ExternalRole::Annotator, check, &url);
+            }
+        }
+        if let Some(binding) = config.externals.audience.get(WORKSPACE_AUDIENCE)
+            && let AudienceImplementation::Transport(Transport::Url(endpoint)) =
+                &binding.implementation
+            && let Some(url) = drive_check_url(&base, WORKSPACE_AUDIENCE, &endpoint.url)
         {
-            config.enable_consult_principal(ExternalRole::Annotator, check, &url);
+            config.enable_consult_principal(ExternalRole::AudienceSource, WORKSPACE_AUDIENCE, &url);
         }
     }
     // SPDX-SnippetEnd
@@ -98,12 +106,17 @@ pub(crate) fn compile(
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
 const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
-/// The host answers both with the member's own grant: whose Drive a call uses,
-/// and who can read what a write lands in.
-const DRIVE_CHECKS: [&str; 2] = [
+/// The host answers these with the member's own grant: whose Drive a call uses,
+/// whether a search only looks up a name, who can open one file, and who can
+/// read what a new file lands in. An organization's label rules are on the first.
+const DRIVE_CHECKS: [&str; 4] = [
     "google-workspace.drive-account",
+    "google-workspace.drive-search",
+    "google-workspace.file-readers",
     "google-workspace.drive-readers",
 ];
+/// The readers of one file also come from the member's own grant.
+const WORKSPACE_AUDIENCE: &str = "google-workspace";
 
 /// What a `review` label rule requires before a call runs.
 const LABEL_REVIEW: &str = "google-workspace-review";
@@ -380,17 +393,20 @@ fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> R
 
 /// A root may repeat the battery's account check to give it a `hint`: the
 /// organization's rules for sensitivity labels, with the mark that a `review`
-/// rule asks for. The other check gets both, so a rule covers a file however
+/// rule asks for. The other checks get both, so a rule covers a file however
 /// Claude touches it.
 fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
-    let [account, readers] = DRIVE_CHECKS;
+    let [account, followers @ ..] = DRIVE_CHECKS;
     let named = |entry: &toml::Value, name: &str| {
         entry.get("name").and_then(toml::Value::as_str) == Some(name)
     };
     let authored = policy_entries(document, "annotator");
-    if authored.iter().any(|entry| named(entry, readers)) {
+    if let Some(follower) = followers
+        .into_iter()
+        .find(|follower| authored.iter().any(|entry| named(entry, follower)))
+    {
         return Err(format!(
-            "Leave {readers} to the Google Workspace battery. It follows the label rules on {account}."
+            "Leave {follower} to the Google Workspace battery. It follows the label rules on {account}."
         ));
     }
     let Some(rules) = authored.iter().find(|entry| named(entry, account)) else {
@@ -407,7 +423,6 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
     };
     let mut mandate = rules.as_table().cloned().unwrap_or_default();
     let hint = mandate.remove("hint");
-    let mut follower = shipped(readers)?;
     let marks = mandate
         .get_mut("marks")
         .and_then(toml::Value::as_array_mut)
@@ -436,20 +451,25 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
             "Add {LABEL_REVIEW} to marks on {account}, because a label rule asks for a review."
         ));
     }
-    if reviews
-        && let Some(marks) = follower
-            .get_mut("marks")
-            .and_then(toml::Value::as_array_mut)
-    {
-        marks.push(LABEL_REVIEW.into());
+    let mut following = Vec::with_capacity(followers.len());
+    for follower in followers {
+        let mut follower = shipped(follower)?;
+        if reviews
+            && let Some(marks) = follower
+                .get_mut("marks")
+                .and_then(toml::Value::as_array_mut)
+        {
+            marks.push(LABEL_REVIEW.into());
+        }
+        follower.insert("hint".into(), hint.clone().into());
+        following.push(follower.into());
     }
-    follower.insert("hint".into(), hint.into());
     if let Some(entries) = document
         .get_mut("policy")
         .and_then(|policy| policy.get_mut("annotator"))
         .and_then(toml::Value::as_array_mut)
     {
-        entries.push(follower.into());
+        entries.extend(following);
     }
     Ok(())
 }
@@ -1630,7 +1650,7 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     fn principal_destination_must_be_the_process_bridge_and_one_drive_install() {
         let base = "http://127.0.0.1:9000/api/openappa/helpers";
         let id = "240ece03-3b57-4199-843b-333431a808a5";
-        let [account, readers] = DRIVE_CHECKS;
+        let [account, .., readers] = DRIVE_CHECKS;
         let url = format!("{base}/{id}/{account}");
         assert_eq!(
             drive_check_url(base, account, &url).as_deref(),
@@ -1647,6 +1667,11 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
         ] {
             assert_eq!(drive_check_url(base, account, &other), None);
         }
+        let readers_of_a_file = format!("{base}/{id}/{WORKSPACE_AUDIENCE}");
+        assert_eq!(
+            drive_check_url(base, WORKSPACE_AUDIENCE, &readers_of_a_file).as_deref(),
+            Some(readers_of_a_file.as_str())
+        );
     }
 
     #[test]
@@ -1725,7 +1750,7 @@ permits = {{ audience_missing = ["public"] }}
             assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(name)));
         }
 
-        // The organization may add label rules, which both checks then carry.
+        // The organization may add label rules, which every check then carries.
         let mut account = workspace.multi_user.as_ref().unwrap().policy.clone();
         account = account[account.find("[[policy.annotator]]").unwrap()..].to_owned();
         account.truncate(account.find("\n\n").unwrap());
@@ -1776,11 +1801,13 @@ permits = {{ audience_missing = ["public"] }}
                 .is_err_and(|error| error.contains("Add only a hint"))
             );
         }
-        let readers = account.replace(DRIVE_CHECKS[0], DRIVE_CHECKS[1]);
-        assert!(
-            compose(&format!("{root}{readers}\n"), &batteries)
-                .is_err_and(|error| error.contains(DRIVE_CHECKS[1]))
-        );
+        for follower in &DRIVE_CHECKS[1..] {
+            let own = account.replace(DRIVE_CHECKS[0], follower);
+            assert!(
+                compose(&format!("{root}{own}\n"), &batteries)
+                    .is_err_and(|error| error.contains(follower))
+            );
+        }
 
         // A caller's read receipt is useful only if release kept the private label.
         let shadow = format!(

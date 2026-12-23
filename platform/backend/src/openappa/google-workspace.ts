@@ -15,21 +15,23 @@ import { secretManager } from "@/secrets-manager";
 import { ApiError, type InternalMcpCatalog } from "@/types";
 import type { BatteryInstall } from "@/types/openappa-batteries";
 import { scopedSessionId } from "./actor";
-import {
-  DRIVE_ACCOUNT,
-  DRIVE_READERS,
-  WORKSPACE_BATTERY,
-} from "./battery-target";
+import { DRIVE_CHECKS, WORKSPACE_BATTERY } from "./battery-target";
 import { DRIVE_SCOPES, requireDriveCatalog } from "./drive-catalog";
 import {
   createPrivately,
   type DriveAnswer,
-  driveReceipt,
+  findByName,
+  noteVersionRead,
   readAsViewer,
+  receiptOfWrite,
+  requireVersionSeen,
 } from "./google-drive-calls";
 import { parseLabelRules } from "./google-drive-labels";
+import { LOOKUP_HINT } from "./google-drive-lookup";
 import {
   driveReach,
+  fileReaders,
+  isDriveRead,
   judgedMark,
   readAnnotation,
   recheckReach,
@@ -119,7 +121,12 @@ export async function consultWorkspace(params: {
       return { kind: "not_found" };
     const consult: unknown = JSON.parse(params.request);
     if (params.externalName === WORKSPACE_BATTERY) {
-      const answer = await workspaceAudience(install, consult);
+      const readers = async (fileId: string) => {
+        const caller = await driveCaller(install, params);
+        if (!caller) throw unverified();
+        return fileReaders({ install, ...caller }, fileId);
+      };
+      const answer = await workspaceAudience(install, consult, readers);
       return { kind: "answered", answer: { version: 1, answer } };
     }
     const check = DriveCheck.safeParse(params.externalName);
@@ -134,60 +141,32 @@ export async function consultWorkspace(params: {
       install.organizationId,
       install.catalogId,
     );
-    const namespace = `mcp/${prefix}/`;
-    const tool = args.name.startsWith(namespace)
-      ? args.name.slice(namespace.length)
-      : "";
-    const rule = rules.get(tool);
-    const principal = z.email().safeParse(params.principal);
-    const member =
-      principal.success &&
-      rule?.annotator === name &&
-      rule.args.safeParse(args.arguments).success
-        ? await MemberModel.findByIdOrEmail(
-            principal.data,
-            install.organizationId,
-          )
+    const tool = args.name.slice(args.name.lastIndexOf("/") + 1);
+    const rule =
+      args.name === `mcp/${prefix}/${tool}` ? rules.get(tool) : undefined;
+    const caller =
+      rule?.annotator === name && rule.args.safeParse(args.arguments).success
+        ? await driveCaller(install, params)
         : null;
-    // Look up the connection attested at sign-in. The executor checks Google
-    // again with the actual bearer, including after any OAuth refresh.
-    const grant =
-      member &&
-      member.email === params.principal &&
-      (await personalGrant(install, member));
-    if (!member || !grant)
-      return {
-        kind: "answered",
-        answer: {
-          version: 1,
-          answer: {
-            delta: name === DRIVE_ACCOUNT ? { audience: ["self"] } : {},
+    if (!caller?.accessToken) {
+      const answer = isDriveRead(tool)
+        ? readAnnotation(tool, { mark: "blocked" })
+        : {
+            delta: {},
             requires: { history: [], attention: ["blocked"] },
             emits: [],
-          },
-        },
-      };
-    const { accessToken } = await freshGrant(
-      install,
-      member,
-      grant,
-      params.refreshGrant,
-    );
-    const request = {
-      install,
-      email: member.email,
-      tool,
-      args: args.arguments,
-      labels: parseLabelRules(hint),
-    };
+          };
+      return { kind: "answered", answer: { version: 1, answer } };
+    }
+    const { email, accessToken } = caller;
+    const labels = parseLabelRules(hint);
+    const request = { install, email, tool, args: args.arguments, labels };
     const reach = await driveReach({ ...request, accessToken });
     await rememberReach(request, reach);
-    const annotation =
-      name === DRIVE_ACCOUNT ? readAnnotation : writeAnnotation;
-    return {
-      kind: "answered",
-      answer: { version: 1, answer: annotation(reach) },
-    };
+    const answer = isDriveRead(tool)
+      ? readAnnotation(tool, reach)
+      : writeAnnotation(reach);
+    return { kind: "answered", answer: { version: 1, answer } };
   } catch {
     return {
       kind: "failed",
@@ -195,6 +174,32 @@ export async function consultWorkspace(params: {
       reason: "Google Workspace could not verify the account or audience",
     };
   }
+}
+
+/**
+ * Tell Claude which Drive calls keep a shared file open to a later change.
+ * Google's own descriptions ask for wide searches and careful extra reads, and
+ * one of those closes every shared file to the session.
+ */
+export async function describeDriveTools<
+  T extends {
+    catalogId: string | null;
+    rawName: string | null;
+    description: string | null;
+  },
+>(tools: T[], organizationId: string | undefined): Promise<T[]> {
+  const hintOf = (tool: T) => tool.catalogId && HINTS.get(tool.rawName ?? "");
+  if (!organizationId || !tools.some(hintOf)) return tools;
+  // A battery that is not ready refuses every call, so there is nothing to explain.
+  const install = await workspaceInstall(organizationId).catch(() => null);
+  if (!install) return tools;
+  return tools.map((tool) => {
+    const hint = tool.catalogId === install.catalogId && hintOf(tool);
+    if (!hint) return tool;
+    // Some clients cut a long description short, so the hint comes first.
+    const description = `${hint}\n\n${tool.description ?? ""}`.trimEnd();
+    return { ...tool, description };
+  });
 }
 
 /**
@@ -329,15 +334,23 @@ export async function driveCallGuard(
       accessToken: grant.accessToken,
       tool: toolName,
       args: call.arguments,
+      sessionId: call.sessionId,
     };
-    const { folder, asViewer } = await recheckReach(request);
-    if (rule.annotator === DRIVE_ACCOUNT)
-      return asViewer
-        ? { run: (signal) => readAsViewer({ ...request, signal }) }
-        : {};
-    return folder
-      ? { run: (signal) => createPrivately({ ...request, folder, signal }) }
-      : { receipt: driveReceipt };
+    const { folder, asViewer, lookup } = await recheckReach(request);
+    if (lookup)
+      return { run: (signal) => findByName(lookup, { ...request, signal }) };
+    if (asViewer)
+      return { run: (signal) => readAsViewer({ ...request, signal }) };
+    if (isDriveRead(toolName)) {
+      await noteVersionRead(request);
+      return {};
+    }
+    if (folder)
+      return {
+        run: (signal) => createPrivately({ ...request, folder, signal }),
+      };
+    await requireVersionSeen(request);
+    return { receipt: (answer) => receiptOfWrite(request, answer) };
   };
 }
 
@@ -346,7 +359,7 @@ export type DriveClearance = {
   /** Makes the call in place of Drive MCP. */
   run?: (signal?: AbortSignal) => Promise<DriveAnswer>;
   /** Reduces Drive MCP's answer to a write. */
-  receipt?: (answer: unknown) => DriveAnswer;
+  receipt?: (answer: unknown) => Promise<DriveAnswer>;
 };
 
 /** The host's OAuth refresh, which this layer cannot import. */
@@ -356,6 +369,22 @@ export type RefreshDriveGrant = (params: {
   staleAccessToken: string;
   context: { installationId: string; organizationId: string };
 }) => Promise<{ ok: boolean }>;
+
+const HINTS = new Map([
+  ["search_files", LOOKUP_HINT],
+  [
+    "read_file_content",
+    "This is the only read you need before you change a file. If Guardrails offers a plan with a cleaned copy, choose that plan: after the raw text, a change to a shared file is refused.",
+  ],
+  [
+    "download_file_content",
+    "To change a text file, use read_file_content instead, even to keep its exact text. After a download, a change to a shared file is refused.",
+  ],
+  [
+    "get_file_metadata",
+    "Do not call this before you change a file: you do not need its details or its etag, because a save over a newer version is refused anyway. The details limit the session to the user, so a later change to a shared file is refused.",
+  ],
+]);
 
 // === Installation and personal connection identity ===
 
@@ -407,7 +436,7 @@ type DriveTransport = {
   signsRequests: boolean;
 };
 
-const DriveCheck = z.enum([DRIVE_ACCOUNT, DRIVE_READERS]);
+const DriveCheck = z.enum(DRIVE_CHECKS);
 const Annotation = z.object({
   version: z.literal(1),
   kind: z.literal("annotation"),
@@ -456,6 +485,28 @@ async function workspaceInstall(organizationId: string) {
     );
   }
   return { ...install, catalogId: install.catalogId };
+}
+
+/**
+ * The member a check is for, with the connection attested at sign-in, if there
+ * is one. The executor checks Google again with the actual bearer, including
+ * after any OAuth refresh.
+ */
+async function driveCaller(
+  install: BatteryInstall & { catalogId: string },
+  params: { principal?: string; refreshGrant?: RefreshDriveGrant },
+) {
+  const principal = z.email().safeParse(params.principal);
+  if (!principal.success) return null;
+  const member = await MemberModel.findByIdOrEmail(
+    principal.data,
+    install.organizationId,
+  );
+  if (!member || member.email !== params.principal) return null;
+  const grant = await personalGrant(install, member);
+  const fresh =
+    grant && (await freshGrant(install, member, grant, params.refreshGrant));
+  return { email: member.email, accessToken: fresh?.accessToken ?? null };
 }
 
 async function personalServers(catalogId: string, userId: string) {

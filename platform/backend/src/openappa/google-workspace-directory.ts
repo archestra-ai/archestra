@@ -42,19 +42,23 @@ export async function verifyDriveAccount(params: {
 /** Who belongs to the Workspace. An address the Directory does not know does not. */
 export async function workspaceDirectory(install: BatteryInstall) {
   const { customerId, token } = await directory(install);
-  const isActiveUser = async (email: string) => {
+  /** The primary address of an active user, whichever of their addresses is given. */
+  const activeUser = async (email: string) => {
     const user = await lookupUser(token, email).catch(outsider);
-    return (
-      !!user &&
+    return user &&
       user.customerId === customerId &&
       !user.suspended &&
       !user.archived
-    );
+      ? user.primaryEmail
+      : null;
   };
+  let everyone: Promise<string[]> | undefined;
   return {
-    isActiveUser,
-    /** False too for a group with outside members, or one the Directory will not list. */
-    async hasOnlyActiveUsers(group: string) {
+    activeUser,
+    everyone: () => (everyone ??= activeUsers(token, customerId)),
+    /** Null for a group with outside members, or one the Directory will not list. */
+    async activeMembers(group: string): Promise<string[] | null> {
+      const members = new Set<string>();
       // Set iteration visits newly added groups once, even for a cycle.
       const groups = new Set([group]);
       try {
@@ -64,29 +68,37 @@ export async function workspaceDirectory(install: BatteryInstall) {
             for (const member of AnyMembers.parse(page).members ?? []) {
               if (member.type === "GROUP" && member.email)
                 groups.add(member.email);
-              else if (member.type !== "USER" || !member.email) return false;
-              else if (
-                member.status !== "SUSPENDED" &&
-                !(await isActiveUser(member.email))
-              )
-                return false;
+              else if (member.type !== "USER" || !member.email) return null;
+              else if (member.status !== "SUSPENDED") {
+                const user = await activeUser(member.email);
+                if (!user) return null;
+                members.add(user);
+              }
             }
           }
         }
       } catch (error) {
-        return outsider(error) !== null;
+        return outsider(error);
       }
-      return true;
+      return [...members];
     },
   };
 }
 
-/** Serve the same two selectors and qualified member lookup as the bundled helper. */
+/**
+ * Serve the same selectors and qualified member lookup as the bundled helper,
+ * and the readers of one file, which only the member's own grant can list.
+ */
 export async function workspaceAudience(
   install: BatteryInstall,
   request: unknown,
+  fileReaders: (fileId: string) => Promise<string[]>,
 ) {
   const { artifact } = AudienceRequest.parse(request);
+  if ("selector" in artifact && artifact.selector.startsWith(FILE_PREFIX))
+    return {
+      members: await fileReaders(artifact.selector.slice(FILE_PREFIX.length)),
+    };
   const { customerId, token } = await directory(install);
   if ("member" in artifact) {
     const email = z.email().parse(artifact.member.slice(MEMBER_PREFIX.length));
@@ -95,31 +107,18 @@ export async function workspaceAudience(
       throw new Error("Different Workspace customer");
     return { principal: user?.primaryEmail ?? null };
   }
+  if (artifact.selector === "full-members")
+    return { members: await activeUsers(token, customerId) };
   const members = new Set<string>();
-  if (artifact.selector === "full-members") {
-    for await (const page of pages(token, "users", {
-      customer: customerId,
-      maxResults: "500",
-    })) {
-      for (const user of Users.parse(page).users ?? []) {
-        if (user.customerId !== customerId)
-          throw new Error("Different Workspace customer");
-        if (!user.suspended && !user.archived) members.add(user.primaryEmail);
-      }
-    }
-    // No readers would pass every check on who may see a company file.
-    if (!members.size) throw new Error("The Directory lists no active user");
-  } else {
-    const group = z.email().parse(artifact.selector.slice("group/".length));
-    // Set iteration visits newly added groups once, even for a cycle.
-    const groups = new Set([group]);
-    for (const address of groups) {
-      const path = `groups/${encodeURIComponent(address)}/members`;
-      for await (const page of pages(token, path, { maxResults: "200" })) {
-        for (const member of Members.parse(page).members ?? []) {
-          if (member.type === "GROUP") groups.add(member.email);
-          else if (member.status !== "SUSPENDED") members.add(member.email);
-        }
+  const group = z.email().parse(artifact.selector.slice("group/".length));
+  // Set iteration visits newly added groups once, even for a cycle.
+  const groups = new Set([group]);
+  for (const address of groups) {
+    const path = `groups/${encodeURIComponent(address)}/members`;
+    for await (const page of pages(token, path, { maxResults: "200" })) {
+      for (const member of Members.parse(page).members ?? []) {
+        if (member.type === "GROUP") groups.add(member.email);
+        else if (member.status !== "SUSPENDED") members.add(member.email);
       }
     }
   }
@@ -131,6 +130,7 @@ export async function workspaceAudience(
 const ROOT = "https://admin.googleapis.com/admin/directory/v1";
 const TIMEOUT_MS = 4000;
 const MEMBER_PREFIX = `${WORKSPACE_BATTERY}:`;
+const FILE_PREFIX = "file/";
 const AudienceRequest = z.object({
   version: z.literal(1),
   name: z.literal(WORKSPACE_BATTERY),
@@ -139,6 +139,7 @@ const AudienceRequest = z.object({
     templates: z.tuple([
       z.literal("full-members"),
       z.literal("group/<group-address>"),
+      z.literal(`${FILE_PREFIX}<file-id>`),
     ]),
   }),
   artifact: z.union([
@@ -147,6 +148,7 @@ const AudienceRequest = z.object({
       selector: z.union([
         z.literal("full-members"),
         z.string().startsWith("group/"),
+        z.string().startsWith(FILE_PREFIX),
       ]),
     }),
   ]),
@@ -236,6 +238,23 @@ async function directory(install: BatteryInstall) {
   const { token } = await client.getAccessToken();
   if (!token) throw new Error("Workspace Directory did not issue a token");
   return { customerId: account.customer_id, token };
+}
+
+async function activeUsers(token: string, customerId: string) {
+  const members = new Set<string>();
+  for await (const page of pages(token, "users", {
+    customer: customerId,
+    maxResults: "500",
+  })) {
+    for (const user of Users.parse(page).users ?? []) {
+      if (user.customerId !== customerId)
+        throw new Error("Different Workspace customer");
+      if (!user.suspended && !user.archived) members.add(user.primaryEmail);
+    }
+  }
+  // No readers would pass every check on who may see a company file.
+  if (!members.size) throw new Error("The Directory lists no active user");
+  return [...members];
 }
 
 async function lookupUser(token: string, email: string) {

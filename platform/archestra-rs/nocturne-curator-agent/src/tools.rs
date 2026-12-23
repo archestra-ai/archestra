@@ -1262,7 +1262,7 @@ fn skipped_items_schema() -> Value {
                 "category": {
                     "type": "string",
                     "enum": SkipReason::ALL,
-                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: its entry of pending_proposals is still the right change. withdraw_pending: that proposal no longer helps; it is hidden from people."
+                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: you would propose the same as its entry of pending_proposals today; the detail names what. withdraw_pending: that proposal no longer helps; it is hidden from people."
                 },
                 "detail": {"type": "string"}
             },

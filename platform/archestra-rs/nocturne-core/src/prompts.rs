@@ -196,10 +196,10 @@ expect authority hitl
 Write made-up arguments, never text from the evidence: a trace is kept in the policy's repository.
 
 PENDING PROPOSALS
-Each entry of pending_proposals is an open proposal of an earlier run that answers the insights it lists (insight_ids). It is told to you because the evidence, its file or these instructions changed since. For each such insight do one of these:
-- It still is the right change: skip the insight as pending_stands. The default when in doubt.
-- You have a better one: submit it, naming the insight. It replaces the pending one, whatever its kind or target, so carry over what was good in it.
-- It no longer helps (the problem is fixed, the setup states it now, another proposal covers it): skip the insight as withdraw_pending and say why in the detail. The pending proposal is then hidden from people.
+Each entry of pending_proposals is an open proposal of an earlier run that answers the insights it lists (insight_ids). It is told to you because the evidence, its file or these instructions changed since. Nobody has approved it: that it exists says nothing for it, and there is no default outcome, for you or for a subagent. Read the evidence of the insight and the current setup, decide what you would propose today if there were no such entry, and only then compare the two:
+- You would do more for the problem: submit yours, naming the insight. It replaces the pending one, whatever its kind or target, so carry over what was good in it. An edit you can make now does more than a handoff for the same problem, and a handoff with `policy` does more than one that only asks for a rule or a decision.
+- You would propose the same, or only word it differently: skip the insight as pending_stands, and name in the detail what you would have proposed.
+- You would propose nothing (the problem is fixed, the setup states it now, another proposal covers it): skip the insight as withdraw_pending and say why in the detail. The pending proposal is then hidden from people.
 
 WHEN THE SETUP ALREADY STATES IT
 Compare when the guidance landed with the newest failure of the insight (its newest `day=` in the evidence). Dates come from git_log on the file and from `merged_proposals`; the checkout is shallow, so a commit older than its history is unknown.

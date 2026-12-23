@@ -2043,6 +2043,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "getrandom 0.3.4",
+ "indexmap",
  "nitpicker-agent",
  "nocturne-curator-agent",
  "nocturne_core",
@@ -2055,6 +2056,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "toml",
  "uuid",
 ]
 
@@ -2069,6 +2071,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

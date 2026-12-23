@@ -400,21 +400,25 @@ const HELD_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
 /// (`cause`): `path` is empty, and nobody deleted its file. Puts the file
 /// back, or puts `temporary` there when `aside` cannot be moved (a scanner
 /// holds it). A file that another program made at `path` meanwhile stays,
-/// and only that is [`Exchange::Gone`]. When nothing works for a moment,
-/// the error names `aside`, which keeps the file.
+/// and only that is [`Exchange::Gone`]: it can have less in it than the file
+/// of before, so `aside` stays too, and the log names it. When nothing works
+/// for a moment, the error names `aside`, which keeps the file.
 #[cfg(any(windows, test))]
 fn put_back(temporary: &Path, path: &Path, aside: &Path, cause: io::Error) -> io::Result<Exchange> {
     let is_taken = |error: &io::Error| error.kind() == io::ErrorKind::AlreadyExists;
     let mut tries = 0;
-    let end = loop {
+    loop {
         let held = match rename_to_empty(aside, path) {
             Ok(()) => return Ok(Exchange::Unable(cause)),
-            Err(error) if is_taken(&error) => break Exchange::Gone,
+            Err(error) if is_taken(&error) => break,
             Err(error) => error,
         };
         match rename_to_empty(temporary, path) {
-            Ok(()) => break Exchange::Done,
-            Err(error) if is_taken(&error) => break Exchange::Gone,
+            Ok(()) => {
+                remove_aside(aside);
+                return Ok(Exchange::Done);
+            }
+            Err(error) if is_taken(&error) => break,
             Err(_) => {}
         }
         tries += 1;
@@ -425,9 +429,13 @@ fn put_back(temporary: &Path, path: &Path, aside: &Path, cause: io::Error) -> io
             )));
         }
         std::thread::sleep(HELD_PAUSE);
-    };
-    remove_aside(aside);
-    Ok(end)
+    }
+    tracing::warn!(
+        file = %path.display(),
+        kept = %aside.display(),
+        "another program made a new file during the replace: the file from before is kept"
+    );
+    Ok(Exchange::Gone)
 }
 
 /// [`rename`] that fails with `AlreadyExists` when there is a file at `to`.
@@ -633,14 +641,15 @@ mod tests {
         assert!(matches!(end, Ok(Exchange::Done)), "{end:?}");
         assert_eq!(text(&path), "new");
 
-        // An editor saved the file meanwhile: it stays, and is read again.
+        // Another program made the file meanwhile: it stays, and so does the
+        // file of before, which can have more in it.
         fs::write(&path, "saved").expect("write");
         fs::write(&aside, "old").expect("write");
         fs::write(&temporary, "new").expect("write");
         let end = put_back(&temporary, &path, &aside, cause());
         assert!(matches!(end, Ok(Exchange::Gone)), "{end:?}");
         assert_eq!(text(&path), "saved");
-        assert!(!aside.exists());
+        assert_eq!(text(&aside), "old");
 
         // Neither can take the place (its folder is not there): an error
         // that says where the file is, and the file stays there.

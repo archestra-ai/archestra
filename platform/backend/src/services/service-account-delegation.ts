@@ -9,6 +9,7 @@ import ServiceAccountFederatedCredentialModel from "@/models/service-account-fed
 import UserModel from "@/models/user";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { ApiError } from "@/types";
+import type { A2AActor } from "@/types/a2a-actor";
 import type {
   DelegationPausedReason,
   DelegationScope,
@@ -23,8 +24,10 @@ import type {
  * A service account acting on behalf of a person (RFC 8693 delegation).
  *
  * When the account runs an allowed agent, the agent's tools that resolve
- * credentials at call time use the person's connections. Nothing else about
- * the account changes: it signs in, and is authorized, as itself.
+ * credentials at call time use the person's connections, and an Agent Runtime
+ * run that needs a person's own LLM account (a subscription or plan) uses the
+ * person's. Nothing else about the account changes: it signs in, and is
+ * authorized, as itself.
  *
  * The confused-deputy rules, all checked on every tool call:
  * - Only the person can approve it, in an interactive session of their own:
@@ -250,10 +253,10 @@ export async function revokeDelegation(params: {
 }
 
 /**
- * Whose connections a tool call of `agentId`, run by the service account,
+ * Whose connections a tool call or run of `agentId`, by the service account,
  * resolves: the person's when an active delegation covers that agent, else
  * null (the account's own, as without a delegation). Checked on every call,
- * so a revoked or paused delegation stops at the next tool call.
+ * so a revoked or paused delegation stops at the next one.
  */
 export async function resolveDelegatedUserId(params: {
   serviceAccountId: string;
@@ -282,9 +285,28 @@ export async function resolveDelegatedUserId(params: {
       agentId: params.agentId,
       onBehalfOfUserId: delegation.userId,
     },
-    "[delegation] Tool call resolves the person's connections",
+    "[delegation] Resolves the person's connections",
   );
   return delegation.userId;
+}
+
+/**
+ * Whose own LLM account (a subscription or plan) a run of `agentId` uses: the
+ * person who starts it, or for a service account the person an active
+ * delegation for that agent acts on behalf of. Null for any other actor, whose
+ * run has no person's account to use.
+ */
+export async function resolveRunAccountUserId(params: {
+  actor: Pick<A2AActor, "id" | "kind" | "organizationId">;
+  agentId: string;
+}): Promise<string | null> {
+  if (params.actor.kind === "user") return params.actor.id;
+  if (params.actor.kind !== "serviceAccount") return null;
+  return resolveDelegatedUserId({
+    serviceAccountId: params.actor.id,
+    agentId: params.agentId,
+    organizationId: params.actor.organizationId,
+  });
 }
 
 // === Internal helpers

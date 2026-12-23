@@ -40,9 +40,9 @@ describe("score", () => {
 
     expect(decisions.requests).toHaveLength(1);
     expect(state.scores?.[keyOf("fp-kept")]).toEqual(kept);
-    // Weight 2, expected level 3 of 4, worst flag 0.2.
+    // Expected level 3 of 4, worst flag 0.2.
     expect(state.scores?.[keyOf("fp-new")]?.review_score).toBeCloseTo(
-      0.5 * 0.75 * 0.8,
+      0.75 * 0.8,
     );
     expect(run.saved.at(-1)?.scores).toEqual(state.scores);
   });

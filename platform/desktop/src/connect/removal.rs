@@ -198,6 +198,11 @@ pub fn disconnect_with(
             taking_off,
         )?;
         drop(session);
+        // For good: the Claude subscription that Claude Desktop's setup
+        // kept for a connect again goes too.
+        if let Some(receipt) = &before {
+            super::desktop::secret::forget(&home, &id, &receipt.base_url);
+        }
         return Ok(finish(&home, &id, before, outcome, wait, signed_out));
     };
     // First, so that a run that dies in between loses nothing: beside a
@@ -247,6 +252,25 @@ pub fn forget_app(
     disconnect_with(engine, app, adopted, wait, None, taking_off)
 }
 
+/// Nothing that a setup kept for the deployment at `base_url` stays in the
+/// store of this computer: the sign-in to the deployment ends, its context
+/// goes, or the program is uninstalled. A connect of Claude Desktop that
+/// did not end can have kept the person's Claude subscription with no
+/// receipt and no remembered setup to name it, so this asks for neither.
+/// A Claude Desktop that is still connected to the deployment (its
+/// disconnect did not work) keeps what it reads: its helper would have
+/// nothing to print.
+pub fn forget_what_was_kept_for(home: &Path, base_url: &str) {
+    let origin = super::remote::origin_of(base_url);
+    let still_connected = receipt::load(home, super::desktop::CLIENT_ID)
+        .ok()
+        .flatten()
+        .is_some_and(|receipt| super::remote::origin_of(&receipt.base_url) == origin);
+    if !still_connected {
+        super::desktop::secret::forget(home, super::desktop::CLIENT_ID, base_url);
+    }
+}
+
 /// A context forgets a client for good: the setup that it remembers is
 /// revoked in Archestra, and its file goes. `None`: it remembered none.
 /// The app is not signed out: with its setup off this computer, the app
@@ -278,6 +302,20 @@ pub fn forget_remembered(
     };
     if let Err(error) = remembered::remove(home, context, client_id) {
         tracing::warn!(%error, "what a context remembers of a client could not be deleted");
+    }
+    // The Claude subscription that Claude Desktop's setup kept for a
+    // connect again goes with it, unless the client is connected to the
+    // same deployment now: a new setup took the place of the remembered
+    // one, and uses that sign-in.
+    let in_use = receipt::load(home, client_id)
+        .ok()
+        .flatten()
+        .is_some_and(|receipt| {
+            super::remote::origin_of(&receipt.base_url)
+                == super::remote::origin_of(&remembered.base_url)
+        });
+    if !in_use {
+        super::desktop::secret::forget(home, client_id, &remembered.base_url);
     }
     Some(revoke)
 }

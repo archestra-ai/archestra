@@ -7,7 +7,7 @@
 //! The caller then redeems its ticket (network, not here) and hands the
 //! plan to [`AppSession::connect`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -97,7 +97,8 @@ pub struct Rollback {
     pub not_put_back: Vec<String>,
     /// Changes that stay in place of what was there, each a sentence that
     /// says what stays (a marketplace whose earlier source could not be
-    /// registered again keeps the source of the run).
+    /// registered again keeps the source of the run; a new file that another
+    /// program made while the run changed the one from before).
     pub kept: Vec<String>,
 }
 
@@ -233,6 +234,9 @@ pub struct AppSession<'s, 'a> {
     app: AppSpec,
     lock: Option<AppLock>,
     recovered: Option<Recovery>,
+    /// The app that a setup closes ([`super::desktop::app`]) was closed by
+    /// this run, and opens again at its end.
+    closed: Cell<bool>,
 }
 
 impl<'a> Engine<'a> {
@@ -267,6 +271,7 @@ impl<'a> Engine<'a> {
             app,
             lock: Some(lock),
             recovered: None,
+            closed: Cell::new(false),
         };
         session.recovered = session.recover()?;
         // What an earlier version left of a setup from before receipts, and
@@ -324,12 +329,44 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> 
     }
 }
 
-/// No test stop: the `before_change` of undos.
-/// The step at `index`, when it is a command that failed with a warning: a
-/// command that failed so keeps no change of this run, so no entry of its
-/// slot has a state to put back.
-fn warned_at(plan: &Plan, index: usize, writer: &JournalWriter<'_>) -> Option<Warned> {
+/// The step at `index`, when its part needs a step by hand after it: a
+/// note that says so, or a command that failed with a warning. A command
+/// that failed so keeps no change of this run, so no entry of its slot has
+/// a state to put back. `going`: the entries of the setup of before that
+/// the run still takes out.
+fn warned_at(
+    plan: &Plan,
+    index: usize,
+    writer: &JournalWriter<'_>,
+    env: &Environment,
+    going: &[UndoEntry],
+) -> Option<Warned> {
     let step = plan.steps.get(index)?;
+    // A local server that Claude Desktop does not read in the mode that
+    // the person keeps it in.
+    if let Action::ClaudeDesktopLocalGateway(_) = &step.action {
+        return super::desktop::local_gateway::not_read(env, going).map(|text| Warned {
+            step: step.id.clone(),
+            part: step.part,
+            text,
+        });
+    }
+    // A note that leaves its part to the person: the part needs that step.
+    if let Action::Note(note) = &step.action {
+        return note.by_hand.then(|| Warned {
+            step: step.id.clone(),
+            part: step.part,
+            text: note.text.clone(),
+        });
+    }
+    // A marketplace that Claude Desktop does not take as it is served.
+    if let Action::ClaudeDesktopMarketplace(marketplace) = &step.action {
+        return super::desktop::marketplace::needs_https(marketplace).map(|text| Warned {
+            step: step.id.clone(),
+            part: step.part,
+            text,
+        });
+    }
     let Action::Command(command) = &step.action else {
         return None;
     };
@@ -373,6 +410,7 @@ pub fn part_statuses(plan: &Plan, warned: &[Warned]) -> Vec<PartStatus> {
         .collect()
 }
 
+/// No test stop: the `before_change` of undos.
 fn go_on() -> Result<(), StepError> {
     Ok(())
 }
@@ -384,6 +422,9 @@ struct RunCx<'r, 'a> {
     paths: Paths,
     command_env: CommandEnv,
     stats: Arc<LockStats>,
+    /// What the edits of the run could not put back at its name
+    /// ([`EditCx::set_aside`]).
+    set_aside: RefCell<Vec<String>>,
     /// What names the setup of the run, and where an earlier one is.
     earlier: Earlier,
 }
@@ -397,6 +438,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             paths,
             command_env,
             stats: Arc::default(),
+            set_aside: RefCell::default(),
             earlier: Earlier::default(),
         }
     }
@@ -407,6 +449,8 @@ impl<'r, 'a> RunCx<'r, 'a> {
             hooks: &self.engine.options.hooks,
             stats: &self.stats,
             progress: self.engine.progress,
+            set_aside: &self.set_aside,
+            journal: Some((self.engine.env.home(), &self.app.client_id)),
             before_change,
         }
     }
@@ -427,12 +471,16 @@ impl<'r, 'a> RunCx<'r, 'a> {
             old,
             again: &[],
             earlier: &self.earlier,
+            desktop: self.engine.options.desktop.services(),
+            cancel: &self.engine.options.cancel,
+            unattended: self.engine.options.unattended,
         }
     }
 
     fn undo_cx(&self) -> UndoCx<'_> {
         UndoCx {
             edit: self.edit_cx(&go_on),
+            env: self.engine.env,
             paths: &self.paths,
             runner: self.engine.runner,
             progress: self.engine.progress,
@@ -458,14 +506,17 @@ impl AppSession<'_, '_> {
     }
 
     /// The environment that the app's own folders are found in. The system
-    /// starts an app of the desktop (ChatGPT), not a shell: a `CODEX_HOME`
-    /// of the shell that runs this program is not the app's, which reads
-    /// Codex's own folder in the home folder.
+    /// starts an app of the desktop (ChatGPT, Claude Desktop), not a shell:
+    /// a `CODEX_HOME` or a `CLAUDE_CONFIG_DIR` of the shell that runs this
+    /// program is not the app's, which reads Codex's and Claude Code's own
+    /// folders in the home folder.
     fn env_of_the_app(&self) -> Environment {
         let env = self.engine.env.clone();
         match super::apps::find(&self.app.client_id) {
             // The same folder as [`super::apps::settings_folder`].
-            Some(app) if app.desktop.is_some() => env.without(CODEX_HOME),
+            Some(app) if app.desktop.is_some() => {
+                env.without(CODEX_HOME).without(CLAUDE_CONFIG_DIR)
+            }
             _ => env,
         }
     }
@@ -520,11 +571,31 @@ impl AppSession<'_, '_> {
             recovery.committed = true;
             return Ok(Some(recovery));
         }
+        // An app that reads its settings only at its start is closed while
+        // they are put back, as for a setup: the person may have opened it
+        // since the run that did not finish. One that stays open keeps the
+        // journal: the run of this session then says that the earlier
+        // changes wait, and the next run tries again. A run that stopped
+        // before it changed a file of the app closes nothing.
+        let befores = journal
+            .entries
+            .iter()
+            .filter_map(|entry| entry.before.as_ref());
+        if self.in_the_apps_settings(befores, &journal.paths)
+            && let Err(error) = self.close_app()
+        {
+            self.say(Line::Warn(format!(
+                "An earlier archestra run on {id} did not finish, and what it changed cannot be put back now: {error}."
+            )));
+            return Ok(None);
+        }
         self.say(Line::Info(format!(
             "An earlier archestra run on {id} did not finish. archestra puts back what it changed."
         )));
         let run = RunCx::new(self.engine, &self.app, journal.paths.clone());
         recovery.rollback = self.roll_back(&run, &mut journal);
+        // Open again now: this session may make no run of its own.
+        self.open_app();
         if journal.mode == JournalMode::Connect {
             recovery.revoke_token = journal.revoke_token.clone();
         }
@@ -591,10 +662,13 @@ impl AppSession<'_, '_> {
             journal.entries = remaining(&entries, &undone);
             let _ = journal.save(home);
         }
+        // The edit that found each said so already.
+        let mut kept = replayed.kept;
+        kept.append(&mut run.set_aside.borrow_mut());
         Rollback {
             left_alone: replayed.left_alone,
             not_put_back,
-            kept: replayed.kept,
+            kept,
         }
     }
 
@@ -620,11 +694,19 @@ impl AppSession<'_, '_> {
         quiet: bool,
     ) -> Result<(), StepError> {
         let stopped = Cell::new(false);
+        // The app is closed for a step that changes its own settings: for
+        // its allow rules in Claude Code's settings it stays open.
+        let in_settings = self.step_in_the_apps_settings(step);
         let before_change = || {
             if stopped.replace(true) {
                 return Ok(());
             }
-            self.checkpoint(index, StopAt::BeforeChange)
+            self.checkpoint(index, StopAt::BeforeChange)?;
+            if in_settings {
+                self.close_app()
+            } else {
+                Ok(())
+            }
         };
         let again = writer.slot(index).to_vec();
         let mut cx = run.step_cx(old, &before_change);
@@ -686,7 +768,7 @@ impl AppSession<'_, '_> {
                 .and_then(|()| self.checkpoint(index, StopAt::AfterChange))
                 .map_err(|error| (index, error))?;
             if let Some(part) = step.part {
-                if let Some(warned) = warned_at(plan, index, writer) {
+                if let Some(warned) = warned_at(plan, index, writer, self.engine.env, old) {
                     by_hand.push((part, warned.text));
                 }
                 if last_step_of(part) == Some(index) && shown(part) {
@@ -779,9 +861,128 @@ impl AppSession<'_, '_> {
         request: &ConnectRequest,
     ) -> Result<ConnectOutcome, ConnectError> {
         let sessions = self.sessions_watch();
-        let outcome = self.connect_run(plan, request)?;
+        // A plan that no one fitted to the parts that are off has none off.
+        let fitted;
+        let plan = if plan.has_open_steps() {
+            fitted = plan.without_parts(&[]);
+            &fitted
+        } else {
+            plan
+        };
+        let outcome = self.connect_run(plan, request);
+        self.open_app();
+        let outcome = outcome?;
         self.settle_sessions(sessions);
         Ok(outcome)
+    }
+
+    /// Where the app of the run is, for its quit and its start.
+    fn app_location<'l>(
+        &self,
+        home: &'l Path,
+        command_env: &'l CommandEnv,
+    ) -> super::desktop::Location<'l> {
+        super::desktop::Location { home, command_env }
+    }
+
+    /// Whether one of `entries` is a change of the settings that the app
+    /// reads only at its start: a file in one of Claude Desktop's own
+    /// folders. Its allow rules in Claude Code's settings and its
+    /// credential in the store are not: the app stays open for those.
+    fn in_the_apps_settings<'e>(
+        &self,
+        entries: impl IntoIterator<Item = &'e UndoEntry>,
+        paths: &Paths,
+    ) -> bool {
+        if self.app.client_id != super::desktop::CLIENT_ID {
+            return false;
+        }
+        let env = self.env_of_the_app();
+        let folders: Vec<std::path::PathBuf> =
+            [Base::ClaudeDesktopDir, Base::ClaudeDesktopStandardDir]
+                .into_iter()
+                .flat_map(|base| {
+                    [
+                        paths.get(base).map(Path::to_path_buf),
+                        Some(env.resolve(base)),
+                    ]
+                })
+                .flatten()
+                .collect();
+        entries.into_iter().any(|entry| {
+            entry
+                .files()
+                .iter()
+                .any(|file| folders.iter().any(|folder| file.starts_with(folder)))
+        })
+    }
+
+    /// [`Self::in_the_apps_settings`], for a step of a plan: it names a
+    /// file in one of Claude Desktop's own folders.
+    fn step_in_the_apps_settings(&self, step: &super::plan::Step) -> bool {
+        if self.app.client_id != super::desktop::CLIENT_ID {
+            return false;
+        }
+        // The profile step names no file: the list of profiles is its own.
+        let mut found = matches!(step.action, Action::ClaudeDesktopProfile(_));
+        step.action.visit_paths(&mut |path| {
+            found |= matches!(
+                path.base,
+                Base::ClaudeDesktopDir | Base::ClaudeDesktopStandardDir
+            );
+        });
+        found
+    }
+
+    /// Closes the app before the first change, when it is one that reads
+    /// its settings only at its start (Claude Desktop) and it runs. Once a
+    /// run: the app opens again at its end ([`Self::open_app`]).
+    fn close_app(&self) -> Result<(), StepError> {
+        if self.app.client_id != super::desktop::CLIENT_ID || self.closed.get() {
+            return Ok(());
+        }
+        let env = self.engine.env;
+        let command_env = command_env(env, &Paths::resolve([], env, None), &self.app.client_id);
+        let at = self.app_location(env.home(), &command_env);
+        let services = self.engine.options.desktop.services();
+        if !services.is_running(&at) {
+            return Ok(());
+        }
+        // A run that no person asked for closes no app: the person may
+        // have opened it since the tray icon looked.
+        if self.engine.options.unattended {
+            return Err(StepError::Failed(
+                "Claude Desktop is open, and no one asked for this run: its setup waits until Claude Desktop is closed. Nothing of Claude Desktop was changed".to_owned(),
+            ));
+        }
+        self.say(Line::Say(
+            "Closing Claude Desktop to change its settings".to_owned(),
+        ));
+        // Asked to quit: it opens again at the end of the run, also when it
+        // quit too late for this run to go on.
+        self.closed.set(true);
+        services.quit(&at).map_err(|reason| {
+            StepError::Failed(format!(
+                "{}. Nothing of Claude Desktop was changed",
+                reason.trim_end_matches('.')
+            ))
+        })
+    }
+
+    /// Opens the app again that this run closed.
+    fn open_app(&self) {
+        if !self.closed.replace(false) {
+            return;
+        }
+        let env = self.engine.env;
+        let command_env = command_env(env, &Paths::resolve([], env, None), &self.app.client_id);
+        let at = self.app_location(env.home(), &command_env);
+        self.say(Line::Say("Opening Claude Desktop again".to_owned()));
+        if let Err(reason) = self.engine.options.desktop.services().open(&at) {
+            self.say(Line::Warn(format!(
+                "Could not open Claude Desktop again ({reason}). Open it yourself."
+            )));
+        }
     }
 
     /// The settings file of Claude Code before a run, for the sessions
@@ -834,9 +1035,22 @@ impl AppSession<'_, '_> {
         }
         plan.check(&self.app, &request.base_url)?;
         let old_receipt = receipt::load(&home, &id)?;
-        let old_entries = old_receipt
+        // The entries of the setup of before: the receipt's, and what the
+        // run takes over of a setup that no receipt holds. A receipt can be
+        // there beside such a setup: its plan set nothing up in those
+        // places (it only said what its parts need), so the receipt has no
+        // entry for them, and the first plan that does takes them over.
+        let mut old_entries = old_receipt
             .as_ref()
-            .map_or_else(|| request.adopted.clone(), |old| old.undo.clone());
+            .map_or_else(Vec::new, |old| old.undo.clone());
+        let held: Vec<Target> = old_entries.iter().map(UndoEntry::target).collect();
+        old_entries.extend(
+            request
+                .adopted
+                .iter()
+                .filter(|entry| !held.contains(&entry.target()))
+                .cloned(),
+        );
         let (earlier, swept) = self.earlier_setup(plan, old_receipt.as_ref(), &old_entries);
         let wide;
         let plan = if swept.is_empty() {
@@ -852,7 +1066,7 @@ impl AppSession<'_, '_> {
                 .as_ref()
                 .and_then(|old| old.paths.get(Base::ClaudeConfigDir))
         {
-            let current = self.engine.env.resolve(Base::ClaudeConfigDir);
+            let current = self.env_of_the_app().resolve(Base::ClaudeConfigDir);
             if connected != current {
                 return Err(ConnectError::OtherConfigFolder {
                     connected: connected.to_path_buf(),
@@ -860,6 +1074,16 @@ impl AppSession<'_, '_> {
                 });
             }
         }
+        // The folders of the setup of before too: what the new plan no
+        // longer has there goes after the commit, under the lock of its
+        // folder (Claude Code's own for its settings), and a leftover that
+        // waits in the new receipt is found there by the next run.
+        let bases = bases.into_iter().chain(
+            old_receipt
+                .iter()
+                .flat_map(|old| old.paths.bases())
+                .collect::<Vec<_>>(),
+        );
         let paths = Paths::resolve(
             bases,
             &self.env_of_the_app(),
@@ -910,10 +1134,13 @@ impl AppSession<'_, '_> {
         let applied = self.apply(plan, &run, &old_entries, &mut writer, &swept);
         // A command that failed with a warning keeps no change of this run:
         // no entry of its slot has a state to put back.
-        let warned: Vec<Warned> = (0..plan.steps.len())
-            .filter_map(|index| warned_at(plan, index, &writer))
-            .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
-            .collect();
+        let warned_now = |writer: &JournalWriter<'_>, going: &[UndoEntry]| -> Vec<Warned> {
+            (0..plan.steps.len())
+                .filter_map(|index| warned_at(plan, index, writer, self.engine.env, going))
+                .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
+                .collect()
+        };
+        let mut warned = warned_now(&writer, &old_entries);
         let slots = writer.entries();
         // What the run took over of a part that is off goes with the
         // leftovers, once the new setup is in place.
@@ -964,6 +1191,7 @@ impl AppSession<'_, '_> {
                 })
                 .collect(),
             off: request.off.clone(),
+            origins: super::desktop::profile::origins_of(plan),
             // The command runs the sign-in after the commit, and records
             // how it ended.
             sign_in: plan.ending.sign_in.as_ref().map(|sign_in| SignInStatus {
@@ -1048,7 +1276,20 @@ impl AppSession<'_, '_> {
         // After the commit: take out what the new plan did not take over.
         let mut left_alone = Vec::new();
         let mut kept = Vec::new();
-        if !leftovers.is_empty() && !journal_gone {
+        // What goes changes the app's settings as a step does: an app that
+        // reads them only at its start is closed for it too. A plan whose
+        // steps are all in place closes nothing by itself.
+        let closed = if !journal_gone || !self.in_the_apps_settings(&leftovers, &receipt.paths) {
+            Ok(())
+        } else {
+            self.close_app()
+        };
+        if let Err(error) = &closed {
+            self.say(Line::Warn(format!(
+                "Could not remove what the earlier setup left: {error}. archestra tries again next time."
+            )));
+        }
+        if !leftovers.is_empty() && (!journal_gone || closed.is_err()) {
             kept.clone_from(&leftovers);
         } else if !leftovers.is_empty() {
             let cx = run.undo_cx();
@@ -1075,9 +1316,50 @@ impl AppSession<'_, '_> {
             left_alone = replayed.left_alone;
             kept = remaining_entries(&leftovers, &done);
             receipt.undo = kept.iter().chain(&entries).cloned().collect();
+            // What went can change what a part needs: with the profile of
+            // the setup of before gone, Claude Desktop can be back in a
+            // third-party mode of the person's own, where it does not read
+            // the local server that the plan wrote. The parts say what is
+            // so now, not what was so while the steps ran.
+            let now = warned_now(&writer, &kept);
+            let not_in = |others: &[Warned], one: &Warned| {
+                !others.iter().any(|other| other.step == one.step)
+            };
+            let late: Vec<&Warned> = now.iter().filter(|one| not_in(&warned, one)).collect();
+            for one in &late {
+                self.say(Line::Warn(one.text.clone()));
+                if let Some(part) = one.part {
+                    self.part_event(part, PartState::NeedsStep, Some(one.text.clone()));
+                }
+            }
+            // The other way round too: with the mode of the setup of before
+            // gone, Desktop reads the local server again.
+            let over: Vec<Part> = warned
+                .iter()
+                .filter(|one| not_in(&now, one))
+                .filter_map(|one| one.part)
+                .filter(|part| now.iter().all(|one| one.part != Some(*part)))
+                .collect();
+            for part in &over {
+                self.part_event(*part, PartState::Done, plan.detail_of(*part));
+            }
+            if !late.is_empty() || warned.len() != now.len() {
+                warned = now;
+                receipt.parts = part_statuses(plan, &warned)
+                    .into_iter()
+                    .filter(|status| {
+                        Part::from_name(&status.part).is_none_or(|part| !swept.contains(&part))
+                    })
+                    .collect();
+            }
             if let Err(error) = receipt.save(&home) {
                 self.say(Line::Warn(error.to_string()));
             }
+        }
+        if id == super::desktop::CLIENT_ID
+            && let Some(text) = super::desktop::profile::none_applied_now(&old_entries)
+        {
+            self.say(Line::Warn(text));
         }
         Ok(ConnectOutcome {
             receipt,
@@ -1113,7 +1395,52 @@ impl AppSession<'_, '_> {
         adopted: Option<Vec<UndoEntry>>,
     ) -> Result<DisconnectOutcome, DisconnectError> {
         let sessions = self.sessions_watch();
-        let outcome = self.take_out_run(parts, adopted)?;
+        // Nothing of the app changes while it runs: a disconnect has no
+        // network to wait for, so it closes the app first, where what it
+        // takes out is in the app's settings. A receipt that cannot be
+        // read closes nothing: the run says what is wrong with it.
+        let in_settings = match receipt::load(self.home(), &self.app.client_id) {
+            Ok(Some(receipt)) => self.in_the_apps_settings(
+                receipt.undo.iter().filter(|entry| {
+                    parts.is_none_or(|parts| entry.part.is_some_and(|part| parts.contains(&part)))
+                }),
+                &receipt.paths,
+            ),
+            Ok(None) => adopted.as_ref().is_some_and(|entries| {
+                self.in_the_apps_settings(entries, &Paths::resolve([], self.engine.env, None))
+            }),
+            Err(_) => false,
+        };
+        if in_settings && let Err(error) = self.close_app() {
+            self.open_app();
+            return Err(DisconnectError::Failed {
+                message: error.to_string(),
+                put_back: Rollback::default(),
+            });
+        }
+        let before = (self.app.client_id == super::desktop::CLIENT_ID)
+            .then(|| {
+                receipt::load(self.home(), &self.app.client_id)
+                    .ok()
+                    .flatten()
+            })
+            .flatten();
+        let outcome = self.take_out_run(parts, adopted);
+        self.open_app();
+        let outcome = outcome?;
+        if let Some(before) = &before
+            && let Some(text) = super::desktop::profile::none_applied_now(&before.undo)
+        {
+            self.say(Line::Warn(text));
+        }
+        // The setup is gone. One that an installer made is not this
+        // program's to take out, and the person hears that it stays.
+        if let Some(before) = before
+            && !receipt::receipt_path(self.home(), &self.app.client_id).exists()
+            && let Some(text) = super::desktop::profile::what_stays(self.engine.env, &before)
+        {
+            self.say(Line::Warn(text));
+        }
         self.settle_sessions(sessions);
         Ok(outcome)
     }
@@ -1131,8 +1458,26 @@ impl AppSession<'_, '_> {
                 not_put_back,
             });
         }
+        // The entries of the setup itself come first: how many they are.
+        let mut own = usize::MAX;
+        let goes = |entry: &UndoEntry| {
+            parts.is_none_or(|parts| entry.part.is_some_and(|part| parts.contains(&part)))
+        };
         let (receipt, from_file) = match (receipt::load(&home, &id)?, adopted) {
-            (Some(receipt), _) => (receipt, true),
+            (Some(mut receipt), _) => {
+                // What an installer wrote over the setup's profile goes when
+                // the profile does, whatever part it is of.
+                if id == super::desktop::CLIENT_ID
+                    && receipt.undo.iter().any(|entry| {
+                        matches!(entry.undo, undo::Undo::ClaudeDesktopProfile(_)) && goes(entry)
+                    })
+                {
+                    own = receipt.undo.len();
+                    let over = super::desktop::profile::over_the_setup(&receipt, None);
+                    receipt.undo.extend(over);
+                }
+                (receipt, true)
+            }
             (None, Some(entries)) if parts.is_none() && !entries.is_empty() => {
                 let all = [
                     Base::ArchestraDir,
@@ -1155,19 +1500,14 @@ impl AppSession<'_, '_> {
                     parts: Vec::new(),
                     sign_in: None,
                     off: Vec::new(),
+                    origins: Vec::new(),
                 };
                 (receipt, false)
             }
             _ => return Err(DisconnectError::NotConnected { app: id }),
         };
         let chosen: Vec<usize> = (0..receipt.undo.len())
-            .filter(|&index| {
-                parts.is_none_or(|parts| {
-                    receipt.undo[index]
-                        .part
-                        .is_some_and(|part| parts.contains(&part))
-                })
-            })
+            .filter(|&index| index >= own || goes(&receipt.undo[index]))
             .collect();
         let (commands, file_level): (Vec<usize>, Vec<usize>) = chosen
             .iter()
@@ -1425,9 +1765,16 @@ fn with_swept(plan: &Plan, swept: &[Part]) -> Plan {
             step.part
                 .is_none_or(|part| !aside.off.contains(&part) || swept.contains(&part))
         })
+        // Of a part that is off, only what takes its earlier setup out:
+        // no note, and no step that reaches outside the files for a part
+        // that the person does not use (the check of Claude Desktop's
+        // credential, which can open a sign-in in the browser).
         .filter(|step| {
             !(step.part.is_some_and(|part| swept.contains(&part))
-                && matches!(step.action, Action::Note(_)))
+                && matches!(
+                    step.action,
+                    Action::Note(_) | Action::ClaudeDesktopCredential(_)
+                ))
         })
         .map(|step| {
             let mut step = step.clone();
@@ -1588,7 +1935,7 @@ fn stays_connected(id: &str, put_back: &Rollback) -> String {
 /// A run that died between a write and its rename left a temporary file
 /// beside a file of its journal, its journal or its receipt.
 fn remove_dead_temporaries(home: &std::path::Path, client_id: &str, journal: &Journal) {
-    let mut folders: Vec<PathBuf> = journal
+    let files: Vec<PathBuf> = journal
         .entries
         .iter()
         .flat_map(|entry| [&entry.before, &entry.entry, &entry.settled])
@@ -1598,11 +1945,8 @@ fn remove_dead_temporaries(home: &std::path::Path, client_id: &str, journal: &Jo
             journal::journal_path(home, client_id),
             receipt::receipt_path(home, client_id),
         ])
-        .filter_map(|file| file.parent().map(std::path::Path::to_path_buf))
         .collect();
-    folders.sort();
-    folders.dedup();
-    files::remove_dead_temporaries(&folders);
+    files::remove_dead_temporaries(&files);
 }
 
 #[cfg(test)]

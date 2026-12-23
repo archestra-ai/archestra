@@ -2423,6 +2423,11 @@ mod operations_of_a_deployment;
 #[path = "connect_parts.rs"]
 mod parts_of_an_app;
 
+/// Claude Desktop: its Claude sign-in is kept across disconnects. The
+/// program finds the app itself, which is an app of macOS here.
+#[cfg(target_os = "macos")]
+#[path = "connect_desktop.rs"]
+mod claude_desktop;
 /// Puts a stand-in for the ChatGPT app on the test computer: the program
 /// counts the app itself, not a folder of data that a removed app left.
 #[cfg(target_os = "macos")]
@@ -2519,6 +2524,98 @@ fn a_connect_of_chatgpt_takes_the_place_of_the_setup_of_codex() {
         "{}",
         person.text()
     );
+}
+
+/// The shared skills of ChatGPT are in the plugin of its tools, so a setup
+/// with none is asked for: where they are off, and in a run that no person
+/// asked for where the setup of Codex, whose place it takes, has none. Such
+/// a run opens no page: the sign-in to the gateway is left for the person.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_connect_of_chatgpt_leaves_out_the_skills_that_are_off() {
+    use archestra_desktop::connect::plan::Part;
+
+    let codex_apps = || {
+        let codex = json!([{ "kind": "command", "name": "codex" }]);
+        let mut offered = manifest();
+        offered["startFields"] = json!(["exclude"]);
+        offered["apps"] = json!([
+            app("codex", "Codex", true, true, codex.clone()),
+            app("chatgpt", "ChatGPT", true, true, codex),
+        ]);
+        offered
+    };
+    // What is off before the connect of ChatGPT, whether a person asks for
+    // it, and what the deployment is asked to leave out.
+    for (off_in_codex, off_for_all, unattended, exclude) in [
+        (false, false, true, None),
+        (true, false, true, Some(json!(["skills"]))),
+        (true, false, false, None),
+        (false, true, false, Some(json!(["skills"]))),
+    ] {
+        let case = format!("codex: {off_in_codex}, all: {off_for_all}, alone: {unattended}");
+        let mock = MockDeployment::start();
+        mock.set_manifest(codex_apps());
+        let mut chatgpt = plan_json("chatgpt-all-macos.json", &mock.base_url);
+        chatgpt["setupId"] = json!(SECOND_SETUP);
+        chatgpt["revokeToken"] = json!(SECOND_TOKEN);
+        let computer = Computer::for_plan(
+            &Plan::from_value(chatgpt.clone()).expect("the fixture plan"),
+            false,
+        );
+        mock.set_plan("codex", plan_json("codex-all-macos.json", &mock.base_url));
+        mock.set_plan("chatgpt", chatgpt);
+        with_chatgpt_app(&computer);
+        let before = computer.tree();
+        let world = World {
+            mock,
+            computer,
+            before,
+        };
+        let home = world.computer.home();
+        let connect = |args: ConnectArgs| {
+            let mut person = Person::away();
+            let args = world.args(ConnectArgs { yes: true, ..args });
+            let exit = world.connect(args, &mut person, &Machine::default());
+            assert_eq!(exit, Exit::Done, "{case}: {}", person.text());
+        };
+        connect(ConnectArgs {
+            no_sign_in: true,
+            ..named("codex")
+        });
+        if off_in_codex {
+            let mut codex = receipt::load(&home, "codex")
+                .expect("a readable receipt")
+                .expect("a receipt");
+            codex.turn_off(&[Part::Skills]);
+            std::fs::write(
+                receipt::receipt_path(&home, "codex"),
+                serde_json::to_vec(&codex).expect("JSON"),
+            )
+            .expect("saved");
+        }
+        if off_for_all {
+            archestra_desktop::connect::choice::set(&home, Part::Skills, false).expect("chosen");
+        }
+        let calls_before = world.computer.calls().len();
+        connect(ConnectArgs {
+            unattended,
+            no_sign_in: !unattended,
+            ..named("chatgpt")
+        });
+
+        let starts = world.mock.starts();
+        let asked = &starts.last().expect("a start")["clients"][0];
+        assert_eq!(asked["clientId"], json!("chatgpt"), "{case}");
+        assert_eq!(asked.get("exclude"), exclude.as_ref(), "{case}");
+        let calls = format!("{:?}", &world.computer.calls()[calls_before..]);
+        assert!(!calls.contains("login"), "{case}: {calls}");
+        let receipt = receipt::load(&home, "chatgpt")
+            .expect("a readable receipt")
+            .expect("ChatGPT is set up");
+        let sign_in = receipt.sign_in.expect("the plan has a sign-in");
+        assert_eq!(sign_in.state, receipt::SIGN_IN_NEEDED, "{case}");
+    }
 }
 
 /// ChatGPT is found by its app, and its setup runs Codex. With no Codex on

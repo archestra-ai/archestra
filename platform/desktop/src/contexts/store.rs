@@ -680,6 +680,7 @@ mod tests {
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
+            origins: Vec::new(),
         };
         files::write_private(&path, receipt.to_text().as_bytes()).expect("receipt");
     }

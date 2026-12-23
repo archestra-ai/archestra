@@ -857,6 +857,8 @@ mod tests {
                     status: AppStatus::Connecting,
                     connected_here: false,
                     setup: None,
+                    shared: None,
+                    waits: None,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
                         state: "Working".to_owned(),
@@ -873,6 +875,8 @@ mod tests {
                     status: AppStatus::NotConnected,
                     connected_here: false,
                     setup: None,
+                    shared: None,
+                    waits: None,
                     run: Vec::new(),
                     part_run: None,
                     cancellable: true,

@@ -19,6 +19,7 @@
 //! file, read fresh, and only while it still holds what was found. No
 //! journal: a sweep that stops halfway leaves the rest for the next one.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -110,8 +111,11 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
             hooks: &engine.options.hooks,
             stats: &stats,
             progress: engine.progress,
+            set_aside: &RefCell::default(),
+            journal: None,
             before_change: &go_on,
         },
+        env: engine.env,
         paths: &paths,
         runner: engine.runner,
         progress: engine.progress,

@@ -2,7 +2,7 @@
 
 The `archestra` program on users' computers: one Rust binary that is the CLI, the tray app (`Archestra.app` on macOS) and the MCP bridge.
 
-- **Connect:** `archestra connect` sets up Claude Code, Codex and the ChatGPT desktop app for an Archestra deployment; `disconnect` undoes it.
+- **Connect:** `archestra connect` sets up Claude Code, Codex, the ChatGPT desktop app and Claude Desktop for an Archestra deployment; `disconnect` undoes it.
 - **Agent:** `archestra background`, started now and at each login. It updates the program and is the one process that asks Archestra; the tray icon reads what it found from its local API.
 - **MCP bridge:** lets agents in Archestra use MCP servers that only run on this computer. The agent runs it while it is on. The computer polls Archestra; Archestra never connects in.
 - **Tray:** status, hosts and clients, session upload.
@@ -16,6 +16,7 @@ User docs: [`docs/pages/reference/archestra-cli.md`](../../docs/pages/reference/
 | `src/main.rs`, `src/cli.rs` | Commands |
 | `src/contexts/` | Deployments the computer knows (`contexts.json`) |
 | `src/connect/` | `connect` / `disconnect` / `setup`: plans, steps, undo |
+| `src/connect/desktop/` | Claude Desktop: its profile, credential and gateway steps, the app's quit and start, and `archestra mcp-gateway` |
 | `src/agent/` | The agent (`archestra background`): its start by the OS now and at login, its lock, its watch of the current Archestra, and its local API for the tray icon |
 | `src/bridge/` | MCP bridge: one part that the agent runs while it is on |
 | `src/local_socket.rs` | The local channel between two processes of the user: the tray's hand-over and the agent's API |
@@ -40,7 +41,7 @@ cargo test --locked    # needs python3
 - `--features dev-commands` adds `archestra dev …` for tests. Release builds leave it off.
 - Windows x86_64: set `AWS_LC_SYS_PREBUILT_NASM=1` (or install NASM).
 - With Tilt, the `desktop-build` resource builds this checkout and serves it from the local Archestra (`ARCHESTRA_CLI_DIR`).
-- CI: `Desktop Checks` (macOS, Linux, Windows) runs on PRs that touch this folder and in the merge queue.
+- CI: `Desktop Checks` (macOS, Linux, Windows) lints PRs that change the program's inputs. Such a PR also runs the tests on Linux and Windows and the clean-image check (`tests/clean-image`), and cannot enter the merge queue until they pass. The queue repeats lint and the Linux tests; the macOS tests run nightly and for a release.
 
 ### Keychain access for macOS dev builds
 

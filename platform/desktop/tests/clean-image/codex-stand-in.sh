@@ -18,7 +18,9 @@
 # end, and removed with its lines, so the rest of the file stays as it was.
 # It accepts `plugin marketplace upgrade <name>` and changes nothing for it,
 # and `mcp logout <name>` (also after `-c mcp_oauth_credentials_store=file`),
-# as a Codex that keeps no sign-in for the server.
+# as a Codex that keeps no sign-in for the server. `debug models --bundled`
+# prints a model list whose one model calls its tools in code mode, as the
+# list Codex comes with does.
 # Any other arguments are an error (exit 2). It refuses to run (exit 3) while
 # a lock folder of `config.toml` exists. The check lists the names of the
 # marketplaces by URL in `<log file>.marketplaces.json`.
@@ -185,6 +187,8 @@ elif [ $# -eq 3 ] && [ "$1 $2" = "mcp logout" ]; then
   echo "No OAuth credentials stored for '$3'."
 elif [ $# -eq 5 ] && [ "$1 $2 $3 $4" = "-c mcp_oauth_credentials_store=file mcp logout" ]; then
   echo "No OAuth credentials stored for '$5'."
+elif [ $# -eq 3 ] && [ "$*" = "debug models --bundled" ]; then
+  echo '{"models": [{"slug": "gpt-stub", "tool_mode": "code_mode_only", "supports_search_tool": true}]}'
 else
   fail 2 "codex-stand-in.sh does not know: $*"
 fi

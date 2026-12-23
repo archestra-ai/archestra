@@ -1024,6 +1024,7 @@ mod tests {
                 parts: Vec::new(),
                 sign_in: None,
                 off: Vec::new(),
+                origins: Vec::new(),
             }
             .save(home)
             .expect("receipt");
@@ -1118,14 +1119,15 @@ mod tests {
         .expect("config");
         assert!(git.helper_after(ADDRESS));
         // A helper in a file that the config includes, and one under a
-        // pattern with a wildcard.
+        // pattern with a wildcard. In git's config a backslash starts an
+        // escape, so a Windows path has slashes there.
         let included = home.dir.path().join("included");
         std::fs::write(&included, "[credential]\n\thelper = store\n").expect("included");
         std::fs::write(
             home.config(),
             format!(
                 "[credential \"{ADDRESS}\"]\n\thelper = \n[include]\n\tpath = {}\n",
-                included.display()
+                included.display().to_string().replace('\\', "/")
             ),
         )
         .expect("config");

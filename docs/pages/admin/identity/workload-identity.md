@@ -234,7 +234,7 @@ To send grants from Archestra's own agents to another authorization server, see 
 
 A service account cannot use personal MCP connections. To run an agent on a schedule with someone's own connections, such as their Slack or calendar, set the account to act on their behalf for that agent. They then approve it under **Account → Acting on your behalf**.
 
-Once approved, the account's runs of those agents use that person's connections. The account still signs in and is authorized as itself, and its other agents keep its own connections.
+Once approved, the account's runs of those agents use that person's connections. An agent that runs on a personal subscription, such as ChatGPT or SuperGrok, runs on that person's own. A personal Claude subscription is not lent: such an agent needs a run by a signed-in person. The account still signs in and is authorized as itself, and its other agents keep its own connections.
 
 To run such an agent on a schedule, create the schedule to run as the account (see [Scheduled Tasks](/docs/chat/projects#scheduled-tasks)). The person sees it with the agents and sign-ins they approve.
 
@@ -246,7 +246,7 @@ Only that person can approve it, signed in as themselves: not with an API key, n
 - the account has an API key;
 - they lose access to an agent or leave the organization.
 
-Revoking takes effect at the next tool call. Approvals and revocations are recorded in the **Audit** events in [Logs](/docs/insights/logs).
+Revoking takes effect at the next tool call or model request. Approvals and revocations are recorded in the **Audit** events in [Logs](/docs/insights/logs).
 
 ## What Gets Checked
 

@@ -149,6 +149,7 @@ fn remove(home: &Path, name: &str, host: &mut Host<'_>) -> Result<Exit, ContextE
                 crate::connect::removal::RevokeWait::COMMAND,
             );
         }
+        crate::connect::removal::forget_what_was_kept_for(home, &context.base_url);
     }
     let runtime = runtime()?;
     let removed = runtime.block_on(super::remove(home, name))?;

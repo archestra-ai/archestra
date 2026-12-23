@@ -5036,7 +5036,7 @@ describe("the review scores", () => {
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
     const [proposal] = await db.select().from(schema.nocturneProposalsTable);
-    const { weight, decision_score: score } = NocturneProposalBodySchema.parse(
+    const { decision_score: score } = NocturneProposalBodySchema.parse(
       proposal.body,
     );
     // Expected level 3 of 4, and its worst flag 0.2.
@@ -5053,7 +5053,7 @@ describe("the review scores", () => {
       },
       cost: { inputTokens: 100, outputTokens: 0 },
     });
-    expect(score?.review_score).toBeCloseTo(weight * 0.75 * 0.8, 10);
+    expect(score?.review_score).toBeCloseTo(0.75 * 0.8, 10);
     const scored = decisions.requests.filter(({ body }) =>
       questionsOf(body).includes("actionable_quality"),
     );
@@ -5125,6 +5125,7 @@ async function serveDecisions(
       return decisionReply({
         friction: { type: "noul", noul: 0.9 },
         chore: { type: "noul", noul: 0.1 },
+        setup: { type: "noul", noul: 0 },
         sensitive: { type: "noul", noul: 0.01 },
       });
     }

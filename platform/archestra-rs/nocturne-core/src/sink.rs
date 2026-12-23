@@ -1219,8 +1219,13 @@ fn limits_of(
     }
 }
 
+/// A description that says when to use the skill takes about this many tokens. A new skill pays
+/// for as many whatever it writes: a shorter one would save load and never be picked.
+const DESCRIBED_TOKENS: u32 = 40;
+
 /// The load a skill change adds beside its `SKILL.md`'s body: its frontmatter, which joins the
-/// index every session loads, at the full price, and a new skill's references, at theirs.
+/// index every session loads, at the full price, and a new skill's references at its body's.
+/// They come with the skill, so text moved there from the body is still what the skill says.
 fn skill_surcharge(draft: &ProposalDraft, fresh: &Resolved, ctx: &BatchContext) -> f64 {
     let (TargetRole::NewSkill | TargetRole::ExistingSkill, Some(load)) =
         (fresh.role, load_at(fresh, ctx))
@@ -1231,17 +1236,21 @@ fn skill_surcharge(draft: &ProposalDraft, fresh: &Resolved, ctx: &BatchContext) 
     // Edits that do not apply are the fit's to refuse.
     let after = apply(base, &draft.edits).map_or_else(|_| base.to_owned(), |a| a.text);
     let tokens = |text: &str| estimate_tokens(frontmatter(text));
-    let described = f64::from(tokens(&after).saturating_sub(tokens(base)));
-    let detail = match load {
-        ContextLoad::Skill(runs) => ctx.weight.price(ContextLoad::Reference(runs)),
-        ContextLoad::Always | ContextLoad::Folder(_) | ContextLoad::Reference(_) => 0.0,
+    let price = ctx.weight.price(load);
+    let written = tokens(&after);
+    let described = match fresh.role {
+        // What is missing to the floor is no part of the body: it is paid in full here.
+        TargetRole::NewSkill => {
+            (1.0 - price) * f64::from(written) + f64::from(DESCRIBED_TOKENS.saturating_sub(written))
+        }
+        _ => (1.0 - price) * f64::from(written.saturating_sub(tokens(base))),
     };
     let references: u32 = draft
         .references
         .iter()
         .map(|r| estimate_tokens(&r.text))
         .fold(0, u32::saturating_add);
-    (1.0 - ctx.weight.price(load)) * described + detail * f64::from(references)
+    described + price * f64::from(references)
 }
 
 /// What stands between the `---` lines a skill file opens with; empty when it opens otherwise.
@@ -1700,7 +1709,7 @@ pub fn submit(
     if fresh.destination != resolved.destination || fresh.base != resolved.base {
         return Err(Rejected::ResolutionMismatch);
     }
-    let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
+    let insight_ids = check_insights(draft, &fresh.scope, Some(fresh.role), ctx, floor)?;
     if !fresh.role.admits(draft.change) {
         return Err(Rejected::KindTargetMismatch {
             kind: draft.change,
@@ -2055,6 +2064,7 @@ fn fit_file(
 fn check_insights(
     draft: &ProposalDraft,
     scope: &ScopeKey,
+    role: Option<TargetRole>,
     ctx: &BatchContext,
     floor: TeamFloor,
 ) -> Result<Vec<InsightId>, Rejected> {
@@ -2103,6 +2113,12 @@ fn check_insights(
         (ChangeKind::Rule, count) if count > 1 => {
             return Err(Rejected::RuleOfSeveralInsights { count });
         }
+        // Detail of a team's recurring chore may join a skill they have, as it may open a new one:
+        // refused here, it could only become one more skill in the index.
+        (ChangeKind::SkillEdit, _)
+            if role == Some(TargetRole::SkillReference)
+                && !matches!(scope, ScopeKey::Personal { .. })
+                && recurring_insight(draft, ctx) => {}
         (ChangeKind::Rule | ChangeKind::SkillEdit, _) if !problem_cited() => {
             return Err(Rejected::NoProblemCited);
         }
@@ -3449,7 +3465,12 @@ mod tests {
             ..new.clone()
         };
         let budget = routed.budget_tokens.unwrap().0 as usize;
-        assert!(route(&full_ref(4 * budget), &mut SinkLedger::default(), &ctx).is_ok());
+        assert!(route(&full_ref(budget / 2), &mut SinkLedger::default(), &ctx).is_ok());
+        // One of the whole budget may be written, but is more load than the proposal may add.
+        assert!(matches!(
+            route(&full_ref(4 * budget), &mut SinkLedger::default(), &ctx),
+            Err(Rejected::Fit { .. })
+        ));
         assert!(matches!(
             route(&full_ref(4 * budget + 1), &mut SinkLedger::default(), &ctx),
             Err(Rejected::FitReference { .. })
@@ -4972,8 +4993,43 @@ mod tests {
             };
             (0..1_000).step_by(10).take_while(fits).last().unwrap()
         };
-        // 40 more tokens of description cost the body well over 40 of its own.
-        assert!(longest(20) > longest(60) + 120);
+        // Past the floor, 40 more tokens of description cost the body well over 40 of its own.
+        assert!(longest(40) > longest(80) + 120);
+        // Under it a shorter one saves no more than the few tokens it takes from the body.
+        assert!(longest(10).abs_diff(longest(40)) <= 40);
+    }
+
+    #[test]
+    fn moving_a_new_skills_body_into_a_reference_saves_little() {
+        let ctx = ctx();
+        let fits = |body: usize, reference: usize| {
+            let mut d = team_skill(&format!(
+                "---\n{}\n---\nRun `pnpm enqueue`.\n{}",
+                "d".repeat(160),
+                "b".repeat(body * 4)
+            ));
+            d.references = (reference > 0)
+                .then(|| SkillReference {
+                    file: "detail.md".into(),
+                    text: "r".repeat(reference * 4),
+                })
+                .into_iter()
+                .collect();
+            route(&d, &mut SinkLedger::default(), &ctx).is_ok()
+        };
+        let most = |fits: &dyn Fn(usize) -> bool| {
+            (10..2_000)
+                .step_by(10)
+                .take_while(|n| fits(*n))
+                .last()
+                .unwrap()
+        };
+        let (inline, moved) = (most(&|n| fits(n, 0)), most(&|n| fits(0, n)));
+        // A long body also presses on its own growth, which a reference does not.
+        assert!(
+            moved >= inline && 2 * moved <= 3 * inline,
+            "{moved} moved, {inline} inline"
+        );
     }
 
     fn setup_ctx() -> BatchContext {
@@ -5669,6 +5725,26 @@ mod tests {
         );
         let team = team_skill("# Queue\n\nRun `pnpm enqueue`.\n");
         assert!(route(&team, &mut SinkLedger::default(), &chores).is_ok());
+        // Theirs may also extend a reference of a skill they have, but not its SKILL.md.
+        let extend = |path: &str| ProposalDraft {
+            change: ChangeKind::SkillEdit,
+            target: repo_file(path),
+            ..team.clone()
+        };
+        let go = |d: &ProposalDraft, ctx: &BatchContext| {
+            route(d, &mut SinkLedger::default(), ctx).map(|_| ())
+        };
+        assert_eq!(go(&extend(REFERENCE), &chores), Ok(()));
+        assert_eq!(go(&extend(SKILL), &chores), Err(Rejected::NoProblemCited));
+        // One seen on fewer days still needs a failure.
+        let first = chores.citations[&key("a1")].day;
+        for place in chores.citations.values_mut() {
+            place.day = first;
+        }
+        assert_eq!(
+            go(&extend(REFERENCE), &chores),
+            Err(Rejected::NoProblemCited)
+        );
     }
 
     #[test]

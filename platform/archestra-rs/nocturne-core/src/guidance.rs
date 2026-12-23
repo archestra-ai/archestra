@@ -1,6 +1,6 @@
 //! How often the sessions of a repository loaded each of its rule files and skills, over the
-//! whole window and among the sessions where something went wrong. It prices a nested rule file,
-//! and tells the Curator where to look for text nobody needs. A count, not a verdict: a rule may
+//! whole window and among the sessions where something went wrong, and which sections of the rule
+//! files their work had use for. It prices a nested rule file, and tells the Curator where to look for text nobody needs. A count, not a verdict: a rule may
 //! be the reason nothing went wrong.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +13,7 @@ use crate::checkout::CheckoutIndex;
 use crate::corpus::SkillKey;
 use crate::evidence::EvidenceFile;
 use crate::plan::CorpusPiece;
+use crate::rules::SectionId;
 use crate::sink::RepoPath;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -45,6 +46,8 @@ pub struct RuleLoads {
 struct Seen<'a> {
     /// Its folders, each between slashes.
     folders: Vec<String>,
+    /// The folders of the rule files its session shows, each between slashes.
+    rules: Vec<String>,
     skills: BTreeSet<SkillKey>,
     blamed: BTreeSet<SkillKey>,
     piece: &'a CorpusPiece,
@@ -78,7 +81,7 @@ pub fn guidance(request: &GuidanceRequest) -> Guidance {
             (true, None) => count(&seen, |_| true, |_| false),
             (true, Some(folder)) => {
                 let under = format!("/{}/", folder.as_str());
-                let count = count(&seen, |s| s.under(&under), |_| false);
+                let count = count(&seen, |s| s.loaded(&under), |_| false);
                 rules.loaded.insert(path.clone(), count.loaded);
                 count
             }
@@ -102,7 +105,7 @@ pub fn guidance(request: &GuidanceRequest) -> Guidance {
     let troubled = seen.iter().filter(|s| s.piece.problems > 0).count();
     let mut card = format!(
         "# Guidance files of the repository, by tokens x sessions that loaded them\n\n\
-         Counted from tool calls over {} session pieces, {troubled} of them with a problem. A nested rule file counts as loaded when the piece worked under its folder.\n\n\
+         Counted from tool calls over {} session pieces, {troubled} of them with a problem. A nested rule file counts as loaded when the session has its text, or, where the harness does not write that down, when the piece worked under its folder.\n\n\
          | file | tokens | loaded | loaded in pieces with a problem | pieces with a problem blamed on it |\n|---|---|---|---|---|\n",
         seen.len(),
     );
@@ -119,12 +122,57 @@ pub fn guidance(request: &GuidanceRequest) -> Guidance {
             n.troubled
         );
     }
+    card += &section_table(&seen, &request.index);
     let file = EvidenceFile {
         path: "GUIDANCE.md".into(),
         lines: card.lines().count(),
         text: card,
     };
     Guidance { rules, file }
+}
+
+/// Each section of the rule files as they are now, by the tokens it took from sessions that had
+/// no use for it. Only sessions that had this very text and that the Miner was asked about count.
+fn section_table(seen: &[Seen<'_>], index: &CheckoutIndex) -> String {
+    let asked: Vec<(BTreeSet<&SectionId>, BTreeSet<&SectionId>)> = (seen.iter())
+        .filter_map(|s| {
+            let loads = s.piece.loads.as_ref()?;
+            let used = loads.used.as_ref()?;
+            Some((loads.sections.iter().collect(), used.iter().collect()))
+        })
+        .collect();
+    let mut rows: Vec<_> = (index.sections.iter())
+        .flat_map(|(path, sections)| sections.iter().map(move |s| (path, s)))
+        .filter_map(|(path, s)| {
+            let had = asked.iter().filter(|(loaded, _)| loaded.contains(&s.id));
+            let (loaded, used) = had.fold((0u64, 0u64), |(loaded, used), (_, u)| {
+                (loaded + 1, used + u64::from(u.contains(&s.id)))
+            });
+            (loaded > 0).then_some((path, s, loaded, used))
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    rows.sort_by_key(|(path, s, loaded, used)| {
+        let idle = u64::from(s.tokens) * (loaded - used);
+        (std::cmp::Reverse(idle), (*path).clone())
+    });
+    let mut out = String::from(
+        "\n# Sections of the rule files, by tokens x sessions that had no use for them\n\n\
+         A model read each session and named the sections its work had use for. Counted over the sessions that had the section as it is now.\n\n\
+         | file | section | tokens | loaded | had use for it |\n|---|---|---|---|---|\n",
+    );
+    for (path, s, loaded, used) in rows {
+        let opens = s.opens.replace('|', "/");
+        let _ = writeln!(
+            out,
+            "| {} | {opens} | {} | {loaded} | {used} |",
+            path.as_str(),
+            s.tokens
+        );
+    }
+    out
 }
 
 fn count(
@@ -151,10 +199,21 @@ impl<'a> Seen<'a> {
             folders: (loads.folders.iter())
                 .map(|folder| format!("/{folder}/"))
                 .collect(),
+            rules: (loads.rules.iter())
+                .map(|folder| format!("/{folder}/"))
+                .collect(),
             skills,
             blamed: keys(&piece.blamed),
             piece,
         })
+    }
+
+    /// Whether it had the rule file of `folder`.
+    fn loaded(&self, folder: &str) -> bool {
+        match self.rules.is_empty() {
+            true => self.under(folder),
+            false => self.rules.iter().any(|f| f.ends_with(folder)),
+        }
     }
 
     /// The clone's own place is not known, so a folder of the repository is looked for anywhere
@@ -180,7 +239,7 @@ mod tests {
             "userId": "alice", "pieceKey": key, "day": "2026-12-10",
             "canonicalRepo": "github.com/acme/app", "skipped": false, "friction": 0,
             "skills": [], "problems": 0, "blamed": [],
-            "loads": PieceLoads { skills: own(skills), folders: own(folders) },
+            "loads": PieceLoads { skills: own(skills), folders: own(folders), ..PieceLoads::default() },
         }))
         .unwrap()
     }
@@ -217,6 +276,43 @@ mod tests {
         assert_eq!(found.rules.pieces, 4);
         let web = RepoPath::parse("web/AGENTS.md").unwrap();
         assert_eq!(found.rules.loaded, BTreeMap::from([(web, 3)]));
+    }
+
+    #[test]
+    fn a_session_that_shows_its_rule_files_loaded_those_and_no_other() {
+        // It worked in `web/` and never got the rules there.
+        let mut blind = piece("a", &["~/app/web"], &[]);
+        blind.loads.as_mut().unwrap().rules = vec!["~/app".into()];
+        let mut had = piece("b", &["~/app"], &[]);
+        had.loads.as_mut().unwrap().rules = vec!["~/app".into(), "~/app/web".into()];
+        let found = guidance(&request(vec![blind, had]));
+        let web = RepoPath::parse("web/AGENTS.md").unwrap();
+        assert_eq!(found.rules.loaded, BTreeMap::from([(web, 1)]));
+    }
+
+    #[test]
+    fn a_section_is_counted_over_the_sessions_that_had_it_as_it_is_and_were_read() {
+        let mut request = request(Vec::new());
+        let now =
+            crate::rules::sections("## Billing\nNever round an amount before the last step.\n");
+        let id = now[0].id.clone();
+        let path = RepoPath::parse("web/AGENTS.md").unwrap();
+        request.index.sections = BTreeMap::from([(path, now)]);
+        let with = |key: &str, section: &SectionId, used: Option<Vec<SectionId>>| {
+            let mut p = piece(key, &["~/app/web"], &[]);
+            let loads = p.loads.as_mut().unwrap();
+            (loads.sections, loads.used) = (vec![section.clone()], used);
+            p
+        };
+        request.corpus = vec![
+            with("a", &id, Some(vec![id.clone()])),
+            with("b", &id, Some(Vec::new())),
+            with("not-read", &id, None),
+            with("older-text", &SectionId("0ld".into()), Some(Vec::new())),
+        ];
+        let card = guidance(&request).file.text;
+        let row = card.lines().find(|l| l.contains("## Billing")).unwrap();
+        assert!(row.ends_with("| 2 | 1 |"), "{row}");
     }
 
     #[test]

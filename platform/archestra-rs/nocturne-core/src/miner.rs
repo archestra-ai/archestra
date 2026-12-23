@@ -11,7 +11,9 @@ use crate::hash::fields_hash;
 use crate::prompts::{MINER, Prompt};
 use crate::render::render_events;
 use crate::repo::canonical_repo;
-use crate::session::{Event, Role, Session};
+use crate::risk::{Risk, RiskKind};
+use crate::rules::{SectionId, outline};
+use crate::session::{Event, Role, Session, add_skills};
 use crate::sink::ContentHash;
 use crate::text::{clip, head, json_object, objects, or_none, python_json, text_of, truthy};
 use crate::{MINER_VERSION, NocturneError, Thresholds};
@@ -145,6 +147,10 @@ pub struct Problem {
     pub quote: String,
     pub skill: String,
     pub needed: String,
+    /// Set on a flow a policy on tool calls should have checked (`risk.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub risk: Option<RiskKind>,
     /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
     /// record the host builds (evidence, stored rows) leaves it out.
     #[serde(default)]
@@ -189,6 +195,11 @@ fn content_hash(fields: &[&str]) -> ContentHash {
 pub struct Record {
     pub tasks: Vec<Task>,
     pub problems: Vec<Problem>,
+    /// The sections of the loaded rule files the work had use for, as the Miner names them; none
+    /// when it was not asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub used: Option<Vec<SectionId>>,
     /// The numbers of the next new ids, `t<task>` and `p<problem>`: an id is never given twice
     /// in one session, also when the model drops an entry. Only the Miner reads it: a record
     /// the host builds (evidence, stored rows) leaves it out.
@@ -341,7 +352,7 @@ pub fn miner_prompt(session: &Session, part: Part, prev: Option<&Record>) -> Pro
         MINER,
         format!(
             "SESSION (since the last review):\n{}\n\nRECORD FROM THE LAST REVIEW:\n{record}\n",
-            render(session, &events, &ran, done)
+            render(session, &events, &ran, done, part.to)
         ),
     )
 }
@@ -481,8 +492,11 @@ fn parse_miner_answer(
             task
         })
         .collect();
-    let known: HashSet<&str> = prev.problems.iter().map(|x| x.id.as_str()).collect();
-    let problems = rows(&d, "problems", "what", &known)
+    // The Miner does not get to rewrite a recorded risk: what flowed does not change later.
+    let (risks, said): (Vec<&Problem>, Vec<&Problem>) =
+        prev.problems.iter().partition(|p| p.risk.is_some());
+    let known: HashSet<&str> = said.iter().map(|x| x.id.as_str()).collect();
+    let mut problems: Vec<Problem> = rows(&d, "problems", "what", &known)
         .map(|(id, x)| {
             let kept = id
                 .as_ref()
@@ -494,15 +508,35 @@ fn parse_miner_answer(
                 quote: text_of(x.get("quote")),
                 skill: text_of(x.get("skill")),
                 needed: text_of(x.get("needed")),
+                risk: None,
                 content_hash: ContentHash::default(),
             };
             problem.content_hash = problem.hash();
             problem
         })
         .collect();
+    problems.extend(risks.into_iter().cloned());
+    for x in objects(d.get("risks")) {
+        let Some(risk) = Risk::read(x) else { continue };
+        let mut problem = risk.into_problem();
+        problem.content_hash = problem.hash();
+        if !(problems.iter()).any(|p| p.content_hash == problem.content_hash) {
+            problem.id = new_id('p', &mut next.problem);
+            problem.prompts = prompts_of(labels, x, None);
+            problems.push(problem);
+        }
+    }
+    let mut used: BTreeSet<SectionId> = prev.used.iter().flatten().cloned().collect();
+    let ids = d
+        .get("used")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    used.extend(ids.filter_map(|id| Some(SectionId(id.as_str()?.trim().to_owned()))));
     Ok(MinerOutcome::Record(Record {
         tasks,
         problems,
+        used: Some(used.into_iter().collect()),
         next_ids: next,
     }))
 }
@@ -607,6 +641,8 @@ impl Record {
 struct RecordView<'a> {
     tasks: Vec<TaskView<'a>>,
     problems: Vec<ProblemView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    risks: Vec<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -642,6 +678,7 @@ impl<'a> RecordView<'a> {
             problems: r
                 .problems
                 .iter()
+                .filter(|p| p.risk.is_none())
                 .map(|p| ProblemView {
                     id: &p.id,
                     what: &p.what,
@@ -649,6 +686,10 @@ impl<'a> RecordView<'a> {
                     skill: &p.skill,
                     needed: &p.needed,
                 })
+                .collect(),
+            risks: (r.problems.iter())
+                .filter(|p| p.risk.is_some())
+                .map(|p| p.what.as_str())
                 .collect(),
         }
     }
@@ -680,13 +721,10 @@ fn new_id(letter: char, next: &mut u32) -> String {
 /// The events of `part`, the skills that ran up to its end, and the prompts before it.
 fn events_of(t: &Session, part: Part) -> (Vec<&Event>, Vec<String>, usize) {
     let to = part.to.min(t.events.len());
-    let (mut done, mut out, mut ran) = (0, Vec::new(), Vec::<String>::new());
+    let (mut done, mut out) = (0, Vec::new());
+    let mut ran = t.ran_before.clone();
+    add_skills(&mut ran, &t.events[..to]);
     for (k, e) in t.events[..to].iter().enumerate() {
-        if let Some(name) = e.skill()
-            && !ran.iter().any(|r| r == name)
-        {
-            ran.push(name.to_owned());
-        }
         match k < part.from {
             true => done += usize::from(e.role == Role::User),
             false => out.push(e),
@@ -736,16 +774,32 @@ fn bump<K: PartialEq>(counts: &mut Vec<(K, usize)>, key: K) {
 }
 
 /// The part as text for the model, whole.
-fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String {
+fn render(t: &Session, events: &[&Event], ran: &[String], done: usize, to: usize) -> String {
     let mut s = format!("Session: {}\nProject: {}\n", t.id, t.cwd);
     if !t.title.is_empty() {
         s += &format!("Title: {}\n", t.title);
     }
     s += &format!(
-        "Date: {}\n\nSKILLS THAT RAN: {}\n\n",
+        "Date: {}\n\nSKILLS THAT RAN: {}\n",
         head(t.start.as_deref().unwrap_or_default(), 10),
         or_none(ran.join(", "), "none")
     );
+    // What a skill that ran is for; of the others the name alone, there are many.
+    let (told, rest): (Vec<_>, Vec<_>) =
+        (t.skills_listed.iter()).partition(|s| ran.contains(&s.name));
+    for skill in told {
+        s += &format!("- {}: {}\n", skill.name, skill.description);
+    }
+    let names: Vec<&str> = rest.iter().map(|s| s.name.as_str()).collect();
+    if !names.is_empty() {
+        s += &format!("\nOTHER SKILLS AVAILABLE: {}\n", names.join(", "));
+    }
+    let loaded = t.rules.partition_point(|file| file.at <= to);
+    let outline = outline(&t.rules[..loaded]);
+    if !outline.is_empty() {
+        s += &format!("\nRULE FILES LOADED:\n{outline}");
+    }
+    s.push('\n');
     s += &metrics(events);
     if done > 0 {
         s += &format!("[... the first {done} prompts were reviewed before ...]\n");
@@ -1282,6 +1336,57 @@ mod tests {
             PromptLabels::of(&piece, part),
             PromptLabels { from: 7, to: 9 }
         );
+    }
+
+    #[test]
+    fn a_risk_is_kept_as_a_problem_and_a_later_review_only_adds_to_the_risks() {
+        let risk = |what: &str, readers: &str| {
+            serde_json::json!({
+                "kind": "audience", "what": what,
+                "source": {"tool": "Read", "audience": "self", "trust": "trusted"},
+                "sink": {"tool": "send_email", "call": "", "readers": readers},
+            })
+        };
+        let review = |answer: Value, prev: Option<&Record>| match parse_miner_answer(
+            &answer.to_string(),
+            prev,
+            NextIds::default(),
+            ANY,
+        ) {
+            Ok(MinerOutcome::Record(record)) => record,
+            other => panic!("{other:?}"),
+        };
+        let first = review(
+            serde_json::json!({
+                "problems": [{"id": "", "what": "the build failed"}],
+                "risks": [risk("a key was mailed", "public"), risk("a note to self", "self")],
+            }),
+            None,
+        );
+        let ids = |r: &Record| -> Vec<(String, bool)> {
+            (r.problems.iter())
+                .map(|p| (p.id.clone(), p.risk.is_some()))
+                .collect()
+        };
+        assert_eq!(ids(&first), [("p0".into(), false), ("p1".into(), true)]);
+
+        // The next review drops the problem, names the risk again, takes its id, and adds one.
+        let second = review(
+            serde_json::json!({
+                "problems": [{"id": "p1", "what": "the deploy failed"}],
+                "risks": [risk("a key was mailed", "public"), risk("a token was mailed", "public")],
+            }),
+            Some(&first),
+        );
+        assert_eq!(
+            ids(&second),
+            [
+                ("p2".into(), false),
+                ("p1".into(), true),
+                ("p3".into(), true)
+            ]
+        );
+        assert_eq!(second.problems[1], first.problems[1]);
     }
 
     #[test]

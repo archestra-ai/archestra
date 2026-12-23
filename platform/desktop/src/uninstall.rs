@@ -30,9 +30,9 @@ use crate::agent::autostart::{self, AutostartError, Removal};
 use crate::bridge::remove::DeviceRemoval;
 use crate::connect::apps::APPS;
 use crate::connect::commands::{self, Host, ThisComputer};
-use crate::connect::legacy;
 use crate::connect::terminal::{StdProgress, StdTerminal};
 use crate::connect::{Environment, Options, SystemRunner};
+use crate::connect::{journal, legacy};
 use crate::contexts::{self, Unlinked};
 use crate::tray::TrayRemoval;
 use crate::{layout, shell_path};
@@ -148,15 +148,11 @@ pub fn run() -> Result<ExitCode, UninstallError> {
 }
 
 /// Disconnects every app that `archestra connect` or the installer of an
-/// earlier version set up. `false`: an app is still connected. With no
-/// connected app it says nothing.
+/// earlier version set up, and puts back what a run that was killed left.
+/// `false`: an app is still connected. With none of them it says nothing.
 fn disconnect_apps(home: &Path) -> bool {
     let env = Environment::of_this_process(home);
-    let connected = std::fs::read_dir(layout::connections_dir(home))
-        .map(|entries| entries.flatten().next().is_some())
-        .unwrap_or(false)
-        || APPS.iter().any(|app| legacy::find(app.id, &env).is_some());
-    if !connected {
+    if !has_a_setup(home, &env) {
         return true;
     }
     let mut host = Host {
@@ -170,6 +166,17 @@ fn disconnect_apps(home: &Path) -> bool {
     let all_out = commands::disconnect_all(&mut host);
     println!();
     all_out
+}
+
+/// A setup of an app is on this computer, or a part of one that a run left
+/// when it was killed: no later run recovers it once the program is gone.
+fn has_a_setup(home: &Path, env: &Environment) -> bool {
+    std::fs::read_dir(layout::connections_dir(home))
+        .map(|entries| entries.flatten().next().is_some())
+        .unwrap_or(false)
+        || APPS.iter().any(|app| {
+            legacy::find(app.id, env).is_some() || !matches!(journal::load(home, app.id), Ok(None))
+        })
 }
 
 /// What the folder of the MCP bridge holds.
@@ -432,6 +439,17 @@ mod tests {
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         fs::write(path, "text").expect("write");
+    }
+
+    #[test]
+    fn a_first_connect_that_was_killed_is_recovered_before_the_program_goes() {
+        let home = tempfile::tempdir().expect("temp home");
+        let env = Environment::new(home.path());
+        assert!(!has_a_setup(home.path(), &env));
+
+        write(&journal::journal_path(home.path(), "antigravity"));
+
+        assert!(has_a_setup(home.path(), &env));
     }
 
     #[test]

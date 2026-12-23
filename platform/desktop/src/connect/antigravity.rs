@@ -9,8 +9,10 @@
 //! about once a day from the agent ([`watch_in_agent`]).
 //!
 //! - The address of the marketplace carries a credential. It is kept in the
-//!   credential store of the system ([`link`]), and git gets it through its
-//!   environment: it is in no argument, and in no file of the fetch.
+//!   credential store of the system ([`link`]). git gets the address with no
+//!   credential, and the credential as a header, both through its
+//!   environment ([`remote_of`]): git gives the address of a remote to its
+//!   helper as an argument, which every user of the computer can read.
 //! - The program changes only files that it wrote. A file of the state
 //!   ([`State`]) names them with their hashes, and is written before the
 //!   first of them, so a run that dies halfway leaves none that nobody
@@ -31,12 +33,13 @@ use super::edit::StepError;
 use super::files;
 use super::journal::{self, JournalEntry};
 use super::lock::AppLock;
+use super::marketplace;
 use super::paths::Environment;
-use super::plan::{AntigravityPlugin, Step};
-use super::receipt;
+use super::plan::{Action, AntigravityPlugin, Plan, Step};
+use super::receipt::{self, Receipt};
 use super::steps::{Record, StepCx, journal_entry};
 use super::undo::{
-    AntigravityPluginEntry, CHANGED_SINCE, LeftAlone, Mode, Target, Undo, UndoCx, Undone,
+    AntigravityPluginEntry, CHANGED_SINCE, LeftAlone, Mode, Target, Undo, UndoCx, UndoEntry, Undone,
 };
 use crate::startup_check::refresh::{REFRESH_INTERVAL_SECONDS, now_seconds};
 
@@ -111,6 +114,9 @@ pub(crate) fn apply(
         Some(Undo::AntigravityPlugin(before)),
         Undo::AntigravityPlugin(entry),
     )];
+    if cx.changed_before(&target).is_none() {
+        link::forget_before(home, &folder).map_err(failure)?;
+    }
     record(&entries)?;
     (cx.edit.before_change)()?;
     link::replace(home, &folder, &plugin.clone_url).map_err(failure)?;
@@ -157,6 +163,31 @@ pub(crate) fn undo(
         left_alone,
         ..Undone::default()
     })
+}
+
+/// The setup that is connected has a new address from the moment its fresh
+/// plan comes: the deployment ended the one of before. It is kept at once,
+/// so the skills stay up to date when the run then fails.
+pub(crate) fn keep_address(home: &Path, receipt: &Receipt, plan: &Plan) -> Result<(), String> {
+    let url = plan.steps.iter().find_map(|step| match &step.action {
+        Action::AntigravityPlugin(plugin) => Some(&plugin.clone_url),
+        _ => None,
+    });
+    match (plugin_folder(&receipt.undo), url) {
+        (Some(folder), Some(url)) if receipt.setup_id == plan.setup_id => {
+            link::keep(home, &folder, url)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The run that wrote these entries is not rolled back any more.
+pub(crate) fn committed(home: &Path, entries: &[UndoEntry]) {
+    if let Some(folder) = plugin_folder(entries)
+        && let Err(error) = link::forget_before(home, &folder)
+    {
+        tracing::warn!(%error, "the address of an earlier setup of Antigravity stays");
+    }
 }
 
 /// Keeps the skills up to date for as long as the process runs, on a thread
@@ -213,10 +244,7 @@ fn refresh(home: &Path, runner: &dyn CommandRunner, now: u64) -> Result<Refreshe
     };
     let env = Environment::of_this_process(home);
     let paths = super::paths::Paths::resolve([super::paths::Base::Home], &env, None);
-    let command_env = super::git_credentials::without_credential_store(
-        &super::transaction::command_env(&env, &paths, CLIENT_ID),
-        &[&url],
-    );
+    let command_env = super::transaction::command_env(&env, &paths, CLIENT_ID);
     // With no lock held: a connect of the person does not wait for it.
     let wanted = fetch(runner, &command_env, home, &state.name, &url)?;
 
@@ -249,11 +277,15 @@ fn refresh(home: &Path, runner: &dyn CommandRunner, now: u64) -> Result<Refreshe
 /// The setup of Antigravity on this computer, and its plugin's folder.
 fn connected_plugin(home: &Path) -> Option<(String, PathBuf)> {
     let receipt = receipt::load(home, CLIENT_ID).ok()??;
-    let folder = receipt.undo.iter().find_map(|entry| match &entry.undo {
+    let folder = plugin_folder(&receipt.undo)?;
+    Some((receipt.setup_id, folder))
+}
+
+fn plugin_folder(entries: &[UndoEntry]) -> Option<PathBuf> {
+    entries.iter().find_map(|entry| match &entry.undo {
         Undo::AntigravityPlugin(plugin) => Some(plugin.folder.clone()),
         _ => None,
-    })?;
-    Some((receipt.setup_id, folder))
+    })
 }
 
 // ===================================================================
@@ -324,8 +356,68 @@ impl State {
             .any(|files| files.get(rel).is_some_and(|known| known == hash))
     }
 
-    fn knows(&self, rel: &str) -> bool {
-        self.files.contains_key(rel) || self.previous.contains_key(rel)
+    /// The name that the program wrote the file at `rel` under. On a disk
+    /// where `README.md` and `readme.md` are one file, it can be the other.
+    fn name_of(&self, folder: &Path, rel: &str) -> Option<&str> {
+        let names = || self.files.keys().chain(self.previous.keys());
+        names()
+            .find(|name| *name == rel)
+            .or_else(|| {
+                let there = std::fs::canonicalize(place(folder, rel)).ok()?;
+                names().find(|name| {
+                    name.to_lowercase() == rel.to_lowercase()
+                        && std::fs::canonicalize(place(folder, name)).ok().as_ref() == Some(&there)
+                })
+            })
+            .map(String::as_str)
+    }
+
+    /// The file at `rel` is as the program wrote it, and is not in `wanted`:
+    /// [`sync`] removes it.
+    fn goes(&self, folder: &Path, rel: &str, wanted: &Files) -> bool {
+        self.name_of(folder, rel).is_some_and(|name| {
+            !wanted.contains_key(name)
+                && hash_at(folder, name).is_some_and(|hash| self.wrote(name, &hash))
+        })
+    }
+
+    /// The folder at `rel` holds only files that go, so it goes too.
+    fn folder_goes(&self, folder: &Path, rel: &str, wanted: &Files) -> bool {
+        let Ok(entries) = std::fs::read_dir(place(folder, rel)) else {
+            return false;
+        };
+        let mut any = false;
+        for entry in entries {
+            any = true;
+            let Ok(entry) = entry else { return false };
+            let name = entry.file_name();
+            let Some(rel) = name.to_str().map(|name| format!("{rel}/{name}")) else {
+                return false;
+            };
+            let goes = match entry.file_type() {
+                Ok(kind) if kind.is_dir() => self.folder_goes(folder, &rel, wanted),
+                Ok(kind) if kind.is_file() => self.goes(folder, &rel, wanted),
+                _ => false,
+            };
+            if !goes {
+                return false;
+            }
+        }
+        any
+    }
+
+    /// The files that a run left when it was killed between a write and its
+    /// rename, beside those of the plugin and beside the state.
+    fn remove_dead_temporaries(home: &Path, folder: &Path, state: Option<&Self>) {
+        let mut files = vec![Self::path(home, folder)];
+        if let Some(state) = state {
+            let rels = state.files.keys().chain(state.previous.keys());
+            files.extend(
+                rels.filter(|rel| link_on_the_way(folder, rel).is_none())
+                    .map(|rel| place(folder, rel)),
+            );
+        }
+        files::remove_dead_temporaries(&files);
     }
 }
 
@@ -339,26 +431,50 @@ fn check_free(folder: &Path, wanted: &Files, state: Option<&State>) -> Result<()
                 link.display()
             ));
         }
-        if state.is_some_and(|state| state.knows(rel)) {
-            continue;
-        }
-        let path = place(folder, rel);
-        match std::fs::read(&path) {
-            Ok(bytes) if bytes == file.bytes => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            _ => {
-                return Err(format!(
-                    "{} is there already, and archestra did not make it. Move it to another folder, then try again",
-                    path.display()
-                ));
-            }
+        if let Some(path) = in_the_way(folder, rel, file, wanted, state) {
+            return Err(format!(
+                "{} is there already, and archestra did not make it. Move it to another folder, then try again",
+                path.display()
+            ));
         }
     }
     Ok(())
 }
 
-/// Makes the plugin's folder hold `wanted`: writes what differs, and
-/// removes what the program wrote before and is no longer in it.
+/// What is in the place of the file at `rel`, or of a folder above it, and
+/// is not the program's to replace.
+fn in_the_way(
+    folder: &Path,
+    rel: &str,
+    file: &Wanted,
+    wanted: &Files,
+    state: Option<&State>,
+) -> Option<PathBuf> {
+    // A file where the new skills have a folder.
+    for (end, _) in rel.match_indices('/') {
+        let above = &rel[..end];
+        let path = place(folder, above);
+        if path.is_file() {
+            return (!state.is_some_and(|state| state.goes(folder, above, wanted))).then_some(path);
+        }
+    }
+    let path = place(folder, rel);
+    let free = if path.is_dir() {
+        state.is_some_and(|state| state.folder_goes(folder, rel, wanted))
+    } else {
+        state.is_some_and(|state| state.name_of(folder, rel).is_some())
+            || match std::fs::read(&path) {
+                Ok(bytes) => bytes == file.bytes,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            }
+    };
+    (!free).then_some(path)
+}
+
+/// Makes the plugin's folder hold `wanted`: removes what the program wrote
+/// before and is no longer in it, and writes what differs. The removal goes
+/// first: a new name can be that of a file or folder that goes, in other
+/// capitals too.
 fn sync(
     home: &Path,
     folder: &Path,
@@ -366,6 +482,7 @@ fn sync(
     wanted: &Files,
     state: Option<State>,
 ) -> Result<(), String> {
+    State::remove_dead_temporaries(home, folder, state.as_ref());
     let mut state = {
         let (mut previous, refreshed_at) = state.map_or_else(Default::default, |state| {
             let mut previous = state.previous;
@@ -388,9 +505,6 @@ fn sync(
     };
     // Before the first change: it names the files of before and of now.
     state.save(home)?;
-    for (rel, file) in wanted {
-        write(&place(folder, rel), file)?;
-    }
     let gone: Vec<&String> = state
         .previous
         .keys()
@@ -406,6 +520,9 @@ fn sync(
         }
     }
     files::remove_empty_folders(&folders_of(folder, gone.into_iter()));
+    for (rel, file) in wanted {
+        write(&place(folder, rel), file)?;
+    }
     state.previous.clear();
     state.refreshed_at = now_seconds();
     state.save(home)
@@ -415,7 +532,9 @@ fn sync(
 /// them, the folders that are then empty, the address and the state.
 fn remove(home: &Path, folder: &Path) -> Result<Vec<LeftAlone>, String> {
     let mut left_alone = Vec::new();
-    if let Some(state) = State::load(home, folder)? {
+    let state = State::load(home, folder)?;
+    State::remove_dead_temporaries(home, folder, state.as_ref());
+    if let Some(state) = state {
         let rels: std::collections::BTreeSet<&String> =
             state.files.keys().chain(state.previous.keys()).collect();
         for rel in &rels {
@@ -435,6 +554,8 @@ fn remove(home: &Path, folder: &Path) -> Result<Vec<LeftAlone>, String> {
                 });
             }
         }
+        // One that a run left halfway has under two names went by the other.
+        left_alone.retain(|left| std::fs::symlink_metadata(&left.file).is_ok());
         files::remove_empty_folders(&folders_of(folder, rels.into_iter()));
     }
     link::delete(home, folder)?;
@@ -578,8 +699,9 @@ fn fetch(
     let scratch = Scratch::new(home).map_err(|error| at(&own_folder(home), error))?;
     let copy = scratch.0.join("copy");
     let hooks = scratch.0.join("no-hooks");
-    let settings = [
-        ("remote.archestra.url", url.to_owned()),
+    let (address, header) = remote_of(url);
+    let mut settings = vec![
+        ("remote.archestra.url", address.clone()),
         // The files as they are served, on every system.
         ("core.autocrlf", "false".to_owned()),
         ("core.symlinks", "false".to_owned()),
@@ -588,8 +710,13 @@ fn fetch(
         ("core.hooksPath", hooks.to_string_lossy().into_owned()),
         ("core.fsmonitor", "false".to_owned()),
     ];
-    let mut env = super::git_credentials::with_settings(env, &settings);
-    // The address has the credential: git asks no person for one.
+    let of_the_address = format!("http.{address}.extraHeader");
+    if let Some(header) = header {
+        settings.push((&of_the_address, header));
+    }
+    let env = super::git_credentials::without_credential_store(env, &[url]);
+    let mut env = super::git_credentials::with_settings(&env, &settings);
+    // The setup has the credential: git asks no person for one.
     for (variable, value) in [
         ("GIT_TERMINAL_PROMPT", "0"),
         ("GIT_ASKPASS", ""),
@@ -688,12 +815,26 @@ fn collect(folder: &Path, rel: &str, wanted: &mut Files) -> Result<(), String> {
     Ok(())
 }
 
+/// The address of the marketplace with no credential in it, and the header
+/// that carries the credential.
+fn remote_of(url: &str) -> (String, Option<String>) {
+    match (
+        super::git_credentials::address(url),
+        marketplace::credentials(url),
+    ) {
+        (Some(address), Some(credentials)) => {
+            let credentials = super::base64::encode(credentials.as_bytes());
+            (address, Some(format!("Authorization: Basic {credentials}")))
+        }
+        _ => (url.to_owned(), None),
+    }
+}
+
 /// What a message of git must not show: the address, and the credential in
 /// it.
 fn secrets_of(url: &str) -> Vec<String> {
-    let mut secrets = vec![url.to_owned()];
+    let mut secrets = marketplace::secrets_of(url);
     if let Ok(parsed) = reqwest::Url::parse(url) {
-        secrets.extend(parsed.password().map(str::to_owned));
         // A link of a share has its token in the path.
         secrets.extend(
             parsed
@@ -714,85 +855,104 @@ fn secrets_of(url: &str) -> Vec<String> {
 /// store of the system. As for Claude Desktop's credential
 /// ([`super::desktop::secret`]), only a computer that keeps new sign-ins in
 /// files has it in a file of mode 0600 instead.
+///
+/// A run that puts another address in its place keeps the one of before
+/// beside it until the run is committed: a journal holds no credential, and
+/// a run that is killed is rolled back by another process.
 mod link {
     use std::io;
     use std::path::{Path, PathBuf};
-    use std::sync::Mutex;
 
     use super::{at, own_folder, short_hash};
     use crate::connect::files;
     use crate::grant::secrets;
 
-    fn account(folder: &Path) -> String {
-        format!("antigravity-skills {}", folder.display())
+    #[derive(Clone, Copy)]
+    enum Which {
+        Now,
+        Before,
     }
 
-    pub(super) fn file_of(home: &Path, folder: &Path) -> PathBuf {
-        own_folder(home).join(format!("{}.link", short_hash(folder)))
+    fn account(folder: &Path, which: Which) -> String {
+        let what = match which {
+            Which::Now => "antigravity-skills",
+            Which::Before => "antigravity-skills-before",
+        };
+        format!("{what} {}", folder.display())
     }
 
-    /// What a run of this process replaced, for its rollback: in memory
-    /// only, as a journal holds no credential.
-    static REPLACED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
-
-    fn take_replaced(folder: &Path) -> Option<String> {
-        let mut replaced = REPLACED.lock().unwrap_or_else(|error| error.into_inner());
-        let index = replaced.iter().position(|(of, _)| of == folder)?;
-        Some(replaced.swap_remove(index).1)
+    fn file_of(home: &Path, folder: &Path, which: Which) -> PathBuf {
+        let end = match which {
+            Which::Now => "link",
+            Which::Before => "before.link",
+        };
+        own_folder(home).join(format!("{}.{end}", short_hash(folder)))
     }
 
-    pub(super) fn read(home: &Path, folder: &Path) -> Result<Option<String>, String> {
-        let file = file_of(home, folder);
+    fn get(home: &Path, folder: &Path, which: Which) -> Result<Option<String>, String> {
+        let file = file_of(home, folder, which);
         match std::fs::read_to_string(&file) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                secrets::read(&account(folder)).map_err(|error| error.to_string())
+                secrets::read(&account(folder, which)).map_err(|error| error.to_string())
             }
             Err(error) => Err(at(&file, error)),
         }
     }
 
-    fn write(home: &Path, folder: &Path, url: &str) -> Result<(), String> {
-        let file = file_of(home, folder);
+    fn put(home: &Path, folder: &Path, which: Which, url: &str) -> Result<(), String> {
+        let file = file_of(home, folder, which);
         if secrets::preferred() == secrets::Store::File {
             return files::write_private(&file, url.as_bytes()).map_err(|error| at(&file, error));
         }
-        secrets::write(&account(folder), url).map_err(|error| error.to_string())?;
+        secrets::write(&account(folder, which), url).map_err(|error| error.to_string())?;
         super::delete(&file)
     }
 
-    /// Keeps `url`, and what was there for a rollback ([`put_back`]).
-    pub(super) fn replace(home: &Path, folder: &Path, url: &str) -> Result<(), String> {
-        let before = read(home, folder)?;
-        if before.as_deref() == Some(url) {
-            return Ok(());
-        }
-        write(home, folder, url)?;
-        take_replaced(folder);
-        if let Some(before) = before {
-            REPLACED
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .push((folder.to_path_buf(), before));
-        }
-        Ok(())
-    }
-
-    pub(super) fn put_back(home: &Path, folder: &Path) -> Result<(), String> {
-        match take_replaced(folder) {
-            Some(before) => write(home, folder, &before),
-            None => Ok(()),
-        }
-    }
-
-    pub(super) fn delete(home: &Path, folder: &Path) -> Result<(), String> {
-        super::delete(&file_of(home, folder))?;
-        match secrets::delete(&account(folder)) {
+    fn drop_one(home: &Path, folder: &Path, which: Which) -> Result<(), String> {
+        super::delete(&file_of(home, folder, which))?;
+        match secrets::delete(&account(folder, which)) {
             Ok(()) => Ok(()),
             // A computer with no system store has nothing there.
             Err(_) if secrets::preferred() == secrets::Store::File => Ok(()),
             Err(error) => Err(error.to_string()),
         }
+    }
+
+    pub(super) fn read(home: &Path, folder: &Path) -> Result<Option<String>, String> {
+        get(home, folder, Which::Now)
+    }
+
+    /// Keeps `url`, with no way back to the one of before.
+    pub(super) fn keep(home: &Path, folder: &Path, url: &str) -> Result<(), String> {
+        put(home, folder, Which::Now, url)?;
+        forget_before(home, folder)
+    }
+
+    /// Keeps `url`, and what was there for a rollback ([`put_back`]).
+    pub(super) fn replace(home: &Path, folder: &Path, url: &str) -> Result<(), String> {
+        match read(home, folder)? {
+            Some(before) if before == url => return Ok(()),
+            Some(before) => put(home, folder, Which::Before, &before)?,
+            None => {}
+        }
+        put(home, folder, Which::Now, url)
+    }
+
+    pub(super) fn put_back(home: &Path, folder: &Path) -> Result<(), String> {
+        match get(home, folder, Which::Before)? {
+            Some(before) => keep(home, folder, &before),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn forget_before(home: &Path, folder: &Path) -> Result<(), String> {
+        drop_one(home, folder, Which::Before)
+    }
+
+    pub(super) fn delete(home: &Path, folder: &Path) -> Result<(), String> {
+        forget_before(home, folder)?;
+        drop_one(home, folder, Which::Now)
     }
 }
 

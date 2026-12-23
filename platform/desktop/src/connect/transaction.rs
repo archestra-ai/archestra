@@ -1100,7 +1100,6 @@ impl AppSession<'_, '_> {
             .filter_map(|step| match &step.action {
                 Action::ClaudeCodeMarketplace(marketplace)
                 | Action::CodexMarketplace(marketplace) => Some(marketplace.clone_url.as_str()),
-                Action::AntigravityPlugin(plugin) => Some(plugin.clone_url.as_str()),
                 _ => None,
             })
             .collect();
@@ -1273,6 +1272,9 @@ impl AppSession<'_, '_> {
         // run. While it is there, the receipt must stay as the commit says:
         // the leftovers then wait in the receipt for the next run.
         let journal_gone = journal::remove(&home, &id).is_ok();
+        if journal_gone {
+            super::antigravity::committed(&home, &entries);
+        }
 
         // After the commit: take out what the new plan did not take over.
         let mut left_alone = Vec::new();

@@ -466,3 +466,279 @@ fn the_parts_come_off_alone_and_leave_no_empty_folder() {
     run.disconnect_part(Part::Skills);
     assert_eq!(run.tree(), before);
 }
+
+fn skills_step(plan: &Plan) -> usize {
+    plan.steps
+        .iter()
+        .position(|step| matches!(step.action, Action::AntigravityPlugin(_)))
+        .expect("the step")
+}
+
+fn address_of(plan: &mut Plan, url: &str) {
+    let step = skills_step(plan);
+    if let Action::AntigravityPlugin(plugin) = &mut plan.steps[step].action {
+        plugin.clone_url = url.to_owned();
+    }
+}
+
+/// git gives the address of a remote to its helper as an argument, which
+/// other users of the computer can read. `GIT_TRACE` writes those arguments.
+#[test]
+fn the_credential_goes_to_the_marketplace_and_into_no_argument() {
+    use std::io::{Read as _, Write as _};
+    let home = tempfile::tempdir().expect("home");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+    let host = listener.local_addr().expect("address");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a request");
+        let mut request = Vec::new();
+        let mut part = [0; 1024];
+        while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+            let read = stream.read(&mut part).expect("read");
+            assert_ne!(read, 0, "the request ended early");
+            request.extend_from_slice(&part[..read]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .expect("answer");
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    let trace = home.path().join("trace");
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let mut env = CommandEnv {
+        path: Some(path),
+        ..CommandEnv::default()
+    };
+    env.set.push(("GIT_TRACE".to_owned(), trace.clone().into()));
+    env.set.push(("NO_PROXY".to_owned(), "127.0.0.1".into()));
+
+    let error = fetch(
+        &SystemRunner,
+        &env,
+        home.path(),
+        "acme-skills",
+        &format!("http://token:archestra_mkt_a%2Bb@{host}/skills/marketplace.git"),
+    )
+    .expect_err("not found");
+    // With no request, this ends the wait of the server.
+    drop(std::net::TcpStream::connect(host));
+    assert!(error.contains("git did not fetch them"), "{error}");
+
+    let basic = crate::connect::base64::encode(b"token:archestra_mkt_a+b");
+    let request = server.join().expect("the server");
+    assert!(
+        request.contains(&format!("Authorization: Basic {basic}")),
+        "{request}"
+    );
+    let trace = std::fs::read_to_string(trace).expect("the trace");
+    assert!(trace.contains("remote-http"), "{trace}");
+    assert!(trace.contains(&host.to_string()), "{trace}");
+    assert!(!trace.contains("archestra_mkt_"), "{trace}");
+    assert!(!trace.contains(&basic), "{trace}");
+}
+
+/// The fresh plan of a reconnect ends the address of before.
+#[test]
+fn a_reconnect_that_fails_keeps_the_new_address() {
+    let run = Run::new();
+    run.connect();
+    let receipt = receipt::load(run.home.path(), CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    let other = Run::new();
+    let mut plan = run.plan();
+    address_of(&mut plan, &other.url());
+
+    keep_address(run.home.path(), &receipt, &plan).expect("keep");
+    for (step, at) in [
+        (0, StopAt::AfterChange),
+        (skills_step(&plan), StopAt::AfterChange),
+    ] {
+        run.connect_with(
+            &plan,
+            Hooks {
+                fault: Some(Stop { step, at }),
+                ..Hooks::default()
+            },
+        )
+        .expect_err("a fault");
+        assert_eq!(
+            link::read(run.home.path(), &run.folder()),
+            Ok(Some(other.url()))
+        );
+    }
+
+    // The plan of another setup does not end the address of this one.
+    plan.setup_id = "another-setup".to_owned();
+    address_of(&mut plan, &run.url());
+    keep_address(run.home.path(), &receipt, &plan).expect("nothing to keep");
+    assert_eq!(
+        link::read(run.home.path(), &run.folder()),
+        Ok(Some(other.url()))
+    );
+}
+
+#[test]
+fn a_run_that_is_killed_gets_the_address_of_before_back() {
+    for system_store in [false, true] {
+        if system_store {
+            crate::grant::secrets::memory::use_system_store_in_this_thread();
+        }
+        let run = Run::new();
+        let before = run.tree();
+        let killed = |plan: &Plan| Hooks {
+            crash: Some(Stop {
+                step: skills_step(plan),
+                at: StopAt::AfterChange,
+            }),
+            ..Hooks::default()
+        };
+        // A first setup: the next run takes all of it out.
+        run.connect_with(&run.plan(), killed(&run.plan()))
+            .expect_err("killed");
+        drop(
+            run.engine(Hooks::default())
+                .open(crate::connect::apps::find(CLIENT_ID).expect("app").spec())
+                .expect("open"),
+        );
+        assert_eq!(run.tree(), before);
+        let folder = place(run.home.path(), PLUGIN);
+        assert_eq!(link::read(run.home.path(), &folder), Ok(None));
+
+        run.connect();
+        let other = Run::new();
+        run.connect_with(&other.plan(), killed(&other.plan()))
+            .expect_err("killed");
+        assert_eq!(
+            link::read(run.home.path(), &run.folder()),
+            Ok(Some(other.url()))
+        );
+        drop(
+            run.engine(Hooks::default())
+                .open(crate::connect::apps::find(CLIENT_ID).expect("app").spec())
+                .expect("open"),
+        );
+        assert_eq!(
+            link::read(run.home.path(), &run.folder()),
+            Ok(Some(run.url()))
+        );
+
+        // A run that is done keeps no address of before, so a later one
+        // that fails before the skills puts nothing old back.
+        run.connect_with(&other.plan(), Hooks::default())
+            .expect("connect");
+        link::put_back(run.home.path(), &run.folder()).expect("nothing to put back");
+        assert_eq!(
+            link::read(run.home.path(), &run.folder()),
+            Ok(Some(other.url()))
+        );
+        run.disconnect();
+        assert_eq!(link::read(run.home.path(), &folder), Ok(None));
+        assert!(!own_folder(run.home.path()).exists());
+    }
+}
+
+/// On the disks of macOS and Windows both names are one file.
+#[test]
+fn a_file_that_changes_only_its_capitals_stays() {
+    let run = Run::new();
+    let of = |name: &str| format!("plugins/acme-skills/skills/review/{name}");
+    run.publish(&[
+        (&of("SAME.md"), Some("same")),
+        (&of("CHANGED.md"), Some("1")),
+        (&of("Folder/a.md"), Some("a")),
+    ]);
+    run.connect();
+    // In two commits: git on such a disk keeps the old name in one.
+    run.publish(&[
+        (&of("SAME.md"), None),
+        (&of("CHANGED.md"), None),
+        (&of("Folder/a.md"), None),
+    ]);
+    std::fs::remove_dir(place(run.marketplace.path(), &of("Folder"))).expect("empty");
+    run.publish(&[
+        (&of("same.md"), Some("same")),
+        (&of("changed.md"), Some("2")),
+        (&of("folder/a.md"), Some("a")),
+    ]);
+
+    assert_eq!(
+        run.refresh_after(REFRESH_INTERVAL_SECONDS),
+        Ok(Refreshed::Done)
+    );
+
+    let tree = run.tree();
+    let there = |name: &str| {
+        tree.get(&format!("{PLUGIN}/skills/review/{name}"))
+            .cloned()
+            .flatten()
+            .map(|bytes| String::from_utf8(bytes).expect("text"))
+    };
+    assert_eq!(there("same.md").as_deref(), Some("same"));
+    assert_eq!(there("changed.md").as_deref(), Some("2"));
+    assert_eq!(there("folder/a.md").as_deref(), Some("a"));
+    assert_eq!(there("SAME.md"), None);
+    assert!(run.disconnect().is_empty());
+}
+
+#[test]
+fn a_file_becomes_a_folder_and_a_folder_a_file() {
+    let run = Run::new();
+    let of = |name: &str| format!("plugins/acme-skills/skills/review/{name}");
+    let here = |name: &str| format!("{PLUGIN}/skills/review/{name}");
+    let before = run.tree();
+    run.publish(&[(&of("examples"), Some("in one file"))]);
+    run.connect();
+    run.publish(&[(&of("examples"), None)]);
+    run.publish(&[(&of("examples/a.md"), Some("a"))]);
+    assert_eq!(
+        run.refresh_after(REFRESH_INTERVAL_SECONDS),
+        Ok(Refreshed::Done)
+    );
+    assert_eq!(run.read(&here("examples/a.md")).as_deref(), Some("a"));
+
+    // A file of the person in the folder: nothing is written over it.
+    run.write(&here("examples/mine.md"), "mine");
+    run.publish(&[(&of("examples/a.md"), None)]);
+    let folder = place(run.marketplace.path(), &of("examples"));
+    if folder.exists() {
+        std::fs::remove_dir(folder).expect("empty");
+    }
+    run.publish(&[(&of("examples"), Some("in one file"))]);
+    let error = run
+        .refresh_after(REFRESH_INTERVAL_SECONDS)
+        .expect_err("in the way");
+    assert!(error.contains("is there already"), "{error}");
+    assert_eq!(run.read(&here("examples/a.md")).as_deref(), Some("a"));
+
+    std::fs::remove_file(place(run.home.path(), &here("examples/mine.md"))).expect("remove");
+    assert_eq!(
+        run.refresh_after(REFRESH_INTERVAL_SECONDS),
+        Ok(Refreshed::Done)
+    );
+    assert_eq!(run.read(&here("examples")).as_deref(), Some("in one file"));
+    assert!(run.disconnect().is_empty());
+    assert_eq!(run.tree(), before);
+}
+
+#[test]
+fn a_disconnect_takes_the_temporary_files_of_a_killed_run() {
+    let run = Run::new();
+    let before = run.tree();
+    run.connect();
+    let mut ended = Command::new("git")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("git");
+    ended.wait().expect("ended");
+    let end = format!("{}.0.archestra-tmp", ended.id());
+    run.write(&format!("{PLUGIN}/skills/review/SKILL.md.{end}"), "half");
+    let own = own_folder(run.home.path());
+    std::fs::write(own.join(format!("x.link.{end}")), "half").expect("write");
+
+    assert!(run.disconnect().is_empty());
+
+    assert_eq!(run.tree(), before);
+    assert!(!own.exists());
+}

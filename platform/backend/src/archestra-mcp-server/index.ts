@@ -682,7 +682,8 @@ function isToolRuntimeEnabled(canonicalName: string): boolean {
 // the branding singleton inline — it is only synced once an organization has
 // been loaded. Rebranding here, where the tool list is built per reconcile, is
 // what lets a white-labeled deployment advertise built-ins under its own name.
-// `brandBuiltInText` is a no-op for non-branded orgs.
+// `brandBuiltInText` is a no-op for non-branded orgs. Schemas are included
+// because their field descriptions name other tools too.
 function brandTools(tools: ReturnType<typeof getAllTools>) {
   return tools.map((tool) => {
     const shortName = getArchestraToolShortName(tool.name);
@@ -694,11 +695,31 @@ function brandTools(tools: ReturnType<typeof getAllTools>) {
     return {
       ...tool,
       description,
+      inputSchema: brandSchemaDescriptions(tool.inputSchema),
+      ...(tool.outputSchema
+        ? { outputSchema: brandSchemaDescriptions(tool.outputSchema) }
+        : {}),
       ...(shortName
         ? { name: archestraMcpBranding.getToolName(shortName) }
         : {}),
     };
   });
+}
+
+/** Copies a JSON schema with every `description` in it rebranded. */
+function brandSchemaDescriptions<T>(node: T): T {
+  if (Array.isArray(node)) {
+    return node.map((item) => brandSchemaDescriptions(item)) as T;
+  }
+  if (typeof node !== "object" || node === null) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, child]) => [
+      key,
+      key === "description" && typeof child === "string"
+        ? archestraMcpBranding.brandBuiltInText(child)
+        : brandSchemaDescriptions(child),
+    ]),
+  ) as T;
 }
 
 // run_tool / search_tools are the dispatch surface (advertised implicitly in

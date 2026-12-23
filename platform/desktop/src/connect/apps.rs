@@ -209,6 +209,12 @@ pub const APPS: &[App] = &[
                     os: &["macos", "linux"],
                 },
                 windows("AppData/Local/agy/bin/agy.exe"),
+                // The one that the extension of VS Code keeps for itself.
+                Probe::Home {
+                    rel: ".gemini/bin/agy",
+                    os: &["macos", "linux"],
+                },
+                windows(".gemini/bin/agy.exe"),
                 Probe::App {
                     rel: "Antigravity.app",
                     os: &["macos"],

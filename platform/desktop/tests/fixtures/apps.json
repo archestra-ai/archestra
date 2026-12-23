@@ -231,6 +231,27 @@
       {
         "kind": "path",
         "path": {
+          "base": "home",
+          "rel": ".gemini/bin/agy"
+        },
+        "os": [
+          "macos",
+          "linux"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".gemini/bin/agy.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
           "base": "applications",
           "rel": "Antigravity.app"
         },

@@ -960,6 +960,9 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
     command("agy"),
     path("home", ".local/bin/agy", ["macos", "linux"]),
     path("home", "AppData/Local/agy/bin/agy.exe", ["windows"]),
+    // The one that the extension of VS Code keeps for itself.
+    path("home", ".gemini/bin/agy", ["macos", "linux"]),
+    path("home", ".gemini/bin/agy.exe", ["windows"]),
     path("applications", "Antigravity.app", ["macos"]),
     path("applications", "Antigravity IDE.app", ["macos"]),
     path("home", "AppData/Local/Programs/Antigravity", ["windows"]),

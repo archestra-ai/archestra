@@ -1,3 +1,4 @@
+import { TOOL_SEARCH_TOOLS_SHORT_NAME } from "@archestra/shared/archestra-mcp-server";
 import type {
   ConnectPathRef,
   ConnectPlan,
@@ -16,8 +17,8 @@ import type { ConnectPlanInput } from "./index";
  * - Tools: the gateway as a local MCP server. Antigravity runs `archestra
  *   mcp-gateway`, which passes its messages to the gateway with the program's
  *   sign-in: no token is in Antigravity's files, and Antigravity needs no
- *   sign-in of its own. The CLI also gets allow rules for the tool runner and
- *   the guardrail helpers. The app keeps its rules in its own settings, which
+ *   sign-in of its own. The CLI also gets allow rules for the tool search, the
+ *   tool runner and the guardrail helpers. The app keeps its rules in its own settings, which
  *   no documented file holds.
  * - Skills: a plugin that the program keeps up to date. Antigravity's own
  *   `agy plugin install` takes no private marketplace.
@@ -144,9 +145,18 @@ function toolsSteps(params: {
 }
 
 /**
- * Exact allow rules (`mcp(server/tool)`) for the tool runner and the
- * guardrail helpers, as Claude Code gets them: the gateway checks access and
- * guardrails on every call either way. Null: a name that a rule cannot hold.
+ * What Claude Code's setup allows, and the tool search: as Cursor, the CLI
+ * asks about each tool that no rule names, so about every search.
+ */
+const ALLOWED_TOOL_NAMES: readonly string[] = [
+  TOOL_SEARCH_TOOLS_SHORT_NAME,
+  ...CLAUDE_APPA_PERMISSION_TOOL_NAMES,
+];
+
+/**
+ * Exact allow rules (`mcp(server/tool)`) for the tool search, the tool runner
+ * and the guardrail helpers: the gateway checks access and guardrails on
+ * every call either way. Null: a name that a rule cannot hold.
  */
 function allowRules(mcp: SetupScriptMcpSection): string[] | null {
   if (
@@ -155,7 +165,7 @@ function allowRules(mcp: SetupScriptMcpSection): string[] | null {
   ) {
     return null;
   }
-  return CLAUDE_APPA_PERMISSION_TOOL_NAMES.map(
+  return ALLOWED_TOOL_NAMES.map(
     (name) => `mcp(${mcp.serverName}/${mcp.toolPrefix}${name})`,
   );
 }

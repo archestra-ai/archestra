@@ -37,6 +37,7 @@
         "allow"
       ],
       "values": [
+        "mcp(prod_gateway/archestra__search_tools)",
         "mcp(prod_gateway/archestra__run_tool)",
         "mcp(prod_gateway/archestra__get_remedy_plans)",
         "mcp(prod_gateway/archestra__execute_remedy_plan)",

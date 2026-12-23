@@ -1925,7 +1925,7 @@ fn stays_connected(id: &str, put_back: &Rollback) -> String {
 /// A run that died between a write and its rename left a temporary file
 /// beside a file of its journal, its journal or its receipt.
 fn remove_dead_temporaries(home: &std::path::Path, client_id: &str, journal: &Journal) {
-    let mut folders: Vec<PathBuf> = journal
+    let files: Vec<PathBuf> = journal
         .entries
         .iter()
         .flat_map(|entry| [&entry.before, &entry.entry, &entry.settled])
@@ -1935,11 +1935,8 @@ fn remove_dead_temporaries(home: &std::path::Path, client_id: &str, journal: &Jo
             journal::journal_path(home, client_id),
             receipt::receipt_path(home, client_id),
         ])
-        .filter_map(|file| file.parent().map(std::path::Path::to_path_buf))
         .collect();
-    folders.sort();
-    folders.dedup();
-    files::remove_dead_temporaries(&folders);
+    files::remove_dead_temporaries(&files);
 }
 
 #[cfg(test)]

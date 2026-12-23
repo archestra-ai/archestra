@@ -148,15 +148,11 @@ fn sync_locked(
             .collect();
     // A launch that died between a write and its rename left a temporary
     // file: the sync keeps no journal for a recovery to find it.
-    let folders: Vec<PathBuf> = [
+    files::remove_dead_temporaries(&[
         settings.clone(),
         descriptor::descriptor_path(&layout::archestra_dir(home), id),
         receipt::receipt_path(home, id),
-    ]
-    .iter()
-    .filter_map(|file| file.parent().map(PathBuf::from))
-    .collect();
-    files::remove_dead_temporaries(&folders);
+    ]);
 
     if !moves.is_empty() {
         let stats = Arc::new(LockStats::default());

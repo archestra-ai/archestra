@@ -17,7 +17,12 @@
 //! Reading, parsing and computing a big file (Claude Code's `.claude.json`
 //! can be many MB) happen before, so Claude Code never waits long for its
 //! lock. The check at step 6 is what keeps another writer's change: the
-//! rename only replaces the bytes the change was computed from.
+//! rename only replaces the bytes the change was computed from. The rename
+//! itself needs the file to be there ([`files::rename_over_existing`]): one
+//! that was deleted, even right after the check, does not come back with
+//! what it had. The edit goes back to 1 then and finds no file: a setup
+//! makes a new one with its own change alone, and its undo entry says so;
+//! an undo mostly has nothing left to do.
 
 use std::fs;
 use std::io;
@@ -233,7 +238,8 @@ pub(crate) fn edit<T>(
 /// The part of an edit that holds the file's lock: the check that the file
 /// is still the bytes `snapshot` read, then the rename of `temporary` over
 /// it (or, with no temporary file, its removal). `false`: the file changed
-/// since the read, and nothing was done.
+/// since the read, or was deleted up to the moment of the rename, and
+/// nothing was done.
 fn place(
     cx: &EditCx<'_>,
     file: &Path,
@@ -265,7 +271,14 @@ fn place(
     if !snapshot.still_at(file) {
         return Ok(false);
     }
+    if let Some(hook) = &cx.hooks.after_check {
+        hook(file);
+    }
     match temporary {
+        Some(temporary) if snapshot.bytes.is_some() => {
+            return files::rename_over_existing(temporary, file).map_err(&io_error);
+        }
+        // The edit makes the file.
         Some(temporary) => files::rename(temporary, file).map_err(&io_error)?,
         None => match fs::remove_file(file) {
             Ok(()) => {}

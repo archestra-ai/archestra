@@ -187,11 +187,18 @@ pub(crate) fn write_temporary(path: &Path, bytes: &[u8], mode: u32) -> io::Resul
     }
 }
 
-/// Removes the temporary files in these folders that a process left when
-/// it died between the write and the rename. The file of a process that is
-/// still running stays, as does every file of this process.
-pub(crate) fn remove_dead_temporaries(folders: &[PathBuf]) {
-    let mut folders: Vec<&PathBuf> = folders.iter().collect();
+/// Removes the temporary files beside these files that a process left when
+/// it died between the write and the rename. An edit of a link writes beside
+/// the file that the link names. The file of a process that is
+/// still running stays, as does every file of this process. A file that a
+/// process had moved away when it died in a replace on Windows is put back
+/// first ([`finish_dead_replace`]).
+pub(crate) fn remove_dead_temporaries(files: &[PathBuf]) {
+    let mut folders: Vec<PathBuf> = files
+        .iter()
+        .flat_map(|file| [file.clone(), end_of_links(file)])
+        .filter_map(|file| file.parent().map(Path::to_path_buf))
+        .collect();
     folders.sort();
     folders.dedup();
     for folder in folders {
@@ -200,26 +207,67 @@ pub(crate) fn remove_dead_temporaries(folders: &[PathBuf]) {
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(pid) = name.to_str().and_then(temporary_pid) else {
+            let Some((_, pid)) = name.to_str().and_then(temporary_parts) else {
                 continue;
             };
             let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
             if is_file && pid != std::process::id() && !is_running(pid) {
+                #[cfg(any(windows, test))]
+                if let Err(error) = finish_dead_replace(&entry.path()) {
+                    // The temporary file stays: it is what tells the next
+                    // run to try again.
+                    tracing::warn!(%error, "a file of an earlier run could not be put back");
+                    continue;
+                }
                 let _ = fs::remove_file(entry.path());
             }
         }
     }
 }
 
-/// The process in the name of a temporary file that
+/// Puts back the file that a process had moved to [`aside_of`] `temporary`
+/// when it died in the middle of a replace ([`exchange`] on Windows), so
+/// that the rollback of its run finds the file. Only that end leaves both
+/// names: a replace that is done has no temporary file any more. An old copy
+/// alone is left where it is, because the person can have deleted the file
+/// since.
+#[cfg(any(windows, test))]
+fn finish_dead_replace(temporary: &Path) -> io::Result<()> {
+    let Some((file, _)) = temporary
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(temporary_parts)
+    else {
+        return Ok(());
+    };
+    if !aside_of(temporary).try_exists()? {
+        return Ok(());
+    }
+    // The full form of a path has no length limit.
+    let temporary = fs::canonicalize(temporary)?;
+    let path = temporary.with_file_name(file);
+    let cause = io::Error::other("the process of the replace ended");
+    put_back(&temporary, &path, &aside_of(&temporary), cause).map(|_| ())
+}
+
+/// Where a replace on Windows moves the old file while the new one is still
+/// at `temporary`.
+#[cfg(any(windows, test))]
+fn aside_of(temporary: &Path) -> PathBuf {
+    let mut aside = temporary.as_os_str().to_owned();
+    aside.push(".old");
+    PathBuf::from(aside)
+}
+
+/// The file and the process in the name of a temporary file that
 /// [`write_temporary`] made: `<name>.<pid>.<n>.archestra-tmp`.
-fn temporary_pid(name: &str) -> Option<u32> {
+fn temporary_parts(name: &str) -> Option<(&str, u32)> {
     let rest = name.strip_suffix(".archestra-tmp")?;
     let (rest, counter) = rest.rsplit_once('.')?;
     let (file, pid) = rest.rsplit_once('.')?;
     counter.parse::<u64>().ok()?;
     (!file.is_empty()).then_some(())?;
-    pid.parse().ok()
+    Some((file, pid.parse().ok()?))
 }
 
 /// `false` only when no process has this id.
@@ -361,10 +409,8 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
     };
     // Windows moves the file that was there to this name first. It is not
     // the name of a temporary file: should this process die right then, it
-    // is the only copy, and `remove_dead_temporaries` must leave it.
-    let mut aside = temporary.clone().into_os_string();
-    aside.push(".old");
-    let aside = PathBuf::from(aside);
+    // is the only copy, and `remove_dead_temporaries` puts it back.
+    let aside = aside_of(&temporary);
     // SAFETY: the three names are NUL-terminated and live for the call; the
     // last two parameters are reserved.
     let replaced = unsafe {
@@ -555,6 +601,20 @@ pub(crate) fn real_path(path: &Path) -> Result<PathBuf, LinkError> {
         },
         _ => Ok(path.to_path_buf()),
     }
+}
+
+/// The file that a path names through symbolic links, also when that file
+/// is not there: a run that died in a replace on Windows moved it away.
+fn end_of_links(path: &Path) -> PathBuf {
+    let mut end = path.to_path_buf();
+    // Links can name each other in a circle.
+    for _ in 0..40 {
+        let Ok(target) = fs::read_link(&end) else {
+            break;
+        };
+        end = end.parent().unwrap_or(Path::new("")).join(target);
+    }
+    end
 }
 
 #[cfg(test)]

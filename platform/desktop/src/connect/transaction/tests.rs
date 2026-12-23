@@ -15,7 +15,7 @@ use crate::connect::command::CommandOutput;
 use crate::connect::json_text::Document;
 use crate::connect::progress::Recorder;
 use crate::connect::undo::Undo;
-use crate::connect::{Hooks, Options, Stop, StopAt, Timings};
+use crate::connect::{FileHook, Hooks, Options, Stop, StopAt, Timings};
 
 const BASE_URL: &str = "https://archestra.example";
 
@@ -953,6 +953,70 @@ fn the_recovery_removes_temporary_files_that_a_dead_run_left() {
     assert_eq!(home.tree(), expected);
 }
 
+/// On Windows a replace moves the file away before it puts the new one in
+/// its place. A run that died between the two left no file at the name: the
+/// recovery puts it back, and only then undoes the run. An old copy whose
+/// replace was done stays where it is: the person deleted the file since.
+/// For a link (dotfiles), all of it is beside the file that the link names.
+#[test]
+fn the_recovery_puts_back_a_file_that_a_dead_replace_moved_away() {
+    for (died_in_the_replace, linked) in [(true, false), (true, true), (false, false)] {
+        if linked && cfg!(windows) {
+            continue;
+        }
+        let home = Home::new();
+        let settings = if linked {
+            "dotfiles/claude.json"
+        } else {
+            ".claude/settings.json"
+        };
+        #[cfg(unix)]
+        if linked {
+            home.write(settings, SETTINGS);
+            let link = home.file(".claude/settings.json");
+            std::fs::remove_file(&link).expect("remove");
+            std::os::unix::fs::symlink("../dotfiles/claude.json", link).expect("link");
+        }
+        let mut expected = home.tree();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.hooks.crash = Some(Stop {
+            step: 0,
+            at: StopAt::BeforeChange,
+        });
+        let error = run
+            .connect(&plan(json!([
+                {"id": "x", "type": "jsonSet", "file": settings_file(), "at": ["env", "X"], "value": "1"}
+            ])))
+            .expect_err("crash");
+        assert!(matches!(error, ConnectError::Stopped), "{error}");
+        let mut gone = waiting_process();
+        drop(gone.stdin.take());
+        gone.wait().expect("wait");
+        let temporary = format!("{settings}.{}.0.archestra-tmp", gone.id());
+        let aside = format!("{temporary}.old");
+        std::fs::rename(home.file(settings), home.file(&aside)).expect("move");
+        if died_in_the_replace {
+            home.write(&temporary, r#"{"env":{"X":"1"}}"#);
+        } else {
+            let old = expected.remove(settings).expect("settings");
+            expected.insert(aside, old);
+        }
+
+        run.hooks.crash = None;
+        let engine = run.engine();
+        let session = engine.open(app()).expect("open");
+        let recovered = session.recovered().expect("recovered");
+        assert!(recovered.rollback.is_complete(), "{:?}", recovered.rollback);
+        drop(session);
+        assert_eq!(
+            home.tree(),
+            expected,
+            "in the replace: {died_in_the_replace}, a link: {linked}"
+        );
+    }
+}
+
 #[test]
 fn connect_twice_changes_nothing_and_disconnect_twice_finds_nothing() {
     let home = Home::new();
@@ -1099,6 +1163,76 @@ fn a_writer_that_replaces_the_file_before_the_rename_is_seen() {
     let settings = home.json(".claude/settings.json");
     assert_eq!(settings["theme"], "light");
     assert_eq!(settings["env"]["A"], "1");
+}
+
+/// A person who deletes `settings.json` once, after the check of an edit
+/// and right before its rename.
+fn deletes_the_settings_after_the_check() -> Option<FileHook> {
+    let once = AtomicBool::new(false);
+    Some(Arc::new(move |path: &Path| {
+        if path.ends_with("settings.json") && !once.swap(true, Ordering::SeqCst) {
+            std::fs::remove_file(path).expect("the person deletes it");
+        }
+    }))
+}
+
+/// What the person deleted does not come back. The setup needs the file, so
+/// a connect makes a new one with the setup's own key alone, and the
+/// journal and the receipt say that it made it: a rollback and a disconnect
+/// take it away again.
+#[test]
+fn a_file_deleted_right_before_a_connects_rename_does_not_come_back() {
+    for fault in [false, true] {
+        let home = Home::new();
+        let mut after = home.tree();
+        after.remove(".claude/settings.json");
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.hooks.after_check = deletes_the_settings_after_the_check();
+        run.hooks.fault = fault.then_some(Stop {
+            step: 0,
+            at: StopAt::AfterChange,
+        });
+        let connected = run.connect(&plan(json!([
+            {"id": "a", "type": "jsonSet", "file": settings_file(), "at": ["env", "A"], "value": "1"}
+        ])));
+        if fault {
+            let error = connected.expect_err("fault");
+            let ConnectError::Failed { rollback, .. } = error else {
+                panic!("{error}");
+            };
+            assert!(rollback.is_complete(), "{rollback:?}");
+        } else {
+            connected.expect("connect");
+            assert_eq!(
+                home.json(".claude/settings.json"),
+                json!({"env": {"A": "1"}})
+            );
+            let outcome = run.disconnect().expect("disconnect");
+            assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
+        }
+        assert_eq!(home.tree(), after, "fault: {fault}");
+    }
+}
+
+/// The same in a disconnect, which needs no file: it stays deleted.
+#[test]
+fn a_file_deleted_right_before_a_disconnects_rename_stays_deleted() {
+    let home = Home::new();
+    let mut after = home.tree();
+    after.remove(".claude/settings.json");
+    let claude = FakeClaude::new(&home);
+    let mut run = Run::new(&home, &claude);
+    run.connect(&plan(json!([
+        {"id": "a", "type": "jsonSet", "file": settings_file(), "at": ["env", "A"], "value": "1"},
+        {"id": "l", "type": "jsonListAdd", "file": settings_file(), "at": ["permissions", "allow"], "values": ["x"]}
+    ])))
+    .expect("connect");
+    run.hooks.after_check = deletes_the_settings_after_the_check();
+    let outcome = run.disconnect().expect("disconnect");
+    assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
+    assert!(outcome.receipt.is_none());
+    assert_eq!(home.tree(), after);
 }
 
 #[test]

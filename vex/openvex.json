@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-17T14:25:44Z",
-  "version": 597,
+  "timestamp": "2026-12-23T16:52:21Z",
+  "version": 598,
   "statements": [
     {
       "vulnerability": {
@@ -14318,6 +14318,25 @@
       "timestamp": "2026-11-30T17:30:40Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "openssl-provider-legacy ships only OpenSSL's legacy provider module (ossl-modules/legacy.so, which exports only OSSL_provider_init) with legacy algorithms such as MD4 and RC4. The vulnerable code is in libssl or libcrypto, which Debian packages separately in libssl3t64."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-119170"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/python-3.12@3.12.16-r7?os_name=alpine&os_version=3.23"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-23T16:52:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships CPython 3.12.16. CVE-2026-119170 is a regression in how hashlib enforces FIPS-approved algorithms when OpenSSL runs in FIPS mode; it was introduced in CPython 3.14.10 and fixed in 3.14.11, and the CVE record states that only Python 3.14.10 is affected and all other versions are not (https://osv.dev/vulnerability/CVE-2026-119170, python/cpython#160923). The 3.12 branch never received the change, so the vulnerable code is not in this image. Scanners that report every version below 3.14.11 as affected are reading the range without its introduced bound."
     }
   ]
 }

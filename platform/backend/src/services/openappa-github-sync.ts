@@ -50,9 +50,9 @@ import {
 } from "@/openappa/declarations";
 import {
   asRecord,
-  includesRepositoryBatteries,
   isPolicyChangeBranch,
   isServerRulesBranch,
+  includesRepositoryBatteries,
   isServerRulesFile,
   isServerRulesFolder,
   REPOSITORY_BATTERIES_INCLUDE,
@@ -72,7 +72,6 @@ import {
   strayBatteryFiles,
 } from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
-import { serverValidationsRefusal } from "@/openappa/validation-inspection";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
@@ -2883,15 +2882,11 @@ async function judgeGithubPull(params: {
     });
     if (!permissions.guardrailsPolicy?.includes("update")) {
       // A server's editor may change the policy file only to attach or
-      // detach a bundled battery for servers they may edit, with validations
-      // of those servers alone, from a server's branch, while self-service is
-      // in force.
-      const validations = policyFiles.filter((path) => path !== source.path);
+      // detach a bundled or repository battery for servers they may edit, from a server's
+      // branch, while self-service is in force.
       const batteries =
-        policyFiles.includes(source.path) &&
-        validations.every((path) =>
-          isValidationFile(source, validationFolder, path),
-        ) &&
+        policyFiles.length === 1 &&
+        policyFiles[0] === source.path &&
         isServerRulesBranch(params.ref ?? "") &&
         selfServiceActive(
           await OpenAppaGithubSyncModel.find(source.organizationId),
@@ -2900,7 +2895,6 @@ async function judgeGithubPull(params: {
               ...params,
               userId,
               email,
-              validations,
               prefixes:
                 prefixes ?? (await catalogToolPrefixes(source.organizationId)),
             })
@@ -2931,9 +2925,8 @@ async function judgeGithubPull(params: {
 /**
  * Whether a member without the permission to update guardrails may make a
  * pull request's change to the policy file: false when it only attaches or
- * detaches bundled batteries for MCP servers they may edit, with validations
- * that call those servers' tools alone, else the refusal to post. Null for a
- * read that failed for now.
+ * detaches bundled or repository batteries for MCP servers they may edit, else the refusal
+ * to post. Null for a read that failed for now.
  */
 async function batteryChangeRefusal(params: {
   source: PolicySource;
@@ -2942,8 +2935,6 @@ async function batteryChangeRefusal(params: {
   branch: string;
   userId: string;
   email: string;
-  /** The validations the pull request changes with the policy file. */
-  validations: string[];
   prefixes: Awaited<ReturnType<typeof catalogToolPrefixes>>;
 }): Promise<PullOutcome | false | null> {
   const { source, base, prefixes } = params;
@@ -2978,22 +2969,11 @@ async function batteryChangeRefusal(params: {
   }
   let before: string | null;
   let after: string | null;
-  // Each validation as it was and as it becomes, whichever of the two exist.
-  let validations: { path: string; content: string }[];
-  const versionsOf = (path: string) =>
-    Promise.all(
-      [mergeBase, params.head].map((commit) =>
-        githubFileAt({ base, token, commit, path }),
-      ),
-    );
   try {
-    [before = null, after = null] = await versionsOf(source.path);
-    const files = await Promise.all(params.validations.map(versionsOf));
-    validations = params.validations.flatMap((path, index) =>
-      (files[index] ?? []).flatMap((content) =>
-        content === null ? [] : [{ path, content }],
-      ),
-    );
+    [before, after] = await Promise.all([
+      githubFileAt({ base, token, commit: mergeBase, path: source.path }),
+      githubFileAt({ base, token, commit: params.head, path: source.path }),
+    ]);
   } catch (err) {
     logger.warn(
       { organizationId: source.organizationId, repo: source.repo, err },
@@ -3006,14 +2986,28 @@ async function batteryChangeRefusal(params: {
   // What every battery either version includes declares, uploaded packages
   // too: a binding another battery declares is that battery's server list.
   let included: Map<string, readonly string[] | null>;
+  let repositoryNamespaces: string[][];
   try {
-    const resolutions = await Promise.all(
-      [before, after].map((content) =>
-        openappaDeclarations.resolve({
-          organizationId: source.organizationId,
-          content,
-        }),
+    const [resolutions, repository] = await Promise.all([
+      Promise.all(
+        [before, after].map((content) =>
+          openappaDeclarations.resolve({
+            organizationId: source.organizationId,
+            content,
+          }),
+        ),
       ),
+      // Read where the pull request starts from: what it does to a battery's
+      // folder is no server editor's to change.
+      includesRepositoryBatteries(after)
+        ? openappaRepositoryIncludes.readBatteries({
+            source,
+            commit: mergeBase,
+          })
+        : null,
+    ]);
+    repositoryNamespaces = [...(repository?.batteries.values() ?? [])].map(
+      ({ namespaces }) => namespaces,
     );
     included = new Map(
       resolutions.flatMap(({ entries }) =>
@@ -3045,6 +3039,7 @@ async function batteryChangeRefusal(params: {
       openappaRepositoryIncludes.isRepositoryFile(entry)
         ? []
         : (included.get(entry) ?? null),
+    repositoryNamespaces,
   });
   if ("refused" in change) return refuse(change.refused);
   for (const prefix of change.prefixes) {
@@ -3070,10 +3065,6 @@ async function batteryChangeRefusal(params: {
           },
         )} in the MCP registry`,
       );
-  }
-  for (const file of validations) {
-    const refused = await serverValidationsRefusal([file], change.prefixes);
-    if (refused) return refuse(refused);
   }
   return false;
 }

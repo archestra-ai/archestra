@@ -79,6 +79,8 @@ export const TaskTypeSchema = z.enum([
   "jira_chatops_poll",
   "chatops_message_replay",
   "nocturne_run_v2",
+  "webhook_trigger_delivery_execute",
+  "webhook_trigger_delivery_cleanup",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
 
@@ -156,6 +158,8 @@ export const TASK_LANES = {
     "jira_chatops_poll",
     "chatops_message_replay",
     "nocturne_run_v2",
+    "webhook_trigger_delivery_execute",
+    "webhook_trigger_delivery_cleanup",
   ],
 } as const satisfies Record<string, TaskType[]>;
 

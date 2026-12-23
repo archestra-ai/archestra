@@ -135,7 +135,8 @@ class ServiceAccountDelegationModel {
 
   /**
    * The scope as it is now: the agents' current versions, the account's
-   * federated credentials, and the schedules that run as it. Agents that no
+   * federated credentials, and the schedules and webhook triggers that run
+   * as it. Agents that no
    * longer exist are left out, so a deleted agent reads as changed.
    */
   static async getLiveScope(params: {
@@ -143,42 +144,48 @@ class ServiceAccountDelegationModel {
     organizationId: string;
     agentIds: string[];
   }): Promise<DelegationScope> {
-    const [agents, credentials, schedules] = await Promise.all([
-      params.agentIds.length === 0
-        ? []
-        : db
-            .select({
-              id: schema.agentsTable.id,
-              version: schema.agentsTable.latestVersion,
-            })
-            .from(schema.agentsTable)
-            .where(
-              and(
-                inArray(schema.agentsTable.id, params.agentIds),
-                eq(schema.agentsTable.organizationId, params.organizationId),
-                // A deleted agent reads as missing, and so as changed.
-                isNull(schema.agentsTable.deletedAt),
+    const [agents, credentials, schedules, webhookTriggers] = await Promise.all(
+      [
+        params.agentIds.length === 0
+          ? []
+          : db
+              .select({
+                id: schema.agentsTable.id,
+                version: schema.agentsTable.latestVersion,
+              })
+              .from(schema.agentsTable)
+              .where(
+                and(
+                  inArray(schema.agentsTable.id, params.agentIds),
+                  eq(schema.agentsTable.organizationId, params.organizationId),
+                  // A deleted agent reads as missing, and so as changed.
+                  isNull(schema.agentsTable.deletedAt),
+                ),
               ),
+        db
+          .select({
+            id: schema.serviceAccountFederatedCredentialsTable.id,
+            providerId:
+              schema.serviceAccountFederatedCredentialsTable.providerId,
+            audience: schema.serviceAccountFederatedCredentialsTable.audience,
+            subject: schema.serviceAccountFederatedCredentialsTable.subject,
+            claimConditions:
+              schema.serviceAccountFederatedCredentialsTable.claimConditions,
+          })
+          .from(schema.serviceAccountFederatedCredentialsTable)
+          .where(
+            eq(
+              schema.serviceAccountFederatedCredentialsTable.serviceAccountId,
+              params.serviceAccountId,
             ),
-      db
-        .select({
-          id: schema.serviceAccountFederatedCredentialsTable.id,
-          providerId: schema.serviceAccountFederatedCredentialsTable.providerId,
-          audience: schema.serviceAccountFederatedCredentialsTable.audience,
-          subject: schema.serviceAccountFederatedCredentialsTable.subject,
-          claimConditions:
-            schema.serviceAccountFederatedCredentialsTable.claimConditions,
-        })
-        .from(schema.serviceAccountFederatedCredentialsTable)
-        .where(
-          eq(
-            schema.serviceAccountFederatedCredentialsTable.serviceAccountId,
-            params.serviceAccountId,
-          ),
-        )
-        .orderBy(asc(schema.serviceAccountFederatedCredentialsTable.id)),
-      ServiceAccountDelegationModel.listSchedules(params.serviceAccountId),
-    ]);
+          )
+          .orderBy(asc(schema.serviceAccountFederatedCredentialsTable.id)),
+        ServiceAccountDelegationModel.listSchedules(params.serviceAccountId),
+        ServiceAccountDelegationModel.listWebhookTriggers(
+          params.serviceAccountId,
+        ),
+      ],
+    );
     return {
       agentVersions: Object.fromEntries(
         agents.map((agent) => [agent.id, agent.version]),
@@ -189,7 +196,31 @@ class ServiceAccountDelegationModel {
         agentId,
         messageTemplate,
       })),
+      webhookTriggers: webhookTriggers.map(
+        ({ id, agentId, instructions, fields }) => ({
+          id,
+          agentId,
+          instructions,
+          fields,
+        }),
+      ),
     };
+  }
+
+  /** The webhook triggers that run as the account: each one makes it act. */
+  static async listWebhookTriggers(serviceAccountId: string) {
+    const triggers = schema.webhookTriggersTable;
+    return db
+      .select({
+        id: triggers.id,
+        name: triggers.name,
+        agentId: triggers.agentId,
+        instructions: triggers.instructions,
+        fields: triggers.fields,
+      })
+      .from(triggers)
+      .where(eq(triggers.actingServiceAccountId, serviceAccountId))
+      .orderBy(asc(triggers.id));
   }
 
   /** The schedules that run as the account: each one makes it act. */

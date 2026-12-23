@@ -42,6 +42,7 @@ import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { parseSkillManifest, SkillParseError } from "@/skills/parser";
@@ -439,6 +440,36 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
       status: s.status,
       runKind: s.run_kind,
     }),
+  },
+  create_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  update_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  delete_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  enable_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  disable_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
   },
 
   resolve_openappa_yell: {

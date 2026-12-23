@@ -51,6 +51,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 
 /**
@@ -1474,6 +1475,12 @@ export const AUDIT_DECISIONS = {
   resourceNameClaimsTable: {
     audited: false,
     reason: "kept by migration 0668; no code reads or writes it",
+  },
+  webhookTriggersTable: { audited: true, model: WebhookTriggerModel },
+  webhookTriggerDeliveriesTable: {
+    audited: false,
+    reason:
+      "delivery log written by senders' signed requests and the worker; the worker audits each delivery that starts a run or fails to (webhookTrigger.delivered)",
   },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 

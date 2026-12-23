@@ -36,8 +36,6 @@ A [battery](https://www.openappa.com/batteries) is a ready-made set of rules for
 
 Ask the APPA Keeper, for example "Cover my GitHub server with a battery". It proposes the batteries that fit your MCP servers, and you approve the change.
 
-The change also adds a [validation](#validating-the-policy) for each server: a short scenario that shows what the battery decides there. It runs every time the policy changes, and goes away when you detach the battery.
-
 Some batteries call an API to decide, for example to check if a repository is public. Such a battery needs a token: the APPA Keeper asks you to set one up in the chat. You can also add it on the **Batteries** tab: open the battery and set its token under **Credentials**.
 
 ![The Batteries tab listing the batteries that ship with Archestra, with their status and servers](/docs/automated_screenshots/platform-openappa_batteries.webp)

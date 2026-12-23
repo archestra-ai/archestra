@@ -131,56 +131,6 @@ export function textBeforeDiff(after: string, diff: string): string | null {
   return `${before.join("\n")}${unterminated ? "" : "\n"}`;
 }
 
-/** A validation a policy change adds, with how the preview's replay went. */
-export type AddedValidation = {
-  path: string;
-  content: string;
-  status: "passed" | "failed" | "cannot_run" | null;
-};
-
-/** The validations a policy change adds, and the paths of those it removes. */
-export function parseChangeValidations(output: unknown): {
-  added: AddedValidation[];
-  removed: string[];
-} {
-  const value = parsePolicyOutput(output);
-  const results = new Map(
-    objects(value?.validations).map((file) => [file.path, file.status]),
-  );
-  return {
-    added: objects(value?.validationFiles).flatMap(({ path, content }) => {
-      if (typeof path !== "string" || typeof content !== "string") return [];
-      const status = results.get(path);
-      return [
-        {
-          path,
-          content,
-          status:
-            status === "passed" ||
-            status === "failed" ||
-            status === "cannot_run"
-              ? status
-              : null,
-        },
-      ];
-    }),
-    removed: Array.isArray(value?.removedValidations)
-      ? value.removedValidations.filter(
-          (path): path is string => typeof path === "string",
-        )
-      : [],
-  };
-}
-
-function objects(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value)
-    ? value.filter(
-        (item): item is Record<string, unknown> =>
-          typeof item === "object" && item !== null,
-      )
-    : [];
-}
-
 /** A server's rules always travel as a pull request, named or not. */
 function deliveryOf(
   value: Record<string, unknown>,

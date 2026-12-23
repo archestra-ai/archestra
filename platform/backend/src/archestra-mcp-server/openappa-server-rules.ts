@@ -41,14 +41,6 @@ const ExpectedCommitSchema = z
   .regex(/^[a-f0-9]{40}$/)
   .describe("`expectedCommit` from get_guardrails_server_rules.");
 
-const ValidationSchema = z
-  .string()
-  .max(65536)
-  .nullish()
-  .describe(
-    "With attach: one .appa validation of what the battery decides for that server, calling only the server's own tools and appa/do_something. The preview's `needsValidation` says when one is needed.",
-  );
-
 const BatterySchema = z
   .strictObject({
     name: z
@@ -59,7 +51,6 @@ const BatterySchema = z
     change: z
       .enum(["attach", "detach"])
       .describe("Attach the battery to this server, or detach it."),
-    validation: ValidationSchema,
     others: z
       .array(
         z.strictObject({
@@ -67,7 +58,6 @@ const BatterySchema = z
           change: z
             .enum(["attach", "detach"])
             .describe("Attach the battery to that server, or detach it."),
-          validation: ValidationSchema,
         }),
       )
       .min(1)
@@ -117,7 +107,7 @@ const registry = defineArchestraTools([
     title: "Preview an MCP server's Guardrails rules change",
     annotations: { readOnlyHint: true },
     description:
-      "Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`, plus `rootChange` when appa.toml does not include the self-service folder yet and gains its `<folder>/*.toml` entry, once for every server. A battery change's diff is appa.toml's, limited to which batteries govern the server's tools; `needsValidation` lists each server it attaches the battery to that no validation checks yet, with the battery's rules under that server's tool names, and `validations` holds the replay of the ones sent. The whole organization policy is validated with the file folded in, as Git sync will compose it after the merge. This saves and opens nothing. Pass the complete file and `expectedCommit` from get_guardrails_server_rules. Rules may name only tools that carry the file's tool prefix, or all of them as `<tool prefix>__*` (each tool the file has no rule of its own for), annotators are named `<tool prefix>.<name>`, and the file declares no authority or sanitizer: it reaches the organization's through an attention mark an authority permits, or a tag, and a tool_output sanitizer also needs the tool under [policy.deployment] confined_results. Git sync refuses any other file, whoever merged it. Root rules for the same tool keep priority. The user sees the result as a diff. `autoMerge` says whether the pull request merges by itself once its checks pass. Follow the result's `instruction`.",
+      "Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`, plus `rootChange` when appa.toml does not include the self-service folder yet and gains its `<folder>/*.toml` entry, once for every server. A battery change's diff is appa.toml's, limited to which batteries govern the server's tools. The whole organization policy is validated with the file folded in, as Git sync will compose it after the merge. This saves and opens nothing. Pass the complete file and `expectedCommit` from get_guardrails_server_rules. Rules may name only tools that carry the file's tool prefix, or all of them as `<tool prefix>__*` (each tool the file has no rule of its own for), annotators are named `<tool prefix>.<name>`, and the file declares no authority or sanitizer: it reaches the organization's through an attention mark an authority permits, or a tag, and a tool_output sanitizer also needs the tool under [policy.deployment] confined_results. Git sync refuses any other file, whoever merged it. Root rules for the same tool keep priority. The user sees the result as a diff. `autoMerge` says whether the pull request merges by itself once its checks pass. Follow the result's `instruction`.",
     schema: ServerChangeSchema,
     handler: ({ args, context }) =>
       answered(async () => {
@@ -129,13 +119,11 @@ const registry = defineArchestraTools([
                 catalogId: args.mcpServerId,
                 battery: args.battery.name,
                 change: args.battery.change,
-                ...validationOf(args.battery),
                 ...(args.battery.others
                   ? {
                       others: args.battery.others.map((other) => ({
                         catalogId: other.mcpServerId,
                         change: other.change,
-                        ...validationOf(other),
                       })),
                     }
                   : {}),
@@ -183,13 +171,11 @@ const registry = defineArchestraTools([
                 catalogId: args.mcpServerId,
                 battery: args.battery.name,
                 change: args.battery.change,
-                ...validationOf(args.battery),
                 ...(args.battery.others
                   ? {
                       others: args.battery.others.map((other) => ({
                         catalogId: other.mcpServerId,
                         change: other.change,
-                        ...validationOf(other),
                       })),
                     }
                   : {}),
@@ -244,11 +230,6 @@ const registry = defineArchestraTools([
 export const toolEntries = registry.toolEntries;
 export const tools = registry.tools;
 export const toolShortNames = registry.toolShortNames;
-
-/** The validation a call really sends: strict clients fill an unused one with "" or null. */
-function validationOf(step: { validation?: string | null }) {
-  return step.validation?.trim() ? { validation: step.validation } : {};
-}
 
 function callerOf(context: ArchestraContext) {
   const { organizationId, userId } = context;

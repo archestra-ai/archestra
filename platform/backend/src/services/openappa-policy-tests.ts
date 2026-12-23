@@ -22,7 +22,6 @@ import {
   policyTestFilesHash,
 } from "@/openappa/policy-test-hashes";
 import { withOpenappaReplayOwner } from "@/openappa/replay-owner";
-import { inspectValidations } from "@/openappa/validation-inspection";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { loadAppaGithubPolicyTests } from "@/services/openappa-github-sync";
 import { ApiError } from "@/types";
@@ -30,6 +29,7 @@ import {
   type PolicyTestCollection,
   type PolicyTestFile,
   PolicyTestFilesSchema,
+  PolicyTestInspectionSchema,
   PolicyTestResultSchema,
   type PolicyTestRunResult,
   PolicyTestRunResultSchema,
@@ -56,12 +56,16 @@ function enabled() {
 }
 export async function inspectOpenAppaPolicyTests(files: PolicyTestFile[]) {
   enabled();
-  return inspectValidations(files);
+  const native = await import("@archestra/openappa-rs");
+  return PolicyTestInspectionSchema.parse(
+    JSON.parse(
+      await native.inspectOpenappaPolicyTests(JSON.stringify({ files })),
+    ),
+  );
 }
 export async function getOpenAppaPolicyTests(
   organizationId: string,
-  /** Null for a read Archestra makes itself. */
-  userId: string | null,
+  userId: string,
 ): Promise<PolicyTestCollection> {
   return loadPolicyTestCollection(organizationId, userId);
 }
@@ -481,29 +485,31 @@ async function evaluateWithDraftHelpers(
   };
 }
 /**
- * Replays the saved validations, with any the change adds, against an unsaved
- * policy, without recording a run, so a policy preview shows which checks the
- * change would break. Null when there are none or they cannot be read or
- * replayed: the policy preview must not fail because of its checks.
+ * Replays the saved validations against an unsaved policy, without recording
+ * a run, so a policy preview shows which checks the change would break. Null
+ * when there are no saved validations or they cannot be read or replayed: the
+ * policy preview must not fail because of its checks.
  */
 export async function replaySavedValidations(params: {
   organizationId: string;
-  userId: string | null;
+  userId: string;
   proposedPolicy: { content: string; expectedRevision: number };
-  /** The suite as loaded, and its files with the ones the change adds. */
-  suite: { collection: PolicyTestCollection; files: PolicyTestFile[] } | null;
 }) {
-  const { suite, ...policy } = params;
-  if (!suite || suite.collection.error || !suite.files.length) return null;
+  if (!enterpriseTier.isOpenappaActive()) return null;
   try {
+    const collection = await loadPolicyTestCollection(
+      params.organizationId,
+      params.userId,
+    );
+    if (collection.error || !collection.files.length) return null;
     return await replayOpenAppaDraft(
       {
-        ...policy,
-        files: suite.files,
-        sourceVersion: suite.collection.version,
-        directory: suite.collection.directory,
+        ...params,
+        files: collection.files,
+        sourceVersion: collection.version,
+        directory: collection.directory,
       },
-      suite.collection,
+      collection,
     );
   } catch (error) {
     logger.warn(

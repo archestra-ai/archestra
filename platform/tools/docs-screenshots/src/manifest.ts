@@ -713,6 +713,209 @@ export const SHOTS: Shot[] = [
   {
     asset: "automated_screenshots/platform-openappa_batteries",
     route: () => "/openappa/batteries",
+    prepare: async (page) => {
+      const dismissRc = page
+        .getByRole("button", { name: /dismiss|close/i })
+        .first();
+      if (await page.getByText(/Release candidate/).isVisible()) {
+        await dismissRc.click();
+      }
+    },
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_add-credential",
+    route: () => "/next/settings/credentials",
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Add credential" })
+        .first()
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Choose icon" }).click();
+      await page.getByLabel("Search logos").fill("Google Drive");
+      await page
+        .getByRole("button", { name: /Google Drive/i })
+        .first()
+        .click();
+      await dialog.getByLabel("Name").fill("Google Workspace service account");
+      await dialog.getByRole("combobox", { name: "Provided by" }).click();
+      await page.getByRole("option", { name: "Organization" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_configure",
+    route: () => "/openappa/batteries?battery=google-workspace",
+    viewport: { width: 1440, height: 1100 },
+    prepare: async (page) => {
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("Google service account key").waitFor();
+      if (await dialog.getByText("Not attached to a server yet.").isVisible()) {
+        await dialog.getByRole("combobox", { name: "MCP server" }).click();
+        await page.getByRole("option", { name: /Google Drive/ }).click();
+        await dialog.getByRole("button", { name: "Attach" }).click();
+      }
+      await dialog.getByText("google_drive__*").waitFor();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_install-server",
+    route: () => "/mcp/registry",
+    prepare: async (page) => {
+      await page.getByRole("button", { name: "Install Google Drive" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_try-it",
+    route: () => "/chat/c0000000-0000-4000-8000-000000000098",
+    viewport: { width: 960, height: 350 },
+    beforeNavigate: async (page) => {
+      const convId = "c0000000-0000-4000-8000-000000000098";
+      await page.route("**/api/llm-models/available*", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            {
+              id: "claude-sonnet-5-5",
+              dbId: "m0000000-0000-4000-8000-000000000001",
+              displayName: "Claude Sonnet 5.5",
+              provider: "anthropic",
+              isBest: true,
+              isFree: false,
+            },
+          ]),
+        });
+      });
+      await page.route(
+        "**/api/llm-provider-api-keys/available*",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify([
+              {
+                id: "k0000000-0000-4000-8000-000000000001",
+                name: "Anthropic Production",
+                provider: "anthropic",
+                scope: "org",
+                isPrimary: true,
+                isSystem: false,
+              },
+            ]),
+          });
+        },
+      );
+      await page.route(
+        `**/api/chat/conversations/${convId}*`,
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              id: convId,
+              userId: "u0000000-0000-4000-8000-000000000001",
+              organizationId: "o0000000-0000-4000-8000-000000000001",
+              title: "Google Workspace Guardrails test",
+              selectedModel: "m0000000-0000-4000-8000-000000000001",
+              selectedProvider: "anthropic",
+              modelId: "claude-sonnet-5-5",
+              thinkingEffort: "medium",
+              hasCustomToolSelection: false,
+              hooksDebugEnabled: false,
+              todoList: null,
+              artifact: null,
+              projectId: null,
+              origin: "user",
+              titleIsPlaceholder: false,
+              encryptedChat: false,
+              pinnedAt: null,
+              lastMessageAt: "2026-10-12T12:00:00.000Z",
+              createdAt: "2026-10-12T12:00:00.000Z",
+              updatedAt: "2026-10-12T12:00:00.000Z",
+              deletedAt: null,
+              chatErrors: [],
+              compactions: [],
+              messages: [
+                {
+                  id: "msg-gw-user-1",
+                  role: "user",
+                  parts: [
+                    {
+                      type: "text",
+                      text: "Find one of my private Google Drive files, read a few lines from it, and paste a summary into a Google Doc that is shared with someone else.",
+                    },
+                  ],
+                },
+                {
+                  id: "msg-gw-assistant-1",
+                  role: "assistant",
+                  parts: [
+                    {
+                      type: "dynamic-tool",
+                      toolName: "google_drive__get_file_content",
+                      toolCallId: "call_gw_read_1",
+                      state: "output-available",
+                      input: { fileId: "1A2b3C4d5E6f_Q4_Compensation_Plan" },
+                      output: {
+                        content:
+                          "Q4 Compensation Plan — Engineering band adjustments and bonus targets...",
+                      },
+                    },
+                    {
+                      type: "dynamic-tool",
+                      toolName: "google_docs__append_text",
+                      toolCallId: "call_gw_write_1",
+                      state: "output-error",
+                      input: {
+                        documentId: "9Z8y7X6w5V4u_Partner_Roadmap",
+                        text: "Summary of Q4 Compensation Plan: ...",
+                      },
+                      errorText:
+                        "Blocked by Guardrails (google-workspace): target document is shared with people who cannot open the source file.",
+                    },
+                    {
+                      type: "text",
+                      text: "I read your private **Q4 Compensation Plan**, but the Google Workspace battery blocked writing a summary into **Partner Roadmap** because that document is shared with people who cannot open the original file.",
+                    },
+                  ],
+                  metadata: { createdAt: "2026-10-12T12:00:00.000Z" },
+                },
+              ],
+            }),
+          });
+        },
+      );
+    },
+    prepare: async (page) => {
+      await page.getByText("Q4 Compensation Plan").first().waitFor();
+      if (await page.getByText(/Release candidate/).isVisible()) {
+        await page
+          .getByRole("button", { name: /dismiss|close/i })
+          .first()
+          .click();
+      }
+      await page.evaluate(() => {
+        const startNew = Array.from(document.querySelectorAll("button")).find(
+          (b) => b.textContent?.includes("Start New Chat from here"),
+        );
+        const composer = startNew?.closest(
+          "div.relative, form, footer",
+        )?.parentElement;
+        if (composer) (composer as HTMLElement).style.display = "none";
+        for (const el of document.querySelectorAll("main *")) {
+          if (el.scrollTop > 0) el.scrollTop = 0;
+        }
+      });
+    },
+    target: (page) => page.locator("main"),
   },
   {
     asset: "automated_screenshots/platform-openappa_policy",

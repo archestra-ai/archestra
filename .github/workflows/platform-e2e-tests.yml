@@ -1465,6 +1465,12 @@ jobs:
       # this step the network freezes they cause would come back unnoticed.
       - name: Assert the embedded network agent runs without limits
         run: |
+          pods=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
+            -n kube-system get pods -l app=kindnet -o name)
+          if [ -z "${pods}" ]; then
+            echo "FAILED: no kindnet pod found"
+            exit 1
+          fi
           limits=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
             -n kube-system get pods -l app=kindnet -o jsonpath='{.items[*].spec.containers[*].resources.limits}')
           if [ -n "${limits}" ]; then

@@ -1428,7 +1428,7 @@ function CredentialsSection({
         ) : null
       }
     >
-      {credentials.length > 0 &&
+      {credentials.some((credential) => !credential.optional) &&
         bindable &&
         available.isSuccess &&
         options.length === 0 && (

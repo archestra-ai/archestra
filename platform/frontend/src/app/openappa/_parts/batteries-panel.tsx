@@ -88,7 +88,10 @@ import {
   useRemoveBatteryInclude,
   useSetCredentialBinding,
 } from "@/lib/openappa-batteries.query";
-import type { OpenAppaBatteryChange } from "@/lib/openappa-chat-prompts";
+import {
+  type OpenAppaBatteryChange,
+  REPOSITORY_BATTERIES_ENTRY,
+} from "@/lib/openappa-chat-prompts";
 import {
   useAppaGithubSync,
   useAppaSelfService,
@@ -604,7 +607,7 @@ function BatteryDialog({
   credentials,
   catalogName,
   status,
-  changes: allowedChanges,
+  changes,
   editable,
   bindable,
   managedInGithub,
@@ -627,9 +630,9 @@ function BatteryDialog({
   const { summary, included } = row;
   const personalCredentials = (included ?? summary)?.principalCredentials ?? [];
   const fallbacks = (included ?? summary)?.principalFallbacks ?? {};
-  // The policy repository's own battery changes by its files alone.
+  // The policy repository's own battery is attached like any other, but its
+  // rules, and whether it is there at all, change by its files alone.
   const inRepository = isRepositoryBattery(row);
-  const changes = inRepository ? "none" : allowedChanges;
   const router = useRouter();
   const create = useCreateBatteryInstall();
   const bind = useSetCredentialBinding();
@@ -763,7 +766,7 @@ function BatteryDialog({
           <InlineNoticeText>
             This battery is in the policy repository, in{" "}
             <code className="font-mono">{`batteries/${row.name}`}</code>. Change
-            or remove it there.
+            its rules or remove it there.
           </InlineNoticeText>
         </InlineNotice>
       )}
@@ -778,7 +781,7 @@ function BatteryDialog({
                 Its rules check every tool call in the organization.
               </p>
             </div>
-            {staging ? (
+            {staging && !inRepository ? (
               // The switch shows the change Save asks for; the pull request
               // makes it.
               <Switch
@@ -796,7 +799,7 @@ function BatteryDialog({
               <Switch
                 id={`battery-include-${row.name}`}
                 checked={included !== null}
-                disabled={!writable || !summary || pending}
+                disabled={!writable || inRepository || !summary || pending}
                 onCheckedChange={(enabled) =>
                   enabled
                     ? create.mutate({ batteryName: row.name })
@@ -831,7 +834,7 @@ function BatteryDialog({
         <DialogSection
           title="Servers"
           description={
-            writable && servers.length === 1
+            writable && !inRepository && servers.length === 1
               ? "The battery checks tool calls to these servers. Detaching the last one also removes the battery from the policy."
               : "The battery checks tool calls to these servers."
           }
@@ -1110,8 +1113,15 @@ function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
  * A battery as a change names it. A battery the policy does not include yet
  * has no entry of its own, so it gets the one an include would spell: the
  * same spelling the backend gives a bundled battery or an uploaded package.
+ * The policy repository's batteries share the one entry the policy file holds.
  */
 export function launchBattery(row: BatteryTableRow) {
+  if (isRepositoryBattery(row))
+    return {
+      name: row.name,
+      entry: REPOSITORY_BATTERIES_ENTRY,
+      namespaces: row.summary?.namespaces ?? [],
+    };
   const hash =
     row.summary && row.summary.source !== "bundled"
       ? row.summary.contentHash

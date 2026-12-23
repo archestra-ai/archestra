@@ -34,11 +34,18 @@ const NOTES_KEY = "APPA_PROVIDER_NOTES_KEY";
 /** The folder the policy is kept in, so every path is relative to it. */
 const FOLDER = "guardrails";
 
+/** The servers the batteries are attached to. */
+const ALIASES = `[aliases.mcp]
+notes = ["notes"]
+memos = ["memos"]
+`;
+
 const root = `include = ["${INCLUDE}"]
 
 [policy]
 version = 2
 
+${ALIASES}
 [[policy.tool]]
 name = "read"
 delta = {}
@@ -250,8 +257,7 @@ describe.each(["github", "gitlab"] as const)(
         const user = await makeUser();
         userId = user.id;
         await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
-        // A battery governs the server whose tools carry its name.
-        for (const name of ["notes", "memos"]) {
+        for (const name of ["notes", "memos", "team_notes"]) {
           const catalog = await makeInternalMcpCatalog({
             organizationId,
             name,
@@ -339,6 +345,112 @@ describe.each(["github", "gitlab"] as const)(
 
       expect(await push({})).toBeNull();
       expect(await served()).not.toContain("mcp/memos/");
+    });
+
+    test("a battery governs the servers it is attached to, whatever their names", async () => {
+      const unattached = root.replace(ALIASES, "");
+      const declared = async () =>
+        (await openappaBatteriesService.policyDeclarations(organizationId))
+          .batteries;
+      const listed = async () =>
+        (await openappaBatteriesService.listBatteries(organizationId)).find(
+          ({ name }) => name === "notes",
+        );
+      const catalogOf = async (name: string) => {
+        const [catalog] = await db
+          .select()
+          .from(schema.internalMcpCatalogTable)
+          .where(
+            and(
+              eq(schema.internalMcpCatalogTable.organizationId, organizationId),
+              eq(schema.internalMcpCatalogTable.name, name),
+            ),
+          );
+        return catalog?.id as string;
+      };
+      const change = async (content: string, step: "attach" | "detach") =>
+        openappaBatteriesService.serverChangeContent({
+          organizationId,
+          content,
+          batteryName: "notes",
+          catalogId: await catalogOf("team_notes"),
+          change: step,
+        });
+
+      // A server of the battery's own name is only suggested, never attached.
+      expect(await push(battery("notes"), unattached)).toBeNull();
+      expect(await declared()).toEqual([]);
+      expect(await listed()).toMatchObject({
+        source: "repository",
+        installs: [],
+      });
+      const notes = await catalogOf("notes");
+      expect(
+        (
+          await openappaBatteriesService.batteriesForCatalogs({
+            organizationId,
+            catalogIds: [notes],
+          })
+        ).get(notes),
+      ).toMatchObject({
+        battery: "notes",
+        status: "available",
+        include: INCLUDE,
+      });
+
+      const attached = await change(unattached, "attach");
+      expect(attached).toContain('notes = ["team_notes"]');
+      expect(await push(battery("notes"), attached)).toBeNull();
+      expect(await declared()).toMatchObject([
+        {
+          name: "notes",
+          status: "active",
+          servers: [{ target: "team_notes" }],
+        },
+      ]);
+
+      // Detaching the last server keeps the entry every folder shares.
+      const detached = await change(attached, "detach");
+      expect(detached).toContain(INCLUDE);
+      expect(detached).not.toContain("team_notes");
+      expect(await push(battery("notes"), detached)).toBeNull();
+      expect(await declared()).toEqual([]);
+    });
+
+    test("while Git sync is off, the page attaches and detaches a battery itself", async () => {
+      expect(await push(battery("notes"))).toBeNull();
+      await db
+        .update(schema.openappaGithubSyncTable)
+        .set({ interval: null })
+        .where(
+          eq(schema.openappaGithubSyncTable.organizationId, organizationId),
+        );
+      const saved = async () =>
+        (await GuardrailsPolicyModel.findLatest(organizationId))?.content;
+      const [catalog] = await db
+        .select()
+        .from(schema.internalMcpCatalogTable)
+        .where(eq(schema.internalMcpCatalogTable.name, "team_notes"));
+
+      const { installId } = await openappaBatteriesService.createInstall({
+        userId,
+        organizationId,
+        install: {
+          batteryName: "notes",
+          catalogId: catalog?.id,
+          packageHash: null,
+        },
+      });
+      expect(await saved()).toMatch(/notes = \["notes", "team_notes"\]/);
+      expect(await saved()).toContain(`include = ["${INCLUDE}"]`);
+
+      await openappaBatteriesService.deleteInstall({
+        userId,
+        organizationId,
+        id: installId as string,
+      });
+      expect(await saved()).toContain('notes = ["notes"]');
+      expect(await saved()).toContain(`include = ["${INCLUDE}"]`);
     });
 
     test("a refused folder names itself and the last accepted policy stays", async () => {

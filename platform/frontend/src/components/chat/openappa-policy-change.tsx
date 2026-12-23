@@ -3,7 +3,6 @@
 import { ArrowUpRight, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import Link from "@/components/link";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -13,7 +12,6 @@ import { cn } from "@/lib/utils/tailwind";
 import {
   isPolicyPreviewTool,
   isPolicySaveTool,
-  parseChangeValidations,
   parsePolicyChange,
   parsePolicyDelivery,
   parsePolicyOutput,
@@ -102,7 +100,6 @@ export function OpenAppaPolicyChange({
           </pre>
         </div>
       ) : null}
-      {validationChange ? null : <ChangeValidations output={output} />}
       {change.errors?.map((error) => (
         <InlineNotice key={error} variant="error">
           <TriangleAlert />
@@ -113,49 +110,6 @@ export function OpenAppaPolicyChange({
     </div>
   );
 }
-
-/** The validations that travel with a policy change, each with its replay. */
-function ChangeValidations({ output }: { output: unknown }) {
-  const { added, removed } = parseChangeValidations(output);
-  return (
-    <>
-      {added.map((file) => (
-        <div key={file.path} className="space-y-1.5">
-          <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-            <span>Adds the validation</span>
-            <span className="font-mono">{file.path}</span>
-            {file.status ? (
-              <Badge
-                variant={file.status === "passed" ? "secondary" : "outline"}
-                className="font-normal"
-              >
-                {ADDED_VALIDATION_STATUS[file.status]}
-              </Badge>
-            ) : null}
-          </p>
-          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs">
-            {file.content}
-          </pre>
-        </div>
-      ))}
-      {removed.map((path) => (
-        <p
-          key={path}
-          className="flex flex-wrap gap-x-2 text-xs text-muted-foreground"
-        >
-          <span>Removes the validation</span>
-          <span className="font-mono">{path}</span>
-        </p>
-      ))}
-    </>
-  );
-}
-
-const ADDED_VALIDATION_STATUS = {
-  passed: "Passed",
-  failed: "Failed",
-  cannot_run: "Could not run",
-} as const;
 
 type SaveResult = {
   tone: "success" | "warning";
@@ -205,12 +159,11 @@ export function getPolicySaveResult(output: unknown): SaveResult | null {
     Array.isArray(change.effective.batteries) &&
     change.effective.batteries.every((battery) => battery.status === "active");
   const active = healthy && change.enforcement?.enabled === true;
-  const validations = savedWithValidations(output);
   return {
-    tone: active && validations?.tone !== "warning" ? "success" : "warning",
+    tone: active ? "success" : "warning",
     title: `Saved revision ${change.revision}`,
     detail: active
-      ? `enforcement on${validations ? ` · ${validations.detail}` : ""}`
+      ? "enforcement on"
       : change.effective?.error ||
         change.enforcement?.reason ||
         (change.enforcement?.enabled === false
@@ -221,18 +174,6 @@ export function getPolicySaveResult(output: unknown): SaveResult | null {
       : { label: "Check policy", href: "/openappa/policy", external: false },
     local: true,
   };
-}
-
-/** How the validations saved with a policy ran, or why they were not saved. */
-function savedWithValidations(
-  output: unknown,
-): Pick<SaveResult, "tone" | "detail"> | null {
-  const value = parsePolicyOutput(output);
-  if (typeof value?.validationError === "string")
-    return { tone: "warning", detail: "validation not saved" };
-  if (parseChangeValidations(output).added.length === 0) return null;
-  const run = validationRunResult(value?.run, value?.runError);
-  return { tone: run.tone, detail: `validation ${run.detail}` };
 }
 
 /**

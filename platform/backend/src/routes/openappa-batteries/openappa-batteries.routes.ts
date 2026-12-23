@@ -3,7 +3,6 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { openappaEnabled } from "@/openappa/service";
-import { detachingValidations } from "@/services/openappa-attach-validations";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
   BatteryInstallSchema,
@@ -179,16 +178,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      const { battery, installId } = await detachingValidations(
-        request.organizationId,
-        () =>
-          openappaBatteriesService.updateInstall({
-            userId: request.user.id,
-            organizationId: request.organizationId,
-            id: request.params.id,
-            changes: request.body,
-          }),
-      );
+      const { battery, installId } =
+        await openappaBatteriesService.updateInstall({
+          userId: request.user.id,
+          organizationId: request.organizationId,
+          id: request.params.id,
+          changes: request.body,
+        });
       // An update that unbinds the last catalog leaves no row to name, so the
       // record falls back to the battery the declaration is for.
       request.auditResourceId = { value: installId ?? battery.name };
@@ -206,13 +202,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      await detachingValidations(request.organizationId, () =>
-        openappaBatteriesService.deleteInstall({
-          userId: request.user.id,
-          organizationId: request.organizationId,
-          id: request.params.id,
-        }),
-      );
+      await openappaBatteriesService.deleteInstall({
+        userId: request.user.id,
+        organizationId: request.organizationId,
+        id: request.params.id,
+      });
       return { success: true as const };
     },
   );
@@ -227,13 +221,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      await detachingValidations(request.organizationId, () =>
-        openappaBatteriesService.removeInclude({
-          userId: request.user.id,
-          organizationId: request.organizationId,
-          name: request.params.name,
-        }),
-      );
+      await openappaBatteriesService.removeInclude({
+        userId: request.user.id,
+        organizationId: request.organizationId,
+        name: request.params.name,
+      });
       return { success: true as const };
     },
   );

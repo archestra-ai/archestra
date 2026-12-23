@@ -10,35 +10,15 @@ A validation is a unit test for one case the operator cares about: a short \`.ap
 
 Offer a validation only at these points, in one sentence, and never more than once per conversation:
 
-- **After a targeted behavior change is approved**: ask with one \`archestra__ask_user\` question, "Add a validation for this change?", with options "Write validation" and "Not now". Ask after the policy is saved or its pull request is opened. The validation is a separate change: preview replays it against the saved policy, so while a policy pull request is not merged, a failure means the change is not active yet.
+- **After a targeted behavior change is approved**, attaching a battery included: ask with one \`archestra__ask_user\` question, "Add a validation for this change?", with options "Write validation" and "Not now". Ask after the policy is saved or its pull request is opened. The validation is a separate change: preview replays it against the saved policy, so while a policy pull request is not merged, a failure means the change is not active yet.
 - **When the operator asks to validate the policy or write a validation**: go to **Get the case**.
 
 Do not offer one after a first policy or \`init\`, for explain, review, or yell requests, after the operator declines, or just to add coverage.
 
-Attaching a battery to a server is different: do not offer the validation, write it. See **Validate an attached battery**.
-
-## Validate an attached battery
-
-Every change that attaches a battery to a server carries a validation of that server under that battery, in the same change. The change's preview names each server that still needs one in \`needsValidation\`: its \`battery\`, its \`server\` prefix, the \`path\` to save the file at, and the battery's \`rules\` under that server's own tool names.
-
-1. Load \`references/validation-writing.md\`. Read the server's tools with \`archestra__inspect_guardrails_server\` for the real argument names.
-2. For each entry write one file that shows the battery's main promise for that server. Choose it from \`rules\`, in this order:
-   - Data that must stay inside: a read whose \`delta\` narrows \`audience\`, then a call that would show it to more people is denied. Use one of the server's own tools for that call; when it has none, use \`appa/do_something\` as \`references/validation-read-restriction.md\` shows, with the same call allowed before the read.
-   - Outside text that must not steer the agent: a read whose \`delta\` lowers \`trust\`, then a write that requires \`trusted\` is not simply allowed.
-   - A call that waits for approval: one with an \`attention\` mark.
-   Add one call the battery must leave alone, so the file also fails when the battery blocks too much.
-3. Expect what the battery promises, not what the first replay shows. Root rules come before the battery's and can decide the call instead. If a root rule is why the file fails, tell the operator; do not weaken the line.
-4. The first line is a \`#\` comment under 60 characters that says the promise in plain words. Use invented values, never real names or record ids.
-5. Preview the same change again with the file. In \`archestra__preview_guardrails_policy_change\` pass every file in \`validationFiles\`; in \`archestra__preview_guardrails_server_rules_change\` pass the text as that server's \`validation\`. Read its result in \`validations\`, fix mistakes in the file, and preview until it passes.
-6. A line that still reports \`cannot_run\`, for example because the battery's credential is not connected yet, does not stop the change: keep the file and say what it waits for. The same goes for a file that fails because the policy really does not keep the promise: say so and let the operator decide.
-7. Ask for approval once, for the change and its validations together, and say what each file checks. Never ask "Save this validation?" for them.
-
-After a local save the validation has run: report its result from \`run\`. With Git sync it runs once the pull request is merged and synced, and the result is on the Validations page. When a battery is detached, its validation goes with it (\`removedValidations\`).
-
 ## Get the case
 
 1. A concrete case names an action and the expected decision, plus starting conditions when they matter (for example, after reading private data). If the request or the change you just made gives one, go to **Write**.
-2. Otherwise read the policy and find the operator's own rules: root \`[[policy.tool]]\` rules that name a tool other than \`archestra__*\` or the catch-all \`*\`. The starter's controls for platform tools (\`run_command\`, \`ask_user\`), the catch-all, and battery rules are defaults: never offer them as cases. A battery's rules are checked when it is attached (**Validate an attached battery**).
+2. Otherwise read the policy and find the operator's own rules: root \`[[policy.tool]]\` rules that name a tool other than \`archestra__*\` or the catch-all \`*\`. The starter's controls for platform tools (\`run_command\`, \`ask_user\`), the catch-all, and battery rules are defaults: never offer them as cases.
    - **With own rules**: before offering a case about an MCP server tool, check the caller-readable stored inventory as **Write** step 1 says. A \`[[policy.tool]]\` entry in \`organization.appa.toml\` alone does not prove a registered MCP server lists that tool. If no inspected catalog lists a rule's tool, tell the operator instead of presenting it as a registered server tool. Then ask one \`archestra__ask_user\` question, "Which case should the validation cover?", with one or two options, each a case one of those rules decides. Name only tools and rules that appear in the policy; the operator types their own case in its "Type something" field.
    - **Without own rules**: do not ask for a case and do not call \`archestra__ask_user\`. Say in one or two sentences that the policy has only the default rules, so there is nothing of theirs to validate yet, and that you will offer a validation after they change the policy. Do not suggest an example change or name a tool or server. End the turn.
    - Either way, that is your whole reply: do not read the suite first, summarize the policy or existing validations, or offer to review them. Inspect only the tools needed to confirm the offered cases.

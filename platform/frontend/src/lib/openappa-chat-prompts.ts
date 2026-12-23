@@ -38,6 +38,15 @@ const POLICY_LAUNCH_PROMPTS = {
   validatePolicy: OPENAPPA_SUGGESTED_LAUNCH_PROMPTS.validatePolicy.prompt,
 } as const;
 
+/** The one `include` entry the policy repository's own batteries share. */
+export const REPOSITORY_BATTERIES_ENTRY = "batteries/*/appa.toml";
+
+const isRepositoryBattery = (battery: { entry: string }) =>
+  battery.entry === REPOSITORY_BATTERIES_ENTRY;
+
+const KEEP_REPOSITORY_ENTRY =
+  "Its entry in `include` takes in every battery of the policy repository, so leave `include` as it is.";
+
 const TARGET_LAUNCH_PROMPTS = {
   /** Servers and gateways row: a coverage review scoped to one target. */
   reviewCoverage: (subject: string) =>
@@ -60,13 +69,21 @@ const BATTERY_LAUNCH_PROMPTS: {
     `Remove the battery "${battery.name}" from my OpenAPPA policy: take its entry out of \`include\`, with the \`[aliases.mcp]\` lines that point its namespaces at MCP servers.`,
   /** The dialog's Attach to a server. */
   attachBattery: ({ battery, server }) =>
-    `Attach the battery "${battery.name}" to ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: point its namespaces at the server's tools in \`[aliases.mcp]\`, and add its entry to \`include\` if it is not there.`,
+    `Attach the battery "${battery.name}" to ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: point its namespaces at the server's tools in \`[aliases.mcp]\`${
+      isRepositoryBattery(battery)
+        ? `. ${KEEP_REPOSITORY_ENTRY}`
+        : ", and add its entry to `include` if it is not there."
+    }`,
   /** After an attach the page saved itself: nothing checks the server yet. */
   validateBattery: ({ battery, server }) =>
     `Write, save and run a validation of what the battery "${battery.name}" decides for ${describeOpenAppaPolicyTarget("mcp_server", server.name)}. The battery is already attached.`,
   /** A server's Detach in the dialog. */
   detachBattery: ({ battery, server }) =>
-    `Detach the battery "${battery.name}" from ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: remove the server from its namespaces in \`[aliases.mcp]\`. If no server is left, take its entry out of \`include\` too.`,
+    `Detach the battery "${battery.name}" from ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: remove the server from its namespaces in \`[aliases.mcp]\`. ${
+      isRepositoryBattery(battery)
+        ? KEEP_REPOSITORY_ENTRY
+        : "If no server is left, take its entry out of `include` too."
+    }`,
   /** A credential the policy text sets, so the dialog cannot choose it. */
   removeCredentialLine: ({ battery, variable }) =>
     `Remove the \`[credentials]\` line that sets ${variable} from my OpenAPPA policy, so the battery "${battery.name}" reads a credential chosen on the Batteries page.`,
@@ -157,7 +174,11 @@ export function resolveOpenAppaBatteryChangesPrompt(
         server.toolPrefix ? `\nTool prefix: ${server.toolPrefix}` : ""
       }`,
   );
-  return `Make these changes to the battery "${battery.name}" in my OpenAPPA policy, as one change in one pull request:\n${steps.join("\n")}\nPoint its namespaces at each attached server's tools in \`[aliases.mcp]\`, and remove each detached server from them. Add its entry to \`include\` if it is not there; if no server is left, take the entry out.\n\nBattery: ${battery.name}\nInclude entry: ${battery.entry}\nNamespaces: ${battery.namespaces.join(", ") || "none"}${lines.join("")}${editor}`;
+  return `Make these changes to the battery "${battery.name}" in my OpenAPPA policy, as one change in one pull request:\n${steps.join("\n")}\nPoint its namespaces at each attached server's tools in \`[aliases.mcp]\`, and remove each detached server from them. ${
+    isRepositoryBattery(battery)
+      ? KEEP_REPOSITORY_ENTRY
+      : "Add its entry to `include` if it is not there; if no server is left, take the entry out."
+  }\n\nBattery: ${battery.name}\nInclude entry: ${battery.entry}\nNamespaces: ${battery.namespaces.join(", ") || "none"}${lines.join("")}${editor}`;
 }
 
 export function openAppaYellInvestigationPrompt(yellId: string): string {

@@ -424,7 +424,9 @@ describe("battery helper bridge", () => {
       );
       const runtimeMs = Number(
         source
-          .match(/CONSULT_TIMEOUT: Duration = Duration::from_millis\(([\d_]+)\)/)?.[1]
+          .match(
+            /CONSULT_TIMEOUT: Duration = Duration::from_millis\(([\d_]+)\)/,
+          )?.[1]
           .replaceAll("_", ""),
       );
       await vi.advanceTimersByTimeAsync(runtimeMs - scriptMs - 1);

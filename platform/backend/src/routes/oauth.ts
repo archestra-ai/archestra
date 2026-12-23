@@ -39,6 +39,7 @@ import {
 } from "@/services/oauth-refresh-classification";
 import {
   discoverOAuthResourceMetadata,
+  metadataDiagnosticUrl,
   OAuthMetadataValidationError,
   type ResourceMetadataDiscoveryOptions,
 } from "@/services/oauth-resource-metadata";
@@ -352,20 +353,6 @@ async function discoverAuthorizationServerMetadataWithOverrides(
   throw new Error(
     "Authorization server metadata discovery failed: No valid metadata found at any discovery endpoint",
   );
-}
-
-// Preserve issuer spelling (validation is exact), but never display credentials,
-// query parameters, fragments, or arbitrary content from malformed metadata.
-function metadataDiagnosticUrl(value: unknown): string {
-  if (typeof value !== "string" || !value) return "missing";
-  if (!URL.canParse(value) || !/^https?:\/\//i.test(value))
-    return "invalid URL";
-  const parsed = new URL(value);
-  const display =
-    parsed.username || parsed.password
-      ? `${parsed.protocol}//${parsed.host}${parsed.pathname}`
-      : value.split(/[?#]/)[0];
-  return JSON.stringify(display).slice(1, -1).slice(0, 512);
 }
 
 interface AuthorizationServerMetadata {

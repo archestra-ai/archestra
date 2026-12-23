@@ -33,6 +33,7 @@ const PAUSED_REASON_LABELS: Record<
   agent_changed: "An agent changed",
   federated_credentials_changed: "Who can sign in as it changed",
   schedules_changed: "A schedule that runs as it changed",
+  webhook_triggers_changed: "A webhook trigger that runs as it changed",
   service_account_has_api_keys: "It has API keys",
   user_lost_agent_access: "You can no longer use an agent",
   user_inactive: "Your account is inactive",
@@ -40,7 +41,8 @@ const PAUSED_REASON_LABELS: Record<
 
 /**
  * Service accounts that ask to act on your behalf, shown only when one does.
- * Approving covers the agents, sign-ins and schedules listed, as they are now.
+ * Approving covers the agents, sign-ins, schedules and webhook triggers
+ * listed, as they are now.
  */
 export function DelegationsSection() {
   const { data: delegations } = useMyDelegations();
@@ -99,9 +101,9 @@ export function DelegationsSection() {
     },
     {
       id: "schedules",
-      header: "Schedules",
+      header: "Triggers",
       size: 120,
-      cell: ({ row }) => <Schedules delegation={row.original} />,
+      cell: ({ row }) => <Triggers delegation={row.original} />,
     },
     {
       id: "status",
@@ -206,26 +208,40 @@ function SignsInAs({ delegation }: { delegation: MyDelegation }) {
   );
 }
 
-/** The schedules that run as the account; when they run on hover. */
-function Schedules({ delegation }: { delegation: MyDelegation }) {
-  if (delegation.schedules.length === 0) {
+/**
+ * The schedules and webhook triggers that run as the account; when a
+ * schedule runs on hover.
+ */
+function Triggers({ delegation }: { delegation: MyDelegation }) {
+  if (
+    delegation.schedules.length === 0 &&
+    delegation.webhookTriggers.length === 0
+  ) {
     return <span className="text-muted-foreground">None</span>;
   }
   return (
     <LinkedItemList
       maxVisible={1}
-      items={delegation.schedules.map((schedule) => ({
-        id: schedule.id,
-        label: schedule.name,
-        hint: (
-          <span>
-            <code>{schedule.cronExpression}</code> {schedule.timezone}
-          </span>
-        ),
-        href: schedule.projectId
-          ? `/projects/${schedule.projectId}/schedules/${schedule.id}`
-          : undefined,
-      }))}
+      items={[
+        ...delegation.schedules.map((schedule) => ({
+          id: schedule.id,
+          label: schedule.name,
+          hint: (
+            <span>
+              <code>{schedule.cronExpression}</code> {schedule.timezone}
+            </span>
+          ),
+          href: schedule.projectId
+            ? `/projects/${schedule.projectId}/schedules/${schedule.id}`
+            : undefined,
+        })),
+        ...delegation.webhookTriggers.map((trigger) => ({
+          id: trigger.id,
+          label: trigger.name,
+          hint: <span>Webhook trigger</span>,
+          href: `/agents/${trigger.agentId}`,
+        })),
+      ]}
     />
   );
 }

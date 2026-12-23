@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Type,
+  Webhook,
   Wrench,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -133,6 +134,7 @@ function getSourceIcon({
     ),
     email: <Mail className="h-3 w-3 shrink-0" />,
     "schedule-trigger": <CalendarClock className="h-3 w-3 shrink-0" />,
+    "webhook-trigger": <Webhook className="h-3 w-3 shrink-0" />,
     "knowledge:embedding": <Database className="h-3 w-3 shrink-0" />,
     "knowledge:reranker": <Database className="h-3 w-3 shrink-0" />,
     "knowledge:query-expansion": <Database className="h-3 w-3 shrink-0" />,

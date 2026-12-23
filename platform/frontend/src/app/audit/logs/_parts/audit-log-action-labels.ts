@@ -210,6 +210,11 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "scheduleTrigger.updated": "Schedule updated",
   "scheduleTrigger.deleted": "Schedule deleted",
   "scheduleTrigger.triggered": "Schedule run manually",
+  // Webhook trigger
+  "webhookTrigger.created": "Webhook trigger created",
+  "webhookTrigger.updated": "Webhook trigger updated",
+  "webhookTrigger.deleted": "Webhook trigger deleted",
+  "webhookTrigger.delivered": "Webhook trigger delivered",
   // Service account
   "serviceAccount.created": "Service account created",
   "serviceAccount.updated": "Service account updated",

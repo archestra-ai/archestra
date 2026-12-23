@@ -3,7 +3,10 @@ import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import MSTeamsProvider from "@/agents/chatops/ms-teams-provider";
 import { cacheManager } from "@/cache-manager";
 import { createFastifyInstance } from "@/fastify-instance";
-import chatopsRoutes, { msTeamsWebhookRoutes } from "./chatops";
+import chatopsRoutes, {
+  msTeamsGeneratedImageRoutes,
+  msTeamsWebhookRoutes,
+} from "./chatops";
 
 /**
  * The MS Teams incoming webhook is exported as its own plugin so the optional
@@ -44,6 +47,26 @@ describe("MS Teams webhook route registration", () => {
       payload: {},
     });
     expect(slackWebhookResponse.statusCode).toBe(404);
+  });
+
+  test("standalone image plugin answers an unsigned link itself, and serves nothing else", async () => {
+    const app = createFastifyInstance();
+    await app.register(msTeamsGeneratedImageRoutes);
+
+    const imageResponse = await app.inject({
+      method: "GET",
+      url: "/api/webhooks/chatops/ms-teams/images/not-a-signed-token",
+    });
+    expect(imageResponse.statusCode).toBe(404);
+    // The handler's own message, not the router's.
+    expect(imageResponse.json().error.message).toBe("Image not found");
+
+    const webhookResponse = await app.inject({
+      method: "POST",
+      url: "/api/webhooks/chatops/ms-teams",
+      payload: {},
+    });
+    expect(webhookResponse.statusCode).toBe(404);
   });
 
   test("webhook stays reachable through the main chatops plugin", async () => {

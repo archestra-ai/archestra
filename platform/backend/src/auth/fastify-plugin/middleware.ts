@@ -51,6 +51,7 @@ import {
   WELL_KNOWN_ACME_PREFIX,
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
+  WEBHOOK_TRIGGERS_PREFIX,
 } from "@/routes/route-paths";
 import { isUnknownPageRequest } from "@/server/spa/unknown-page";
 import {
@@ -335,6 +336,8 @@ export class Authnz {
       // ChatOps webhooks - Bot Framework calls these directly
       // JWT validation is handled by the Bot Framework adapter
       url.startsWith("/api/webhooks/chatops/") ||
+      // Webhook triggers: the route verifies the sender's signature.
+      (method === "POST" && url.startsWith(WEBHOOK_TRIGGERS_PREFIX)) ||
       // Workspace transfer bodies are moved by a plain HTTP client that holds
       // no session. The ticket on the request is the proof, and the route
       // re-runs the owner-only workspace gate before any byte moves. The

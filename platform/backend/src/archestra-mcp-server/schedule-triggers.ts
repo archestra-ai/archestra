@@ -48,10 +48,11 @@ import {
   UpdateScheduleTriggerBodySchema,
 } from "@/types/schedule-trigger-input";
 import {
-  catchError,
+  apiErrorOr,
   defineArchestraTool,
   defineArchestraTools,
   errorResult,
+  requireUserContext,
   structuredSuccessResult,
 } from "./helpers";
 import type { ArchestraContext } from "./types";
@@ -803,36 +804,6 @@ export const toolEntries = registry.toolEntries;
 export const tools = registry.tools;
 
 // === Internal helpers ===
-
-/**
- * Every schedule read is scoped to the acting user (the trigger's actor, a
- * project member, or a scheduled-task admin), so there is no meaningful
- * organization-only answer for an application credential.
- */
-function requireUserContext(
-  context: ArchestraContext,
-):
-  | { userId: string; organizationId: string }
-  | { error: ReturnType<typeof errorResult> } {
-  if (!context.userId || !context.organizationId) {
-    return {
-      error: errorResult(
-        "This tool requires an authenticated user context. Call it with a user token.",
-      ),
-    };
-  }
-  return { userId: context.userId, organizationId: context.organizationId };
-}
-
-/** Surfaces the actionable 403/404 verbatim; anything else stays generic. */
-function apiErrorOr(error: unknown, action: string) {
-  if (error instanceof z.ZodError)
-    return errorResult(error.issues.map((issue) => issue.message).join("; "));
-  if (error instanceof ApiError) {
-    return errorResult(error.message);
-  }
-  return catchError(error, action);
-}
 
 async function setEnabled(params: {
   args: { schedule_trigger_id: string };

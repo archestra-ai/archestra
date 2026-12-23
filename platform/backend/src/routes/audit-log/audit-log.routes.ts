@@ -48,7 +48,7 @@ const auditLogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetAuditLogResources,
         description:
-          "Get the resources that have audit events, for the log's resource filter. Covers agents, apps, environments, MCP servers, roles, skills and teams. Each resource has the name from its latest named event. Requires auditLog:read. Without auditLog:admin, only resources from the caller's own events are listed.",
+          "Get the resources that have audit events, for the log's resource filter. Covers agents, apps, environments, MCP servers, roles, skills, teams and webhook triggers. Each resource has the name from its latest named event. Requires auditLog:read. Without auditLog:admin, only resources from the caller's own events are listed.",
         tags: ["Audit Log"],
         querystring: z.object({
           search: z
@@ -152,6 +152,7 @@ const RESOURCE_FILTER_TYPES = [
   "role",
   "skill",
   "team",
+  "webhookTrigger",
 ] as const;
 
 /** The offered types, narrowed to a requested comma-separated subset. */

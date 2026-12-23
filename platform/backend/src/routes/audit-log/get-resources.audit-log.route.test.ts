@@ -131,6 +131,22 @@ describe("GET /api/audit-logs/resources", () => {
     ]);
   });
 
+  test("offers webhook triggers, which their agent's page links to", async () => {
+    await seed({
+      resourceType: "webhookTrigger",
+      resourceId: "w1",
+      resourceName: "Production errors",
+    });
+    expect((await list("?resourceId=w1")).json().data).toEqual([
+      {
+        resourceType: "webhookTrigger",
+        resourceId: "w1",
+        name: "Production errors",
+        detail: null,
+      },
+    ]);
+  });
+
   test("searches names literally and case-insensitively, looks up one resource, and bounds the page", async () => {
     await seed({
       resourceType: "skill",

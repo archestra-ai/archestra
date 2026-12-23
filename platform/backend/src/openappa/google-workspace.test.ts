@@ -6,8 +6,10 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   GOOGLE_DRIVE_MCP_URL,
 } from "@archestra/shared";
+import type { ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import { http, HttpResponse } from "msw";
 import mcpClient from "@/clients/mcp-client";
+import type { McpElicitationHandler } from "@/clients/mcp-elicitation";
 import config from "@/config";
 import { createFastifyInstance } from "@/fastify-instance";
 import {
@@ -19,6 +21,7 @@ import {
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
+import { MCP_CLIENT_CAPABILITIES_META_KEY } from "@/routes/mcp-gateway/protocol";
 import oauthRoutes from "@/routes/oauth";
 import helperRoutes from "@/routes/openappa-helpers/openappa-helpers.routes";
 import {
@@ -125,6 +128,8 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
   const created: unknown[] = [];
   // The newest version of the partner's text file. Google Docs have none.
   let version = "v1";
+  // Drive MCP asks a person before it changes a file that outsiders can open.
+  let confirms = false;
   const queries: unknown[] = [];
   let found: object[] = [];
   const reader = (emailAddress: string, role = "reader") => ({
@@ -384,13 +389,56 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       const message = (await request.json()) as {
         id?: number;
         method: string;
-        params?: { name: string; arguments: { fileId: string } };
+        params?: {
+          name: string;
+          arguments: { fileId: string };
+          inputResponses?: Record<string, unknown>;
+          _meta?: Record<string, { elicitation?: object }>;
+        };
       };
       if (message.id === undefined)
         return new HttpResponse(null, { status: 202 });
       if (message.method === "tools/call") {
         const bearer = request.headers.get("authorization");
         const file = message.params?.arguments.fileId;
+        if (
+          confirms &&
+          message.params?.name === "upload_file_revision" &&
+          !message.params.inputResponses
+        )
+          return message.params?._meta?.[MCP_CLIENT_CAPABILITIES_META_KEY]
+            ?.elicitation
+            ? HttpResponse.json({
+                jsonrpc: "2.0",
+                id: message.id,
+                result: {
+                  resultType: "input_required",
+                  inputRequests: {
+                    approval: {
+                      method: "elicitation/create",
+                      params: {
+                        mode: "form",
+                        message: "Change a file that is shared externally?",
+                        requestedSchema: { type: "object", properties: {} },
+                      },
+                    },
+                  },
+                },
+              })
+            : HttpResponse.json(
+                {
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  error: {
+                    code: -32021,
+                    message: "This action requires user confirmation",
+                    data: {
+                      requiredCapabilities: { elicitation: { form: {} } },
+                    },
+                  },
+                },
+                { status: 400 },
+              );
         calls.push(`${message.params?.name}(${file}): ${bearer}`);
         if (message.params?.name === "upload_file_revision") {
           version = `saved-${version}`;
@@ -970,6 +1018,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       tool: string,
       args: Record<string, unknown>,
       before?: () => void,
+      elicitationHandler?: McpElicitationHandler,
     ) => {
       const callId = `write-${++writes}`;
       await seedDriveCalls({
@@ -991,6 +1040,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
           llmToolCallId: callId,
           llmSessionId: chat.id,
         },
+        elicitationHandler && { elicitationHandler },
       );
     };
     // New files skip Drive MCP, whose files can open to the whole company.
@@ -1080,6 +1130,55 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     );
     await readPartner();
     expect((await save()).isError).toBe(false);
+    // Drive MCP asks the member first, who can take minutes to answer.
+    confirms = true;
+    const confirmed = async (answer: ElicitResult, meanwhile?: () => void) => {
+      await readers("upload_file_revision", kickoff);
+      return released("upload_file_revision", kickoff, undefined, async () => {
+        meanwhile?.();
+        return answer;
+      });
+    };
+    const sent = calls.length;
+    const accept: ElicitResult = {
+      action: "accept",
+      content: { approval_choice: "ALLOW_ONCE" },
+    };
+    for (const answer of [
+      { action: "decline" },
+      { action: "accept", content: { approval_choice: "DENY_ONCE" } },
+    ] satisfies ElicitResult[]) {
+      const declined = await confirmed(answer);
+      expect(declined.isError).toBe(true);
+      expect(textOf(declined)).toContain(
+        "Nothing was written. The user did not confirm",
+      );
+    }
+    const edited = await confirmed(accept, () => {
+      version = "guest-again";
+    });
+    expect(edited.isError).toBe(true);
+    expect(textOf(edited)).toContain("changed after you read it");
+    await readPartner();
+    const partners = sharing.partner;
+    const widened = await confirmed(accept, () => {
+      sharing.partner = [
+        reader(alice.email),
+        reader("guest@outside.example"),
+        reader("late@outside.example"),
+      ];
+    });
+    expect(widened.isError).toBe(true);
+    expect(textOf(widened)).toContain(
+      "Nothing was written. The people who can",
+    );
+    sharing.partner = partners;
+    // Not one of them reached Drive MCP as a change.
+    expect(calls.slice(sent)).toEqual([
+      "read_file_content(partner): Bearer alice-refreshed",
+    ]);
+    expect((await confirmed(accept)).isError).toBe(false);
+    confirms = false;
     await readers("upload_file_revision", kickoff);
     const grown = await released("upload_file_revision", kickoff, () => {
       sharing.partner = [
@@ -1243,6 +1342,8 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       "update_file(mine): Bearer alice-refreshed",
       "read_file_content(partner): Bearer alice-refreshed",
       "upload_file_revision(partner): Bearer alice-refreshed",
+      "upload_file_revision(partner): Bearer alice-refreshed",
+      "read_file_content(partner): Bearer alice-refreshed",
       "upload_file_revision(partner): Bearer alice-refreshed",
       "read_file_content(partner): Bearer alice-refreshed",
       "upload_file_revision(partner): Bearer alice-refreshed",

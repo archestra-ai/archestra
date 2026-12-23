@@ -93,6 +93,7 @@ import {
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import {
+  confirmDriveWrite,
   type DriveClearance,
   driveCallGuard,
 } from "@/openappa/google-workspace";
@@ -1745,7 +1746,6 @@ class McpClient {
                       ? client.transport.httpTarget
                       : undefined;
                   if (
-                    checkDrive ||
                     !elicitationHandler ||
                     !httpTarget ||
                     !isMissingElicitationCapability(error)
@@ -1763,7 +1763,11 @@ class McpClient {
                     target: httpTarget,
                     toolName: targetToolName,
                     args: toolCall.arguments,
-                    handler: elicitationHandler,
+                    handler: checkDrive
+                      ? confirmDriveWrite(elicitationHandler, () =>
+                          checkDrive(httpTarget, targetToolName),
+                        )
+                      : elicitationHandler,
                     signal: signal
                       ? AbortSignal.any([signal, timeoutSignal])
                       : timeoutSignal,

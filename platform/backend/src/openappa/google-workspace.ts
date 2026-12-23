@@ -354,6 +354,38 @@ export async function driveCallGuard(
   };
 }
 
+/**
+ * Asks the member what Drive MCP asks before it changes a file that people
+ * outside the Workspace can open. An answer can take minutes, so the call is
+ * checked again after it.
+ */
+export function confirmDriveWrite<
+  Question extends unknown[],
+  Answer extends { action: string; content?: Record<string, unknown> },
+>(
+  ask: (...question: Question) => Answer | Promise<Answer>,
+  recheck: () => Promise<DriveClearance | false>,
+) {
+  return async (...question: Question): Promise<Answer> => {
+    const answer = await ask(...question);
+    // The form itself also has a choice that denies the change.
+    const denied = Object.values(answer.content ?? {}).some((choice) =>
+      String(choice).startsWith("DENY"),
+    );
+    if (answer.action !== "accept" || denied)
+      throw new ApiError(
+        403,
+        "Nothing was written. The user did not confirm this change to a Google Drive file that people outside the organization can open.",
+      );
+    const cleared = await recheck().catch((error) => {
+      // A Google client error can include the request headers.
+      throw error instanceof ApiError ? error : unverified();
+    });
+    if (!cleared) throw unverified();
+    return answer;
+  };
+}
+
 /** How a cleared call runs. */
 export type DriveClearance = {
   /** Makes the call in place of Drive MCP. */

@@ -303,11 +303,10 @@ test("the app's sign-in is approved in the main card, with no setup options", as
     page.getByRole("region", { name: "The Archestra app" }),
   ).toBeVisible();
   const approval = page.getByRole("region", { name: "Approve the sign-in" });
-  await expect(approval).toContainText("WXYZ-2345");
-  await expect(approval).toContainText("work-laptop");
+  await expect(approval).toContainText("Connect work-laptop");
   await expect(page.getByRole("link", { name: GET_THE_APP })).toHaveCount(0);
-  // One checkbox, for the code: nothing is chosen per agent.
-  await expect(page.getByRole("checkbox")).toHaveCount(1);
+  // Nothing to check or choose: no code to compare, nothing per agent.
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   await testInfo.attach("approve-the-sign-in", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
@@ -316,8 +315,6 @@ test("the app's sign-in is approved in the main card, with no setup options", as
   const approve = approval.getByRole("button", {
     name: "Connect this computer",
   });
-  await expect(approve).toBeDisabled();
-  await approval.getByRole("checkbox").check();
   await approve.click();
 
   // Approved: the address is the page's own again, with no request in it,
@@ -418,7 +415,7 @@ test("a page that asks for an approval says nothing of what is signed in already
 
   await expect(
     page.getByRole("region", { name: "Approve the sign-in" }),
-  ).toContainText("Connect home-desktop.");
+  ).toContainText("Connect home-desktop");
   // The page from before the sign-in: no devices, no agents, and tiles with
   // no state.
   await expect(page.getByRole("region", { name: "Your devices" })).toHaveCount(

@@ -117,6 +117,8 @@ export async function runToolCallMaybeTask(params: {
   toolName: string;
   execute: (signal: AbortSignal) => Promise<Record<string, unknown>>;
   thresholdMs?: number;
+  /** Asked only at the threshold. If false, the caller waits for the result. */
+  mayDetach?: () => Promise<boolean>;
 }): Promise<Record<string, unknown>> {
   const {
     eligible,
@@ -125,6 +127,7 @@ export async function runToolCallMaybeTask(params: {
     toolName,
     execute,
     thresholdMs = taskSyncThresholdMs(),
+    mayDetach,
   } = params;
 
   const controller = new AbortController();
@@ -146,6 +149,7 @@ export async function runToolCallMaybeTask(params: {
     clearTimeout(timer);
     return winner.result;
   }
+  if (mayDetach && !(await mayDetach())) return execution;
 
   const task = await McpGatewayTaskModel.create({
     agentId,

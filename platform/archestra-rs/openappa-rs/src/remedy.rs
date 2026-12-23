@@ -210,7 +210,9 @@ pub async fn load_offer_review(
         })
     };
     if pg.0.cipher().is_encrypted() {
-        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?;
+        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?
+            .into_iter()
+            .map(|receipt| (receipt.input, receipt.decision));
         return Ok(on_line(review_in(receipts, &offer_id, &session_id)));
     }
     // The SQL closure needs its own offer id copy because it must be 'static.
@@ -227,13 +229,15 @@ pub async fn load_offer_review(
             // The reviewed call is the one this receipt admitted or blocked:
             // its host context, or the semantic input of a receipt that
             // predates context. A remedy's receipt names the call in its answer.
+            // The entry's own arguments come first: an input sanitizer can
+            // rewrite the call, and the approval releases the rewritten one.
             let row = client.query_opt(
                 &format!(
                     "SELECT entry->>'text' AS text, \
                      (entry->'scope')::text AS scope, \
                      entry->>'hint' AS hint, \
                      COALESCE(o.decision->'{BLOCKED_CALL}'->>'tool', o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
-                     COALESCE(o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
+                     COALESCE(entry->'arguments', o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
                      FROM openappa_operations o \
                      CROSS JOIN LATERAL jsonb_array_elements(o.decision->'review') AS entry \
                      WHERE o.organization_id=$1 AND o.session_id=$2 AND o.status='complete' \
@@ -461,7 +465,10 @@ fn review_in(
             session_id: session_id.to_owned(),
             text: review["text"].as_str().unwrap_or_default().to_owned(),
             tool: source["tool"].as_str().map(str::to_owned),
-            arguments: source.get("arguments").map(Value::to_string),
+            arguments: review
+                .get("arguments")
+                .or_else(|| source.get("arguments"))
+                .map(Value::to_string),
             scope: review.get("scope").map(Value::to_string),
             hint: review["hint"].as_str().map(str::to_owned),
             deployment: String::new(),
@@ -697,6 +704,7 @@ pub(crate) fn with_next_offers(
             authority: review.authority.clone(),
             hint: review.hint.clone(),
             scope: review.scope.clone(),
+            arguments: review.arguments.clone(),
         })
         .collect();
     if !reviews.is_empty() {
@@ -882,10 +890,12 @@ fn render_unanswered(annotator: &str, class: NoAnswerClass, control_tool: &str) 
 
 fn unknown_control_reason(reason: &RemedyRefusal) -> Option<&'static str> {
     match reason {
-        // A superseded offer was a live one gone stale, reported before as an unknown offer.
-        RemedyRefusal::Unvouched | RemedyRefusal::UnknownOffer | RemedyRefusal::Superseded => {
-            Some("unknown_control_call")
-        }
+        // A superseded offer, and a stale one on a result, was a live one gone stale,
+        // reported before as an unknown offer.
+        RemedyRefusal::Unvouched
+        | RemedyRefusal::UnknownOffer
+        | RemedyRefusal::Superseded
+        | RemedyRefusal::StaleResult => Some("unknown_control_call"),
         // Its text says how to declare at the spawn's block instead.
         RemedyRefusal::UnvouchedDeclaration
         | RemedyRefusal::AttemptReused
@@ -1937,7 +1947,10 @@ mod review_tests {
             json!({ "context": call }),
             json!({ "offers": [{ "offer_id": "script" }] }),
         );
-        let blocked = presentation_in([block.clone()], "script").unwrap();
+        let stored = |id: &str, (input, decision): &(serde_json::Value, serde_json::Value)| {
+            (id.to_owned(), input.clone(), decision.clone())
+        };
+        let blocked = presentation_in([stored("call:refund", &block)], "script").unwrap();
         let offers = vec![OfferedRemedy {
             id: "person".to_owned(),
             input_sanitizer: None,
@@ -1949,6 +1962,7 @@ mod review_tests {
             authority: Some("human-approval".to_owned()),
             hint: Some("Check the order.".to_owned()),
             scope: Some(Vec::new()),
+            arguments: None,
         }];
         let refused = RemedyOutcome::Declined {
             presentation: RemedyPresentation {
@@ -1978,26 +1992,35 @@ mod review_tests {
             assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
             assert_eq!(review.hint.as_deref(), Some("Check the order."));
             assert_eq!(review.scope.as_deref(), Some("[]"));
-            // The retry after the approval still uses the client's own names for the call.
-            let next = presentation_in([answered, block.clone()], "person").unwrap();
-            assert_eq!(next.context(), call);
+            // The retry after the approval still uses the client's own names for the call, and
+            // the person's offer leads to the operation that blocked it, as the script's does.
+            let receipts = [
+                stored("result:check", &answered),
+                stored("call:refund", &block),
+            ];
+            let next = presentation_in(receipts, "person").unwrap();
+            let mut expected = call.clone();
+            expected["operation"] = json!("call:refund");
+            assert_eq!(next.context(), expected);
         }
     }
 
     #[test]
-    fn a_review_stored_before_typed_scope_leaves_it_unknown() {
+    fn a_review_stored_before_its_typed_fields_reads_the_call_instead() {
         let input = json!({ "context": { "tool": "send_email", "arguments": {} } });
         let old = json!({ "review": [{ "offer_id": "o1", "text": "approve?" }] });
         let typed = json!({ "review": [{
             "offer_id": "o2", "text": "approve?", "authority": "operator", "scope": [],
-            "hint": "Check the recipient.",
+            "hint": "Check the recipient.", "arguments": { "to": "rewritten" },
         }] });
         let receipts = [(input.clone(), old), (input, typed)];
 
         let old = review_in(receipts.clone(), "o1", "s").unwrap();
         assert_eq!((old.scope, old.hint), (None, None));
+        assert_eq!(old.arguments.as_deref(), Some("{}"), "the call's own");
         let typed = review_in(receipts, "o2", "s").unwrap();
         assert_eq!(typed.scope.as_deref(), Some("[]"));
         assert_eq!(typed.hint.as_deref(), Some("Check the recipient."));
+        assert_eq!(typed.arguments.as_deref(), Some(r#"{"to":"rewritten"}"#));
     }
 }

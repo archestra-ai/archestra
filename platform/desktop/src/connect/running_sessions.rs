@@ -232,8 +232,10 @@ enum Change {
 /// read it, write the change to a temporary file, then, holding Claude
 /// Code's lock (`<file>.lock`), check that the file is still the bytes read
 /// and put the change in its place. A file that changed meanwhile is read
-/// again. `change` gets `None` for no file; a file that is not a JSON
-/// object is an error, and nothing is written.
+/// again, and so is one that was deleted, up to the moment of the change
+/// ([`files::rename_over_existing`]): it is not made again. `change` gets
+/// `None` for no file; a file that is not a JSON object is an error, and
+/// nothing is written.
 fn edit(
     file: &Path,
     mut change: impl FnMut(Option<Document>) -> std::io::Result<Change>,
@@ -274,7 +276,20 @@ fn edit(
             continue;
         }
         match temporary {
-            Some(temporary) => files::rename_into_place(&temporary, file)?,
+            Some(temporary) => {
+                let placed = if snapshot.bytes().is_some() {
+                    files::rename_over_existing(&temporary, file)
+                } else {
+                    files::rename(&temporary, file).map(|()| true)
+                };
+                if !matches!(placed, Ok(true)) {
+                    let _ = std::fs::remove_file(&temporary);
+                }
+                if !placed? {
+                    continue;
+                }
+                files::sync_parent(file);
+            }
             None => match std::fs::remove_file(file) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -479,7 +494,13 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(120));
-                std::fs::remove_file(&file).expect("the person");
+                // macOS refuses a delete that meets the exchange of the two
+                // files itself: "no such file", and the file stays. A person
+                // who gets that deletes it again.
+                if let Err(error) = std::fs::remove_file(&file) {
+                    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+                    std::fs::remove_file(&file).expect("the person");
+                }
             });
             watch.settle(Duration::from_millis(400));
         });

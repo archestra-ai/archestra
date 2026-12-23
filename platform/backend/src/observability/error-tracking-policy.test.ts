@@ -1,7 +1,9 @@
 import { ArchestraInternalErrorCode } from "@archestra/shared";
+import { type SQL, sql } from "drizzle-orm";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { describe, expect, test } from "vitest";
 import config from "@/config";
+import db from "@/database";
 import { openappaFailure } from "@/openappa/failure";
 import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
@@ -188,6 +190,21 @@ describe("classifyErrorForTracking", () => {
       statusCode: 500,
     });
     expect(classifyErrorForTracking(internal).report).toBe(true);
+  });
+
+  test("drops text the database cannot store, not other failed queries", async () => {
+    // The real failure: PostgreSQL refusing the character, in the ORM's wrapper.
+    const failedQuery = async (query: SQL) =>
+      db.execute(query).then(
+        () => expect.unreachable("the query must fail"),
+        (error: unknown) => error,
+      );
+
+    const unstorable = await failedQuery(sql`select ${"a\u0000b"}::text`);
+    expect(classifyErrorForTracking(unstorable)).toEqual({ report: false });
+
+    const broken = await failedQuery(sql`select * from no_such_table`);
+    expect(classifyErrorForTracking(broken).report).toBe(true);
   });
 
   test("keeps and groups the chat MCP-gateway-unavailable condition", () => {

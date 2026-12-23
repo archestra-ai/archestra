@@ -286,13 +286,18 @@ pub(crate) fn rename(temporary: &Path, path: &Path) -> io::Result<()> {
 /// before it can help: the file can be deleted after the check. A delete
 /// that meets the exchange itself can fail on macOS ("no such file"), and
 /// the file stays then; one that succeeded there is never undone.
+///
+/// An error does not say that `path` still has its file: on Windows it can
+/// be under another name, which the error gives then ([`put_back`]).
 pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<bool> {
-    match exchange(temporary, path) {
-        Ok(()) => return Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+    match exchange(temporary, path)? {
+        Exchange::Done => return Ok(true),
+        Exchange::NoFile => return Ok(false),
         // Some file systems (a network folder) cannot do it: a check and a
         // rename are the best there is.
-        Err(error) => tracing::debug!(%error, file = %path.display(), "no exchange of files"),
+        Exchange::Unable(error) => {
+            tracing::debug!(%error, file = %path.display(), "no exchange of files");
+        }
     }
     if matches!(fs::metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound) {
         return Ok(false);
@@ -300,21 +305,46 @@ pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<
     rename(temporary, path).map(|()| true)
 }
 
-/// Gives `path` the file `temporary` and removes the file that was there.
-/// Fails when there was none, and changes nothing then.
-#[cfg(unix)]
-fn exchange(temporary: &Path, path: &Path) -> io::Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-    renameat_with(CWD, temporary, CWD, path, RenameFlags::EXCHANGE)?;
-    // The temporary name has the file that was replaced now.
-    let _ = fs::remove_file(temporary);
-    Ok(())
+/// What [`exchange`] did.
+#[derive(Debug)]
+enum Exchange {
+    Done,
+    /// There was no file to replace, and nothing changed.
+    NoFile,
+    /// It cannot be done here, and nothing changed.
+    Unable(io::Error),
+}
+
+impl Exchange {
+    /// After a failure that changed nothing.
+    fn not_done(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::NotFound {
+            Self::NoFile
+        } else {
+            Self::Unable(error)
+        }
+    }
 }
 
 /// Gives `path` the file `temporary` and removes the file that was there.
-/// Fails when there was none, and changes nothing then.
+/// An error is the one end that leaves `path` without the file it had
+/// (Windows only, [`put_back`]).
+#[cfg(unix)]
+fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    if let Err(error) = renameat_with(CWD, temporary, CWD, path, RenameFlags::EXCHANGE) {
+        return Ok(Exchange::not_done(error.into()));
+    }
+    // The temporary name has the file that was replaced now.
+    let _ = fs::remove_file(temporary);
+    Ok(Exchange::Done)
+}
+
+/// Gives `path` the file `temporary` and removes the file that was there.
+/// An error is the one end that leaves `path` without the file it had
+/// ([`put_back`]).
 #[cfg(windows)]
-fn exchange(temporary: &Path, path: &Path) -> io::Result<()> {
+fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
     use windows_sys::Win32::Foundation::{ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, FALSE};
     use windows_sys::Win32::Storage::FileSystem::{
         REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
@@ -323,8 +353,10 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<()> {
     use crate::bridge::win32::wide;
 
     // The full form of a path has no length limit.
-    let path = fs::canonicalize(path)?;
-    let temporary = fs::canonicalize(temporary)?;
+    let (path, temporary) = match (fs::canonicalize(path), fs::canonicalize(temporary)) {
+        (Ok(path), Ok(temporary)) => (path, temporary),
+        (Err(error), _) | (_, Err(error)) => return Ok(Exchange::not_done(error)),
+    };
     // Windows moves the file that was there to this name first. It is not
     // the name of a temporary file: should this process die right then, it
     // is the only copy, and `remove_dead_temporaries` must leave it.
@@ -345,14 +377,43 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<()> {
     };
     if replaced != FALSE {
         let _ = fs::remove_file(&aside);
-        return Ok(());
+        return Ok(Exchange::Done);
     }
     let error = io::Error::last_os_error();
     // The one failure after which the file is not at its own name.
     if error.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32) {
-        fs::rename(&aside, &path)?;
+        return put_back(&temporary, &path, &aside, error);
     }
-    Err(error)
+    Ok(Exchange::not_done(error))
+}
+
+/// After a replace that moved the file of `path` to `aside` and then failed
+/// (`cause`): `path` is empty, and nobody deleted its file. Puts the file
+/// back, or puts `temporary` there when `aside` cannot be moved (a scanner
+/// holds it). When neither works for a moment, the error names `aside`,
+/// which keeps the file. It is never [`Exchange::NoFile`].
+#[cfg(any(windows, test))]
+fn put_back(temporary: &Path, path: &Path, aside: &Path, cause: io::Error) -> io::Result<Exchange> {
+    const TRIES: usize = 5;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+    let mut tries = 0;
+    loop {
+        let Err(error) = rename(aside, path) else {
+            return Ok(Exchange::Unable(cause));
+        };
+        if rename(temporary, path).is_ok() {
+            let _ = fs::remove_file(aside);
+            return Ok(Exchange::Done);
+        }
+        tries += 1;
+        if tries == TRIES {
+            return Err(io::Error::other(format!(
+                "the file is now at {} and could not be put back: {error}",
+                aside.display()
+            )));
+        }
+        std::thread::sleep(PAUSE);
+    }
 }
 
 /// Syncs the folder of `path` (Unix), so that a rename in it survives a
@@ -478,6 +539,48 @@ mod tests {
         assert!(rename_over_existing(&temporary, &path).expect("a file"));
         assert_eq!(fs::read_to_string(&path).expect("read"), "new");
         assert_eq!(names(), std::slice::from_ref(&path));
+    }
+
+    /// Windows moved the file away and could not put the new one in its
+    /// place: the empty place is never read as a file that was deleted.
+    #[test]
+    fn a_file_that_a_failed_replace_moved_away_is_not_lost() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("a.json");
+        let temporary = dir.path().join("a.json.1.0.archestra-tmp");
+        let aside = dir.path().join("a.json.1.0.archestra-tmp.old");
+        let cause = || io::Error::other("the replace failed");
+        let text = |path: &Path| fs::read_to_string(path).expect("read");
+
+        // The file goes back, and all is as before the replace.
+        fs::write(&aside, "old").expect("write");
+        fs::write(&temporary, "new").expect("write");
+        let end = put_back(&temporary, &path, &aside, cause());
+        assert!(matches!(end, Ok(Exchange::Unable(_))), "{end:?}");
+        assert_eq!(text(&path), "old");
+        assert_eq!(text(&temporary), "new");
+        assert!(!aside.exists());
+
+        // It cannot be moved: the new file takes the place.
+        fs::remove_file(&path).expect("remove");
+        let end = put_back(&temporary, &path, &aside, cause());
+        assert!(matches!(end, Ok(Exchange::Done)), "{end:?}");
+        assert_eq!(text(&path), "new");
+
+        // Nothing can take the place (a folder with a file in it is there):
+        // an error that says where the file is, and the file stays there.
+        fs::remove_file(&path).expect("remove");
+        fs::create_dir(&path).expect("folder");
+        fs::write(path.join("b"), "").expect("write");
+        fs::write(&aside, "old").expect("write");
+        fs::write(&temporary, "new").expect("write");
+        let error = put_back(&temporary, &path, &aside, cause()).expect_err("no place");
+        assert!(
+            error.to_string().contains(&aside.display().to_string()),
+            "{error}"
+        );
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(text(&aside), "old");
     }
 
     #[test]

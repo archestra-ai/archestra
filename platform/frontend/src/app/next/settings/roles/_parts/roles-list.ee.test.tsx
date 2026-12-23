@@ -19,6 +19,8 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { RolesList } from "./roles-list.ee";
 
+vi.mock("@/lib/organization.query");
+
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");

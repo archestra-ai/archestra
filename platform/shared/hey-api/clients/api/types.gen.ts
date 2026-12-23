@@ -57041,6 +57041,12 @@ export type ListSlackAgentBotsResponses = {
             connected: boolean;
             botUserId: string | null;
             teamId: string | null;
+            labels: Array<{
+                key: string;
+                value: string;
+                keyId?: string;
+                valueId?: string;
+            }>;
         }>;
         canCreateApps: boolean;
         oneClickInstall: boolean;
@@ -57252,6 +57258,15 @@ export type UpdateSlackAgentBotData = {
         appId?: string;
         connectionMode?: 'webhook' | 'socket';
         appLevelToken?: string;
+        /**
+         * Key/value labels for the bot. Given, they replace its labels.
+         */
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
     path: {
         agentId: string;
@@ -137450,6 +137465,12 @@ export type GetRolesResponses = {
             createdAt: string;
             updatedAt: string | null;
             predefined: boolean;
+            labels: Array<{
+                key: string;
+                value: string;
+                keyId?: string;
+                valueId?: string;
+            }>;
         }>;
         pagination: {
             currentPage: number;
@@ -137471,6 +137492,15 @@ export type CreateRoleData = {
         permission: {
             [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
+        /**
+         * Key/value labels for the role. Given, they replace its labels.
+         */
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
     path?: never;
     query?: never;
@@ -137561,6 +137591,12 @@ export type CreateRoleResponses = {
         createdAt: string;
         updatedAt: string | null;
         predefined: boolean;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -137753,6 +137789,12 @@ export type GetRoleResponses = {
         createdAt: string;
         updatedAt: string | null;
         predefined: boolean;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -137765,6 +137807,15 @@ export type UpdateRoleData = {
         permission?: {
             [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
+        /**
+         * Key/value labels for the role. Given, they replace its labels.
+         */
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
     path: {
         /**
@@ -137860,6 +137911,12 @@ export type UpdateRoleResponses = {
         createdAt: string;
         updatedAt: string | null;
         predefined: boolean;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -148997,6 +149054,12 @@ export type ListRuntimeCredentialsResponses = {
         allowOrganization: boolean;
         personalConfigured: boolean;
         organizationConfigured: boolean;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     }>;
 };
 
@@ -149017,6 +149080,12 @@ export type CreateRuntimeCredentialData = {
         icon?: string | null;
         allowPersonal?: boolean;
         allowOrganization?: boolean;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
         initialGrants?: Array<{
             subject: {
                 type: 'user';
@@ -149137,6 +149206,12 @@ export type CreateRuntimeCredentialResponses = {
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -149337,6 +149412,12 @@ export type UpdateRuntimeCredentialData = {
         githubAppCredentialKey?: string | null;
         description?: string;
         icon?: string | null;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
     path: {
         key: string;
@@ -149437,6 +149518,12 @@ export type UpdateRuntimeCredentialResponses = {
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -149911,6 +149998,12 @@ export type GetScheduleTriggersResponses = {
                 agentType: string | null;
                 usesRuntime: boolean;
             } | null;
+            labels?: Array<{
+                key: string;
+                value: string;
+                keyId?: string;
+                valueId?: string;
+            }>;
         }>;
         pagination: {
             currentPage: number;
@@ -149934,6 +150027,15 @@ export type CreateScheduleTriggerData = {
          */
         projectId?: string;
         enabled?: boolean;
+        /**
+         * Key/value labels. Given, they replace the schedule's labels.
+         */
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
         cronExpression: string;
         timezone: string;
         messageTemplate: string;
@@ -150043,6 +150145,12 @@ export type CreateScheduleTriggerResponses = {
             agentType: string | null;
             usesRuntime: boolean;
         } | null;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -150241,6 +150349,12 @@ export type GetScheduleTriggerResponses = {
             agentType: string | null;
             usesRuntime: boolean;
         } | null;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -150252,6 +150366,15 @@ export type UpdateScheduleTriggerData = {
         agentId?: string;
         projectId?: string;
         enabled?: boolean;
+        /**
+         * Key/value labels. Given, they replace the schedule's labels.
+         */
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
         cronExpression?: string;
         timezone?: string;
         messageTemplate?: string;
@@ -150359,6 +150482,12 @@ export type UpdateScheduleTriggerResponses = {
             agentType: string | null;
             usesRuntime: boolean;
         } | null;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -150469,6 +150598,12 @@ export type EnableScheduleTriggerResponses = {
             agentType: string | null;
             usesRuntime: boolean;
         } | null;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 
@@ -150579,6 +150714,12 @@ export type DisableScheduleTriggerResponses = {
             agentType: string | null;
             usesRuntime: boolean;
         } | null;
+        labels?: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
     };
 };
 

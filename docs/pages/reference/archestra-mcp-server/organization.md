@@ -1697,6 +1697,11 @@ Required RBAC permission: [`ac:read`](/docs/reference/permissions#ac:read)
 | `roles[].predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `roles[].createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `roles[].updatedAt` | `string \| null` | Yes |  |
+| `roles[].labels` | `object[]` | Yes | Key/value labels on a custom role. |
+| `roles[].labels[].key` | `string` | Yes |  |
+| `roles[].labels[].value` | `string` | Yes |  |
+| `roles[].labels[].keyId` | `string` | No |  |
+| `roles[].labels[].valueId` | `string` | No |  |
 | `total` | `number` | Yes | How many roles match, across all pages. |
 
 ### get_role
@@ -1721,6 +1726,11 @@ Required RBAC permission: [`ac:read`](/docs/reference/permissions#ac:read)
 | `predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `updatedAt` | `string \| null` | Yes |  |
+| `labels` | `object[]` | Yes | Key/value labels on a custom role. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 ### create_role
 
@@ -1733,6 +1743,11 @@ Required RBAC permission: [`ac:create`](/docs/reference/permissions#ac:create)
 | `name` | `string` | Yes |  |
 | `description` | `string` | No |  |
 | `permission` | `object` | Yes | The actions the role grants, by resource, for example { agent: ["read", "update"] }. You can grant only actions you hold yourself. |
+| `labels` | `object[]` | No | Key/value labels for the role. Given, they replace its labels. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 #### Output
 
@@ -1746,6 +1761,11 @@ Required RBAC permission: [`ac:create`](/docs/reference/permissions#ac:create)
 | `predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `updatedAt` | `string \| null` | Yes |  |
+| `labels` | `object[]` | Yes | Key/value labels on a custom role. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 ### update_role
 
@@ -1759,6 +1779,11 @@ Required RBAC permission: [`ac:update`](/docs/reference/permissions#ac:update)
 | `name` | `string` | No |  |
 | `description` | `string` | No |  |
 | `permission` | `object` | No | The actions the role grants, by resource, for example { agent: ["read", "update"] }. You can grant only actions you hold yourself. It replaces the role's whole permission set. |
+| `labels` | `object[]` | No | Key/value labels for the role. Given, they replace its labels. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 #### Output
 
@@ -1772,6 +1797,11 @@ Required RBAC permission: [`ac:update`](/docs/reference/permissions#ac:update)
 | `predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `updatedAt` | `string \| null` | Yes |  |
+| `labels` | `object[]` | Yes | Key/value labels on a custom role. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 ### delete_role
 

@@ -20,7 +20,10 @@ import {
   listRoles,
   PredefinedRoleNameOrCustomRoleIdSchema,
 } from "@/services/organization-role";
-import type { OrganizationRole } from "@/types";
+import {
+  LabelWithDetailsSchema,
+  type OrganizationRoleWithLabels,
+} from "@/types";
 import {
   defineArchestraTool,
   defineArchestraTools,
@@ -50,6 +53,9 @@ const RoleOutputSchema = z.object({
     .describe("True for a built-in role, which cannot be changed or deleted."),
   createdAt: z.string().describe("ISO timestamp when the role was created."),
   updatedAt: z.string().nullable(),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .describe("Key/value labels on a custom role."),
 });
 
 const ListRolesToolArgsSchema = z
@@ -83,6 +89,7 @@ const CreateRoleToolArgsSchema = z
     permission: CreateRoleInputSchema.shape.permission.describe(
       PermissionArgDescription,
     ),
+    labels: CreateRoleInputSchema.shape.labels,
   })
   .strict();
 
@@ -94,6 +101,7 @@ const UpdateRoleToolArgsSchema = z
     permission: UpdateRoleInputSchema.shape.permission.describe(
       `${PermissionArgDescription} It replaces the role's whole permission set.`,
     ),
+    labels: UpdateRoleInputSchema.shape.labels,
   })
   .strict();
 
@@ -211,7 +219,7 @@ export const tools = registry.tools;
 
 // === Internal helpers ===
 
-function serializeRole(role: OrganizationRole) {
+function serializeRole(role: OrganizationRoleWithLabels) {
   return {
     id: role.id,
     role: role.role,
@@ -221,5 +229,6 @@ function serializeRole(role: OrganizationRole) {
     predefined: role.predefined,
     createdAt: new Date(role.createdAt).toISOString(),
     updatedAt: role.updatedAt ? new Date(role.updatedAt).toISOString() : null,
+    labels: role.labels,
   };
 }

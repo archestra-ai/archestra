@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { UuidIdSchema } from "./api";
+import { LabelWithDetailsSchema } from "./label";
 import {
   ScheduleTriggerConfigurationSchema,
   ScheduleTriggerConfigurationSchemaBase,
@@ -15,6 +16,10 @@ const ScheduleTriggerBodyFieldsSchema = z.object({
   // project.
   projectId: UuidIdSchema.optional(),
   enabled: z.boolean().optional(),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .optional()
+    .describe("Key/value labels. Given, they replace the schedule's labels."),
   ...ScheduleTriggerConfigurationSchemaBase.shape,
 });
 

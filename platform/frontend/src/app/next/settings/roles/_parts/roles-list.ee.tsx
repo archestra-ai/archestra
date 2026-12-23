@@ -39,6 +39,7 @@ import {
   Tr,
 } from "@/components/kit/table";
 import { Truncate } from "@/components/kit/truncate";
+import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import { BuiltInRolesDialog } from "@/components/roles/built-in-roles-dialog.ee";
 import {
@@ -50,6 +51,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import {
   useAllMatchingRoles,
   useBulkDeleteRoles,
@@ -342,6 +344,7 @@ function RoleRow({
   onDelete: () => void;
 }) {
   const granted = countGranted(role.permission, allPermissionRows);
+  const lockedReason = useIacManagedLockReason(role.labels);
   const updatedAt = role.updatedAt ?? role.createdAt;
   return (
     <Tr selected={checked}>
@@ -358,7 +361,12 @@ function RoleRow({
             href={roleHref(role.id)}
             className="min-w-0 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
           >
-            <Truncate className="font-medium text-strong">{role.name}</Truncate>
+            <div className="flex min-w-0 items-center gap-2">
+              <Truncate className="font-medium text-strong">
+                {role.name}
+              </Truncate>
+              <LabelTags labels={role.labels} />
+            </div>
             {role.description && (
               <Truncate className="text-xs text-muted-foreground">
                 {role.description}
@@ -401,7 +409,7 @@ function RoleRow({
               <MenuItem
                 destructive
                 icon={<Trash2 />}
-                reason={deleteRefusal}
+                reason={lockedReason ?? deleteRefusal}
                 onSelect={onDelete}
               >
                 Delete

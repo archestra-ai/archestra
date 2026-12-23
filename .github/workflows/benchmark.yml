@@ -84,7 +84,7 @@ jobs:
           setup_gcloud: "true"
 
       - name: Log in to GHCR
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

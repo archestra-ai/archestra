@@ -7,6 +7,8 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
+vi.mock("@/lib/organization.query");
+
 global.ResizeObserver = class {
   observe() {}
   unobserve() {}

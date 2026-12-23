@@ -70,6 +70,7 @@ export const CLIENT_SUPPORTED_PROVIDERS: Record<
 > = {
   "claude-code": ["anthropic", "bedrock"],
   "claude-desktop": ["anthropic"],
+  antigravity: INSTALLER_CLIENT_KEY_PROVIDERS.antigravity,
   codex: ["openai"],
   chatgpt: ["openai"],
   pi: INSTALLER_CLIENT_KEY_PROVIDERS.pi,

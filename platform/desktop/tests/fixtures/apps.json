@@ -199,6 +199,100 @@
     ]
   },
   {
+    "id": "antigravity",
+    "label": "Antigravity",
+    "command": "agy",
+    "detect": [
+      {
+        "kind": "command",
+        "name": "agy"
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": ".local/bin/agy"
+        },
+        "os": [
+          "macos",
+          "linux"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/agy/bin/agy.exe"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "Antigravity.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "Antigravity IDE.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Programs/Antigravity"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Programs/Antigravity IDE"
+        },
+        "os": [
+          "windows"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "Applications/Antigravity.AppImage"
+        },
+        "os": [
+          "linux"
+        ]
+      },
+      {
+        "kind": "command",
+        "name": "antigravity-app"
+      },
+      {
+        "kind": "command",
+        "name": "antigravity"
+      },
+      {
+        "kind": "command",
+        "name": "antigravity-ide"
+      }
+    ]
+  },
+  {
     "id": "copilot-cli",
     "label": "Copilot CLI",
     "command": "copilot",

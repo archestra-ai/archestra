@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "clientId": "antigravity",
+  "setupId": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "baseUrl": "https://archestra.example.com",
+  "deploymentId": "deployment-1",
+  "needsGit": true,
+  "steps": [
+    {
+      "id": "antigravity.mcp",
+      "say": "Adding Archestra tools as \"prod_gateway\"",
+      "part": "tools",
+      "type": "localGateway",
+      "file": {
+        "base": "home",
+        "rel": ".gemini/config/mcp_config.json"
+      },
+      "at": [
+        "mcpServers",
+        "prod_gateway"
+      ],
+      "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+      "deployment": "https://archestra.example.com"
+    },
+    {
+      "id": "antigravity.permissions",
+      "say": "Allowing the tools in Antigravity's CLI",
+      "part": "tools",
+      "type": "jsonListAdd",
+      "file": {
+        "base": "home",
+        "rel": ".gemini/antigravity-cli/settings.json"
+      },
+      "at": [
+        "permissions",
+        "allow"
+      ],
+      "values": [
+        "mcp(prod_gateway/archestra__run_tool)",
+        "mcp(prod_gateway/archestra__get_remedy_plans)",
+        "mcp(prod_gateway/archestra__execute_remedy_plan)",
+        "mcp(prod_gateway/archestra__list_peer_messages)",
+        "mcp(prod_gateway/archestra__read_peer_message)",
+        "mcp(prod_gateway/archestra__yell)",
+        "mcp(prod_gateway/archestra__ask_user)"
+      ]
+    },
+    {
+      "id": "antigravity.permissions.app",
+      "part": "tools",
+      "type": "note",
+      "level": "info",
+      "text": "The Antigravity app asks before it uses these tools. To allow them, open its Settings, then Permissions, and allow \"prod_gateway\"."
+    },
+    {
+      "id": "antigravity.skills",
+      "say": "Adding the shared skills as the \"acme-skills\" plugin",
+      "part": "skills",
+      "type": "antigravityPlugin",
+      "folder": {
+        "base": "home",
+        "rel": ".gemini/config/plugins/acme-skills"
+      },
+      "name": "acme-skills",
+      "cloneUrl": "https://token:archestra_skc_fixture@archestra.example.com/skills/repo.git"
+    }
+  ],
+  "ending": {
+    "parts": [
+      {
+        "name": "Tools",
+        "detail": "Added as \"prod_gateway\""
+      },
+      {
+        "name": "Skills",
+        "detail": "Installed from \"acme-skills\""
+      }
+    ],
+    "signIn": null,
+    "launch": null,
+    "notes": [
+      "If Antigravity is open, quit it and open it again to load the tools."
+    ]
+  },
+  "revokeToken": "archestra_cst_fixture_revoke_token"
+}

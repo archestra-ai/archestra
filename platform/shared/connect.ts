@@ -354,6 +354,40 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...StepBase,
     /**
+     * The MCP gateway as a local MCP server of an app that starts its
+     * servers itself: at `at` of `file`, the entry `{ command, args }`. The
+     * program names itself as the server: the app runs `archestra
+     * mcp-gateway`, which passes each message to the gateway at `url` with a
+     * token of the program's sign-in to `deployment`. No token is in the
+     * file. Only a setup of a signed-in program (a CLI grant) gets this step.
+     * Undone like `jsonSet`. Program 0.5.15 and later.
+     */
+    type: z.literal("localGateway"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    url: z.string().min(1),
+    deployment: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
+     * The shared skills as a plugin of Antigravity in the folder `folder`.
+     * Antigravity has no command that adds a private marketplace, so the
+     * program fetches the marketplace at `cloneUrl` with git, copies the
+     * skills of its plugin `name` into the folder, and brings them up to date
+     * once a day. It keeps the address in the credential store of the system,
+     * in no file. Undone: the files that the program put there go. Program
+     * 0.5.15 and later.
+     */
+    type: z.literal("antigravityPlugin"),
+    folder: ConnectPathRefSchema,
+    name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+    /** Carries a credential: redacted in output, never in a file. */
+    cloneUrl: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
      * Writes Codex's model catalog to `path`, with direct tool calls for
      * every model: the program takes the catalog that Codex last downloaded
      * (`models_cache.json` in its folder), else the one the app's own
@@ -734,6 +768,7 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   codex: 3,
   chatgpt: 1,
   "claude-desktop": 1,
+  antigravity: 1,
   "copilot-cli": 0,
   opencode: 0,
   kilo: 0,
@@ -761,6 +796,7 @@ export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
   codex: "0.3.0",
   chatgpt: "0.5.13",
   "claude-desktop": "0.5.13",
+  antigravity: "0.5.15",
 };
 
 /**
@@ -854,6 +890,9 @@ export const CONNECT_APP_COMMAND: Record<InstallerClientId, string | null> = {
   // Codex and read Codex's settings, which the `codex` command changes.
   chatgpt: "codex",
   "claude-desktop": null,
+  // The command of Antigravity's CLI. No step runs it: the app and the CLI
+  // read the same files.
+  antigravity: "agy",
   "copilot-cli": "copilot",
   opencode: "opencode",
   kilo: "kilo",
@@ -914,6 +953,21 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
       "windows",
     ]),
     path("home", "AppData/Local/Packages/Claude_pzs8sxrjxfjjc", ["windows"]),
+  ],
+  // The CLI, the app or the IDE: all three read one MCP configuration and one
+  // folder of plugins. Not `~/.gemini`: Gemini CLI has that folder too.
+  antigravity: [
+    command("agy"),
+    path("home", ".local/bin/agy", ["macos", "linux"]),
+    path("home", "AppData/Local/agy/bin/agy.exe", ["windows"]),
+    path("applications", "Antigravity.app", ["macos"]),
+    path("applications", "Antigravity IDE.app", ["macos"]),
+    path("home", "AppData/Local/Programs/Antigravity", ["windows"]),
+    path("home", "AppData/Local/Programs/Antigravity IDE", ["windows"]),
+    path("home", "Applications/Antigravity.AppImage", ["linux"]),
+    command("antigravity-app"),
+    command("antigravity"),
+    command("antigravity-ide"),
   ],
   "copilot-cli": [command("copilot"), path("home", ".copilot")],
   opencode: [command("opencode"), path("home", ".config/opencode")],
@@ -1010,6 +1064,22 @@ export const CONNECT_APP_FOOTPRINT: Partial<
     // The allow rules of the guardrail helpers, for Desktop's Code sessions.
     footprint("claudeConfigDir", "settings.json", claudeCodeLocks()),
   ],
+  antigravity: [
+    footprint(
+      "home",
+      ".gemini/config/mcp_config.json",
+      antigravityRereads(),
+    ),
+    footprint(
+      "home",
+      ".gemini/antigravity-cli/settings.json",
+      antigravityRereads(),
+    ),
+    {
+      ...footprint("home", ".gemini/config/plugins", antigravityRereads()),
+      folder: true,
+    },
+  ],
 };
 
 /** Whether setting the app up closes it first. */
@@ -1018,6 +1088,8 @@ export const CONNECT_APP_QUITS: Partial<Record<InstallerClientId, boolean>> = {
   codex: false,
   // The person restarts the app after the setup: the program closes nothing.
   chatgpt: false,
+  // It reads its MCP servers again on request, and its skills at each turn.
+  antigravity: false,
   cursor: true,
   "claude-desktop": true,
 };
@@ -1067,6 +1139,10 @@ function claudeCodeLocks(): ConnectFootprintEntry["writers"] {
 
 function desktopClosed(): ConnectFootprintEntry["writers"] {
   return [{ who: "Claude Desktop", keeps: "closedFirst" }];
+}
+
+function antigravityRereads(): ConnectFootprintEntry["writers"] {
+  return [{ who: "Antigravity", keeps: "rereads" }];
 }
 
 function codexRereads(): ConnectFootprintEntry["writers"] {

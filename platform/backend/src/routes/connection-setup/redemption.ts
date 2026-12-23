@@ -331,7 +331,12 @@ interface MarketplaceRenderContext {
   pluginNames: string[];
   pluginClientType: Exclude<
     ConnectionSetupClientId,
-    OpenCodeFamilyClientId | "pi" | "kimi-code" | "chatgpt" | "grok-build"
+    | OpenCodeFamilyClientId
+    | "pi"
+    | "kimi-code"
+    | "chatgpt"
+    | "grok-build"
+    | "antigravity"
   > | null;
   pluginPlatform: PluginPlatform | null;
   marketplaceName: string;

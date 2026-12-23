@@ -405,3 +405,72 @@ test("a client keeping its model pools may drop its last provider key", async ({
   });
   expect((await update({ modelPoolIds: [] })).statusCode).toBe(400);
 });
+
+test("removing or replacing a bound service account, or rotating its secret, needs the bound account's management", async ({
+  makeMember,
+  makeAgent,
+  makeServiceAccount,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "member" });
+  const agent = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "agent",
+  });
+  const bound = await makeServiceAccount(ctx.organizationId);
+  const other = await makeServiceAccount(ctx.organizationId);
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Bound client",
+    scopes: ["a2a"],
+    allowedGatewayIds: [agent.id],
+    serviceAccountId: bound.id,
+  });
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: {
+        name: "Bound client",
+        scopes: ["a2a"],
+        allowedGatewayIds: [agent.id],
+        ...payload,
+      },
+    });
+  const rotate = () =>
+    ctx.app.inject({
+      method: "POST",
+      url: `/api/oauth-clients/${oauthClient.id}/rotate-secret`,
+    });
+
+  for (const response of [
+    await update({ serviceAccountId: null }),
+    await update({ serviceAccountId: other.id }),
+    await rotate(),
+  ])
+    expect(response.statusCode, response.body).toBe(403);
+  expect(
+    (
+      await ManagedOauthClientModel.findById({
+        id: oauthClient.id,
+        organizationId: ctx.organizationId,
+      })
+    )?.serviceAccountId,
+  ).toBe(bound.id);
+  const renamed = await update({ name: "Renamed bound client" });
+  expect(renamed.statusCode, renamed.body).toBe(200);
+  expect(renamed.json().serviceAccountId).toBe(bound.id);
+
+  await grantRoleEverywhere({
+    organizationId: ctx.organizationId,
+    resource: "serviceAccount",
+    roleId: "member",
+    actions: ["update"],
+  });
+  const rotated = await rotate();
+  expect(rotated.statusCode, rotated.body).toBe(200);
+  expect(rotated.json().clientSecret).toEqual(expect.any(String));
+  const unbound = await update({ serviceAccountId: null });
+  expect(unbound.statusCode, unbound.body).toBe(200);
+  expect(unbound.json().serviceAccountId).toBeNull();
+});

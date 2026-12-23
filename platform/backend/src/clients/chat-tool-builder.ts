@@ -58,7 +58,11 @@ import type {
   RepeatSeverity,
   ToolCallRepeatTracker,
 } from "@/clients/tool-call-repeat-tracker";
-import { capChatToolResult } from "@/clients/tool-result-spill";
+import {
+  capChatToolResult,
+  type SpillContext,
+  saveEmbeddedFiles,
+} from "@/clients/tool-result-spill";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { hookDispatcherService } from "@/hooks/hook-dispatcher-service";
 import { type CollectedHookRun, toCollectedRuns } from "@/hooks/hook-run-parts";
@@ -446,6 +450,8 @@ export function buildMcpGatewayTool(params: {
                 organizationId: ctx.organizationId,
                 userId: ctx.userId,
               }),
+              spillContext: ctx,
+              toolCallId: options.toolCallId,
             });
             // The same flag a third-party result gets: the chat card must
             // tell a failed built-in call from a finished one.
@@ -461,6 +467,7 @@ export function buildMcpGatewayTool(params: {
               agentName: ctx.agentName,
               userId: ctx.userId,
               organizationId: ctx.organizationId,
+              conversationId: ctx.conversationId,
               isolationKey: ctx.scopeKey,
               mcpGwToken: ctx.mcpGwToken,
               abortSignal: ctx.abortSignal,
@@ -815,6 +822,13 @@ export async function buildArchestraToolOutput(params: {
    * then renders without a server binding (unchanged legacy behaviour).
    */
   tokenAuth?: TokenAuthContext;
+  /**
+   * Where a file the tool returned is saved, and the call it belongs to. Omit
+   * both when there is nowhere to save it; the model is then told that it
+   * cannot open the file.
+   */
+  spillContext?: SpillContext;
+  toolCallId?: string;
 }): Promise<
   | string
   | {
@@ -832,6 +846,8 @@ export async function buildArchestraToolOutput(params: {
     userId,
     organizationId,
     tokenAuth,
+    spillContext,
+    toolCallId,
   } = params;
   // A dispatched third-party tool already carries the identity whose
   // credential served it. Everything else here Archestra ran itself, with the
@@ -843,8 +859,14 @@ export async function buildArchestraToolOutput(params: {
   // Never stringify an image or audio block into the text summary — its
   // base64 would bloat context and evade the history image-stripper. Images
   // ride rawContent and reach the model as bounded media parts via
-  // toModelOutput instead.
-  const text = response.content
+  // toModelOutput instead. An embedded file is saved to the sandbox and
+  // becomes a line of text with its path.
+  const modelContent = await saveEmbeddedFiles({
+    content: response.content as ContentBlock[],
+    context: spillContext,
+    toolCallId,
+  });
+  const text = modelContent
     .map((item) =>
       item.type === "text"
         ? item.text
@@ -1201,6 +1223,8 @@ interface ToolExecutionContext {
   agentName: string;
   userId: string;
   organizationId: string;
+  /** Id of a persisted `conversations` row; absent in headless executions. */
+  conversationId?: string;
   /**
    * Per-conversation/per-run scope key for browser tab selection and
    * MCP session reuse. Equals the conversation id in UI chat.
@@ -1278,6 +1302,7 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
     agentName,
     userId,
     organizationId,
+    conversationId,
     isolationKey,
     mcpGwToken,
     abortSignal,
@@ -1457,13 +1482,31 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
   // The MCP path always returns ContentBlock[] in content — narrow from unknown.
   const mcpContent = result.content as ContentBlock[];
 
+  // The model reads a file the tool returned from the sandbox, by path.
+  const contentText = async (): Promise<string | undefined> => {
+    if (!mcpContent) return undefined;
+    const modelContent = await saveEmbeddedFiles({
+      content: mcpContent,
+      context: {
+        organizationId,
+        userId,
+        agentId,
+        conversationId,
+        scopeKey: isolationKey,
+        suppressContentLogging,
+      },
+      toolCallId,
+    });
+    return modelContent.map(contentBlockText).join("\n");
+  };
+
   // Check if MCP tool returned an error
   // Return error text as tool result instead of throwing so the AI SDK includes
   // it in the conversation as a tool-result message. This allows the frontend to
   // parse structured errors (e.g. auth-required with action URL) and render
   // actionable UI instead of showing a generic stream error.
   if (result.isError) {
-    const extractedError = mcpContent?.map(contentBlockText).join("\n");
+    const extractedError = await contentText();
     return {
       content: extractedError || result.error || "Tool execution failed",
       // The chat card reads this flag: a result the tool marked as an error
@@ -1525,7 +1568,7 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
     // verbose LLM responses that describe or explain the already-visible UI.
     textContent = "OK";
   } else {
-    textContent = mcpContent.map(contentBlockText).join("\n");
+    textContent = (await contentText()) ?? "";
   }
 
   // The _meta block from tool definitions, containing the ui sub-object (SEP-1865).

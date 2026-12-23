@@ -120,16 +120,16 @@
     "searchText": "convert current chat conversation into new project, move chat to project, transfer chat files attachments, name defaults to chat title, project description, key value labels tags, organize conversation workspace, save discussion as project"
   },
   "create_role": {
-    "definitionHash": "cbd3440c34cc94ad9f752decd9898d961ea577e5a488136864675e69ea20b621",
-    "searchText": "create custom role with permissions, RBAC access control, define new role"
+    "definitionHash": "bcd007fcc762c26d29d1d8a79240444480fbea6f4ac062c98f1f6d3e5fd5dbea",
+    "searchText": "create custom role with permissions, RBAC access control, define new role, key value labels, tag role, managed by terraform infrastructure as code"
   },
   "create_runtime_credential": {
-    "definitionHash": "0d09655751430fe85a883a49eca910b918a2efb99bd9fbd31a0a805a2fee2418",
-    "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants"
+    "definitionHash": "b9f01b0a517437cf3ce1ebb13a872ffbb096149cddd1f1eea210346122279c2c",
+    "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants, key value labels"
   },
   "create_schedule_trigger": {
-    "definitionHash": "5c3dd91120666c8fb3342d5881e7a2c95afffa95032a3cc4275a42fcbb6a20e8",
-    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule, run as service account, unattended automation"
+    "definitionHash": "ae25d34561ed9f041983502ce8046ea385b8eab12a265966b649651f38ed0bbc",
+    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule, run as service account, unattended automation, key value labels"
   },
   "create_service_account": {
     "definitionHash": "d664963796c23ae6ab8710e06e344391977e5d0cf37c5fccd45e5219b108d1c4",
@@ -1028,16 +1028,16 @@
     "searchText": "change set replace permissions access grants sharing: share an object or every object of a type with a user, team, role, service account or organization; grant read use update delete manage access, revoke access, organization default access policy"
   },
   "update_role": {
-    "definitionHash": "f08bc28aa928f0422a133e8cdd096d5e779ffb803e438e62536a93dba55bd4b4",
-    "searchText": "edit custom role, rename, change permissions, RBAC"
+    "definitionHash": "77308249bd552f8b385245e5424c7e4ef88d468d074d2bbbe85677c43780a1ea",
+    "searchText": "edit custom role, rename, change permissions, RBAC, replace key value labels, tag role, managed by terraform infrastructure as code"
   },
   "update_runtime_credential": {
-    "definitionHash": "c8d7e00a34d44684361bb724e998eaa3f3df4862a117be2b4a49dbb5ac997fc8",
-    "searchText": "update edit runtime credential metadata by key, rename credential, change description, icon, GitHub URL, GitLab URL, GitHub App ID, installation ID, OAuth client ID, app credential key, configure integration connection settings"
+    "definitionHash": "cc6bb284bfd389919e0b6a153788dbf3a47836fa810dffbe328f8c00d68efe00",
+    "searchText": "update edit runtime credential metadata by key, rename credential, change description, icon, GitHub URL, GitLab URL, GitHub App ID, installation ID, OAuth client ID, app credential key, configure integration connection settings, replace key value labels"
   },
   "update_schedule_trigger": {
-    "definitionHash": "74d63dad8ce4fb7906a4dff370e20ecd4d122be1af2878e3d7ad6fc8c99902a0",
-    "searchText": "edit update scheduled task schedule trigger, change cron expression, timezone, recurring agent run prompt message template, enable disable pause resume schedule, rename, reassign agent or project, modify automation timing"
+    "definitionHash": "e91cf7f10bca9d32708c92bcce323059f81465870ffbb1c3640d5226a11a4878",
+    "searchText": "edit update scheduled task schedule trigger, change cron expression, timezone, recurring agent run prompt message template, enable disable pause resume schedule, rename, reassign agent or project, modify automation timing, replace key value labels"
   },
   "update_security_settings": {
     "definitionHash": "cefc27a4ea3a7a3584ede34b5d2d5e0e8b8c10b08d7d53b4fe7ee791716d975e",

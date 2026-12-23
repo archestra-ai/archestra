@@ -713,6 +713,11 @@ Additional access requirement: Requires an acting user. Omitting `project_id` cr
 | `timezone` | `string` | Yes | IANA timezone, for example America/Toronto. |
 | `message_template` | `string` | Yes | Prompt sent to the agent on each run. |
 | `enabled` | `boolean` | No | Whether the schedule is enabled. Defaults to true on creation. |
+| `labels` | `object[]` | No | Key/value labels. Given, they replace the schedule's labels. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `service_account_id` | `string` | No | Run as this service account instead of you. Takes what issuing the account a credential takes. Cannot be changed later. |
 
 #### Output
@@ -731,6 +736,11 @@ Additional access requirement: Requires an acting user. Omitting `project_id` cr
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
+| `labels` | `object[]` | Yes | Key/value labels on the schedule. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `message_template` | `string` | Yes | The prompt sent to the agent on every run. |
 | `created` | `boolean` | Yes | False when an identical new-project request reused an existing schedule. |
 
@@ -751,6 +761,11 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `timezone` | `string` | No | IANA timezone, for example America/Toronto. |
 | `message_template` | `string` | No | Prompt sent to the agent on each run. |
 | `enabled` | `boolean` | No | Whether the schedule is enabled. Defaults to true on creation. |
+| `labels` | `object[]` | No | Key/value labels. Given, they replace the schedule's labels. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `schedule_trigger_id` | `string` | Yes |  |
 
 #### Output
@@ -769,6 +784,11 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
+| `labels` | `object[]` | Yes | Key/value labels on the schedule. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `message_template` | `string` | Yes | The prompt sent to the agent on every run. |
 
 ### delete_schedule_trigger
@@ -825,6 +845,11 @@ Required RBAC permission: [`project:read`](/docs/reference/permissions#project:r
 | `schedule_triggers[].actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `schedule_triggers[].actor_name` | `string \| null` | Yes | Display name of that user. |
 | `schedule_triggers[].created_at` | `string` | Yes | ISO 8601 creation timestamp. |
+| `schedule_triggers[].labels` | `object[]` | Yes | Key/value labels on the schedule. |
+| `schedule_triggers[].labels[].key` | `string` | Yes |  |
+| `schedule_triggers[].labels[].value` | `string` | Yes |  |
+| `schedule_triggers[].labels[].keyId` | `string` | No |  |
+| `schedule_triggers[].labels[].valueId` | `string` | No |  |
 
 ### get_schedule_trigger
 
@@ -854,6 +879,11 @@ Additional access requirement: Requires a user token. The caller must be the sch
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
+| `labels` | `object[]` | Yes | Key/value labels on the schedule. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `message_template` | `string` | Yes | The prompt sent to the agent on every run. |
 
 ### list_schedule_trigger_runs
@@ -1015,6 +1045,11 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
+| `labels` | `object[]` | Yes | Key/value labels on the schedule. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 ### disable_schedule_trigger
 
@@ -1044,6 +1079,11 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
+| `labels` | `object[]` | Yes | Key/value labels on the schedule. |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 
 ### run_schedule_trigger_now
 

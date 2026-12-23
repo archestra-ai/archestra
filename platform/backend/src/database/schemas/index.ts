@@ -281,6 +281,7 @@ export {
 export { openappaYellsTable } from "./openappa-yell";
 export { default as organizationsTable } from "./organization";
 export { organizationRole as organizationRolesTable } from "./organization-role";
+export { default as organizationRoleLabelsTable } from "./organization-role-label";
 export { default as pluginsTable } from "./plugin";
 export { default as pluginFilesTable } from "./plugin-file";
 export { default as pluginLabelsTable } from "./plugin-label";
@@ -316,13 +317,16 @@ export { default as routingScorerVersionsTable } from "./routing-scorer-version"
 export { default as routingUsageTable } from "./routing-usage";
 export { default as runtimeCredentialConnectionsTable } from "./runtime-credential-connection";
 export { default as runtimeCredentialDefinitionsTable } from "./runtime-credential-definition";
+export { default as credentialDefinitionLabelsTable } from "./credential-definition-label";
 export { default as scheduleTriggersTable } from "./schedule-trigger";
+export { default as scheduleTriggerLabelsTable } from "./schedule-trigger-label";
 export { default as scheduleTriggerRunsTable } from "./schedule-trigger-run";
 export { default as secretsTable } from "./secret";
 export { default as serviceAccountsTable } from "./service-account";
 export { default as serviceAccountDelegationsTable } from "./service-account-delegation";
 export { default as serviceAccountFederatedCredentialsTable } from "./service-account-federated-credential";
 export { default as serviceAccountLabelsTable } from "./service-account-label";
+export { default as slackAgentBotLabelsTable } from "./slack-agent-bot-label";
 export { default as serviceAccountTokensTable } from "./service-account-token";
 export { default as sessionsTable } from "./session";
 export { default as siteNotificationsTable } from "./site-notification";

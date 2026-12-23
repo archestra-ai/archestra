@@ -11,6 +11,7 @@ import {
   normalizeCronExpression,
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
+import { LabelWithDetailsSchema } from "./label";
 
 export const ScheduleTriggerRunKindSchema = z.enum(["due", "manual"]);
 export type ScheduleTriggerRunKind = z.infer<
@@ -74,6 +75,8 @@ export const SelectScheduleTriggerSchema = createSelectSchema(
   .extend({
     actor: ScheduleTriggerActorSummarySchema.nullable().optional(),
     agent: ScheduleTriggerAgentSummarySchema.nullable().optional(),
+    /** Present on every read (`findById`, the list); absent on a bare insert row. */
+    labels: z.array(LabelWithDetailsSchema).optional(),
   });
 
 export const InsertScheduleTriggerSchema = createInsertSchema(

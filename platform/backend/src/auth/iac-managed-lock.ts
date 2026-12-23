@@ -10,6 +10,7 @@ import type { EntityLabelModel } from "@/models/entity-label";
 import {
   AgentEntityLabelModel,
   AppEntityLabelModel,
+  CredentialDefinitionLabelModel,
   EnvironmentLabelModel,
   KbFileLabelModel,
   KnowledgeBaseConnectorLabelModel,
@@ -19,10 +20,13 @@ import {
   McpCatalogEntityLabelModel,
   modelLabelsFor,
   OauthClientLabelModel,
+  OrganizationRoleLabelModel,
   PluginLabelModel,
   ProjectLabelModel,
+  ScheduleTriggerLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
+  SlackAgentBotLabelModel,
   TeamEntityLabelModel,
   VirtualApiKeyLabelModel,
 } from "@/models/entity-labels";
@@ -72,6 +76,7 @@ const LOCKABLE_KINDS = {
     },
   },
   app: { labels: AppEntityLabelModel, noun: "app" },
+  credential: { labels: CredentialDefinitionLabelModel, noun: "credential" },
   environment: { labels: EnvironmentLabelModel, noun: "environment" },
   knowledgeBase: { labels: KnowledgeBaseLabelModel, noun: "knowledge base" },
   knowledgeConnector: {
@@ -98,11 +103,15 @@ const LOCKABLE_KINDS = {
   oauthClient: { labels: OauthClientLabelModel, noun: "OAuth client" },
   plugin: { labels: PluginLabelModel, noun: "plugin" },
   project: { labels: ProjectLabelModel, noun: "project" },
+  role: { labels: OrganizationRoleLabelModel, noun: "role" },
+  schedule: { labels: ScheduleTriggerLabelModel, noun: "schedule" },
   serviceAccount: {
     labels: ServiceAccountLabelModel,
     noun: "service account",
   },
   skill: { labels: SkillLabelModel, noun: "skill" },
+  // Keyed by the agent the bot belongs to (it has no row of its own).
+  slackAgentBot: { labels: SlackAgentBotLabelModel, noun: "Slack bot" },
   team: { labels: TeamEntityLabelModel, noun: "team" },
 } satisfies Record<string, LockableKindSpec>;
 
@@ -115,6 +124,7 @@ const LOCKABLE_PERMISSION_RESOURCES: Partial<
   agent: "agent",
   mcpGateway: "agent",
   app: "app",
+  credential: "credential",
   environment: "environment",
   knowledgeBase: "knowledgeBase",
   knowledgeConnector: "knowledgeConnector",
@@ -205,6 +215,22 @@ export async function assertPermissionPolicyWritable(params: {
     kind,
     ids: [params.scope],
   });
+}
+
+/**
+ * The objects among `ids` an interactive caller may not change, for a batch
+ * that leaves them out instead of refusing (empty for a service account, for
+ * internal work, and when the organization names no label).
+ */
+export async function findManagedForCaller(params: {
+  organizationId: string;
+  kind: LockableKind;
+  ids: readonly string[];
+}): Promise<string[]> {
+  if (params.ids.length === 0) return [];
+  const label = await labelForInteractiveCaller(params.organizationId);
+  if (!label) return [];
+  return findManaged({ ...params, label });
 }
 
 /**

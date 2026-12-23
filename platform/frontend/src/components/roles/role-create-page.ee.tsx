@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
+import type { ProfileLabelsRef } from "@/components/agent-labels";
 import { PageBackLink } from "@/components/page-back-link";
 import {
   SettingsSection,
@@ -22,6 +23,7 @@ import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
   type RoleFormValues,
   RoleIdentitySection,
+  RoleLabelsSection,
   RolePermissionsSection,
 } from "./role-form.ee";
 import { BLANK_START, RoleStartFrom } from "./role-start-from.ee";
@@ -42,8 +44,9 @@ export function RoleCreatePage() {
   const createMutation = useCreateRole();
   const [from, setFrom] = useState(searchParams.get("from") ?? BLANK_START);
   const form = useForm<RoleFormValues>({
-    defaultValues: { name: "", description: "", permission: {} },
+    defaultValues: { name: "", description: "", permission: {}, labels: [] },
   });
+  const labelsRef = useRef<ProfileLabelsRef>(null);
   const selected = countGranted(form.watch("permission"), allPermissionRows);
 
   // A deep-linked `?from=` lands before the roles have loaded; copy its
@@ -80,6 +83,7 @@ export function RoleCreatePage() {
         name: values.name.trim(),
         description: values.description.trim() || undefined,
         permission: values.permission,
+        labels: labelsRef.current?.saveUnsavedLabel() ?? values.labels,
       } as Parameters<typeof createMutation.mutate>[0],
       {
         onSuccess: (created) => {
@@ -115,6 +119,7 @@ export function RoleCreatePage() {
             />
           </SettingsSection>
           <RolePermissionsSection form={form} grantable={grantable ?? {}} />
+          <RoleLabelsSection ref={labelsRef} form={form} />
         </SettingsSectionGroup>
         <WizardFooter>
           <span className="text-xs text-muted-foreground">

@@ -62,6 +62,7 @@ export { default as ConversationCompactionModel } from "./conversation-compactio
 export { default as ConversationEnabledToolModel } from "./conversation-enabled-tool";
 export { default as CreatedByModel, lookupCreator } from "./created-by";
 export {
+  CredentialDefinitionLabelModel,
   EnvironmentLabelModel,
   KbFileLabelModel,
   KnowledgeBaseConnectorLabelModel,
@@ -72,8 +73,10 @@ export {
   OauthClientLabelModel,
   PluginLabelModel,
   ProjectLabelModel,
+  ScheduleTriggerLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
+  SlackAgentBotLabelModel,
   VirtualApiKeyLabelModel,
 } from "./entity-labels";
 export { default as EnvironmentModel } from "./environment";

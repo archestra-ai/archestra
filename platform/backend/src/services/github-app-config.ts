@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import GithubAppConfigModel from "@/models/github-app-config";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import PluginModel from "@/models/plugin";
@@ -63,6 +64,18 @@ export async function updateGithubAppConfig(params: {
 }): Promise<PublicGithubAppConfig> {
   const { id, organizationId, data } = params;
   const existing = await requireGithubAppConfig({ id, organizationId });
+  // A new secret alone is a value deposit, which the lock allows; renaming or
+  // repointing it changes the credential the code declares.
+  if (
+    [data.name, data.githubUrl, data.appId, data.installationId].some(
+      (field) => field !== undefined,
+    )
+  )
+    await assertNotManaged({
+      organizationId,
+      kind: "credential",
+      ids: [existing.id],
+    });
 
   let secretId = existing.secretId;
   if (data.privateKey) {

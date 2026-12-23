@@ -23,6 +23,8 @@ import { useServiceAccounts } from "@/lib/service-account.query";
 import { useTeams } from "@/lib/teams/team.query";
 import { RolePage } from "./role-page.ee";
 
+vi.mock("@/lib/organization.query");
+
 type Role = archestraApiTypes.GetRoleResponses["200"];
 
 vi.mock("@/lib/navigation");
@@ -53,6 +55,7 @@ const member = {
   role: "member",
   description: null,
   predefined: true,
+  labels: [],
   permission: { chat: ["read", "create"] },
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: null,
@@ -63,6 +66,7 @@ const reviewer = {
   role: "reviewer",
   description: "Reads everything, changes nothing.",
   predefined: false,
+  labels: [],
   permission: { agent: ["read"], skill: ["read"] },
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: null,
@@ -199,6 +203,7 @@ describe("RolePage", () => {
           body: {
             name: "QA",
             permission: { agent: ["read", "create"], skill: ["read"] },
+            labels: [],
           },
         },
       ]),
@@ -250,6 +255,7 @@ describe("RolePage", () => {
             name: "Reviewer",
             description: "Reads everything, changes nothing.",
             permission: { agent: ["read", "create"], skill: ["read"] },
+            labels: [],
           },
         },
       ]),

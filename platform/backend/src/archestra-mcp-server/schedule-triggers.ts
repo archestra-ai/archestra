@@ -33,7 +33,11 @@ import {
   updateScheduleTrigger,
 } from "@/services/schedule-trigger-management";
 import { readRunTranscript } from "@/services/scheduled-run-conversation";
-import type { ScheduleTrigger, ScheduleTriggerRun } from "@/types";
+import {
+  LabelWithDetailsSchema,
+  type ScheduleTrigger,
+  type ScheduleTriggerRun,
+} from "@/types";
 import {
   ApiError,
   ScheduleRunBlockerSchema,
@@ -103,6 +107,9 @@ const ScheduleTriggerSummarySchema = z.object({
   actor_user_id: z.string().describe("The user the scheduled run executes as."),
   actor_name: z.string().nullable().describe("Display name of that user."),
   created_at: z.string().describe("ISO 8601 creation timestamp."),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .describe("Key/value labels on the schedule."),
 });
 
 const ListScheduleTriggersOutputSchema = z.object({
@@ -253,6 +260,10 @@ const ScheduleFieldsSchema = z.object({
     .boolean()
     .optional()
     .describe("Whether the schedule is enabled. Defaults to true on creation."),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .optional()
+    .describe("Key/value labels. Given, they replace the schedule's labels."),
 });
 
 const registry = defineArchestraTools([
@@ -306,6 +317,7 @@ const registry = defineArchestraTools([
                   messageTemplate: args.message_template,
                   enabled: args.enabled ?? true,
                   serviceAccountId: args.service_account_id,
+                  labels: args.labels,
                 },
               })
             : {
@@ -838,6 +850,7 @@ function toTriggerSummary(trigger: ScheduleTrigger) {
     actor_user_id: trigger.actorUserId,
     actor_name: trigger.actor?.name ?? null,
     created_at: trigger.createdAt.toISOString(),
+    labels: trigger.labels ?? [],
   };
 }
 
@@ -1042,6 +1055,7 @@ function toScheduleBody(
       timezone: args.timezone,
       messageTemplate: args.message_template,
       enabled: args.enabled,
+      labels: args.labels,
     }).filter(([, value]) => value !== undefined),
   );
 }

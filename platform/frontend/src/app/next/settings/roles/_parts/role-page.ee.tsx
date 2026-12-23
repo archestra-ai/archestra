@@ -9,6 +9,11 @@ import {
 } from "@archestra/shared";
 import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import {
+  type ProfileLabel,
+  ProfileLabels,
+  type ProfileLabelsRef,
+} from "@/components/agent-labels";
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
@@ -37,6 +42,7 @@ import {
 } from "@/components/roles/permission-list-model.ee";
 import { downloadRoleAsJson } from "@/components/roles/role-export";
 import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
@@ -76,18 +82,24 @@ export function RolePage({ role }: { role?: Role }) {
   const remove = useDeleteRole();
 
   const builtIn = !!role?.predefined;
-  const editable = isNew ? canCreate !== false : !builtIn && !!canUpdate;
+  const lockedReason = useIacManagedLockReason(role?.labels);
+  const editable = isNew
+    ? canCreate !== false
+    : !builtIn && !!canUpdate && !lockedReason;
   const refusal = builtIn
     ? "Built-in roles can't be changed. Start a new role from this one instead."
-    : !editable
-      ? "You don't have permission to change roles."
-      : null;
+    : lockedReason
+      ? `${lockedReason}.`
+      : !editable
+        ? "You don't have permission to change roles."
+        : null;
 
   // ===== The draft: only what was changed, over what is saved =====
   const saved: Draft = {
     name: role?.name ?? "",
     description: role?.description ?? "",
     permission: role?.permission ?? {},
+    labels: (role?.labels ?? []).map(({ key, value }) => ({ key, value })),
   };
   const [edits, setEdits] = useState<Partial<Draft>>({});
   const draft: Draft = { ...saved, ...edits };
@@ -120,6 +132,7 @@ export function RolePage({ role }: { role?: Role }) {
         ...(changed("name") ? ["Name"] : []),
         ...(changed("description") ? ["Description"] : []),
         ...(changed("permission") ? ["Permissions"] : []),
+        ...(changed("labels") ? ["Labels"] : []),
       ];
   const granted = countGranted(draft.permission, allPermissionRows);
   const problem = !draft.name.trim()
@@ -129,13 +142,18 @@ export function RolePage({ role }: { role?: Role }) {
       : null;
   const saving = create.isPending || update.isPending;
 
+  const labelsRef = useRef<ProfileLabelsRef>(null);
+  const [labelsOpen, setLabelsOpen] = useState(false);
+
   const handleSave = () => {
     setTried(true);
     if (problem || saving) return;
+    const labels = labelsRef.current?.saveUnsavedLabel() ?? draft.labels;
     const body = {
       name: draft.name.trim(),
       description: draft.description.trim() || undefined,
       permission: draft.permission,
+      labels,
     } as archestraApiTypes.CreateRoleData["body"];
     if (!role) {
       create.mutate(body, {
@@ -230,9 +248,10 @@ export function RolePage({ role }: { role?: Role }) {
                       destructive
                       icon={<Trash2 />}
                       reason={
-                        canDelete
+                        lockedReason ??
+                        (canDelete
                           ? null
-                          : "You don't have permission to delete roles"
+                          : "You don't have permission to delete roles")
                       }
                       onSelect={() => setConfirmDelete(true)}
                     >
@@ -354,6 +373,35 @@ export function RolePage({ role }: { role?: Role }) {
                 }
               />
             </Section>
+
+            {!builtIn && (
+              <Section
+                title="Labels"
+                action={editable ? "Add label" : undefined}
+                open={labelsOpen || draft.labels.length > 0}
+                onOpen={() => setLabelsOpen(true)}
+                summary="No labels."
+              >
+                <Card>
+                  {editable ? (
+                    <ProfileLabels
+                      ref={labelsRef}
+                      showLabel={false}
+                      labels={draft.labels}
+                      onLabelsChange={(labels) => patch({ labels })}
+                    />
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {draft.labels.map((label) => (
+                        <Chip key={label.key}>
+                          {`${label.key}: ${label.value}`}
+                        </Chip>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </Section>
+            )}
           </SectionStack>
         </div>
 
@@ -408,4 +456,5 @@ type Draft = {
   name: string;
   description: string;
   permission: Permissions;
+  labels: ProfileLabel[];
 };

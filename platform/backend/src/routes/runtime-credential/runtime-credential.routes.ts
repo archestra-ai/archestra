@@ -24,8 +24,8 @@ import { githubUserConnectionManager } from "@/services/github-user-connection";
 import {
   constructResponseSchema,
   RuntimeCredentialDefinitionViewSchema,
+  RuntimeCredentialDefinitionWithLabelsSchema,
   RuntimeCredentialUsageSchema,
-  SelectRuntimeCredentialDefinitionSchema,
   UpdateRuntimeCredentialDefinitionSchema,
 } from "@/types";
 
@@ -139,7 +139,7 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["Credentials"],
         body: CreateRuntimeCredentialBodySchema,
         response: constructResponseSchema(
-          SelectRuntimeCredentialDefinitionSchema,
+          RuntimeCredentialDefinitionWithLabelsSchema,
         ),
       },
     },
@@ -190,7 +190,7 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: CredentialKeyParamsSchema,
         body: UpdateRuntimeCredentialDefinitionSchema,
         response: constructResponseSchema(
-          SelectRuntimeCredentialDefinitionSchema,
+          RuntimeCredentialDefinitionWithLabelsSchema,
         ),
       },
     },

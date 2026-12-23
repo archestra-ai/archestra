@@ -5,6 +5,7 @@ import {
 } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
+import { LabelWithDetailsSchema } from "./label";
 
 export const CredentialKindSchema = z.enum([
   "secret",
@@ -46,6 +47,7 @@ export const InsertRuntimeCredentialDefinitionSchema = createInsertSchema(
     createdAt: true,
     updatedAt: true,
   })
+  .extend({ labels: z.array(LabelWithDetailsSchema).optional() })
   .refine(
     (definition) =>
       (definition.allowPersonal ?? true) !==
@@ -74,7 +76,14 @@ export const UpdateRuntimeCredentialDefinitionSchema = createUpdateSchema(
     description: true,
     icon: true,
   })
+  .extend({ labels: z.array(LabelWithDetailsSchema) })
   .partial();
+
+/** A credential definition as create and update return it. */
+export const RuntimeCredentialDefinitionWithLabelsSchema =
+  SelectRuntimeCredentialDefinitionSchema.extend({
+    labels: z.array(LabelWithDetailsSchema),
+  });
 
 export const RuntimeCredentialDefinitionViewSchema = z.object({
   id: z.string().uuid(),
@@ -94,6 +103,7 @@ export const RuntimeCredentialDefinitionViewSchema = z.object({
   allowOrganization: z.boolean(),
   personalConfigured: z.boolean(),
   organizationConfigured: z.boolean(),
+  labels: z.array(LabelWithDetailsSchema),
 });
 
 export const RuntimeCredentialUsageSchema = z.object({

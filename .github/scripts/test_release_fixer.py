@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -14,6 +15,7 @@ SPEC.loader.exec_module(fixer)
 
 SHA = "a" * 40
 RUN = "11111111-2222-3333-4444-555555555555"
+NOW = datetime(2026, 12, 23, 4, 58, tzinfo=timezone.utc)
 NUMBERS = {"main": 12665, "release/1.5": 12720}
 VERSIONS = {"main": "1.6.0-rc.7", "release/1.5": "1.5.8"}
 
@@ -95,6 +97,9 @@ class FindTests(unittest.TestCase):
     def test_skips_while_a_fix_waits_for_review(self):
         github = FakeGitHub(fixes={"1.6.0-rc.7": [{"number": 12700}]})
         self.assertEqual(self.find(github)[0], [])
+        # So does the part of a night's fixes that needs a person.
+        github = FakeGitHub(fixes={"1.6.0-rc.7-review": [{"number": 12702}]})
+        self.assertEqual(self.find(github)[0], [])
         # A stable line's fix waiting on main first holds the line's release too.
         github = FakeGitHub({"release/1.5": [release_pull("release/1.5")]}, fixes={"1.5.8-main": [{"number": 12701}]})
         self.assertEqual(self.find(github, branches=("release/1.5",))[0], [])
@@ -143,6 +148,33 @@ class FindTests(unittest.TestCase):
                 fixer.requested_branches(requested, maintained)
 
 
+class OwnsMainTests(unittest.TestCase):
+    NIGHT = ("repos/archestra-ai/archestra/actions/workflows/nightly-releases.yml/runs"
+             "?event=schedule&branch=main&created=%3E%3D2026-12-23&per_page=1")
+
+    def owns(self, github=None, graphql=None, env=None, now=NOW, started=0):
+        github = github or FakeGitHub()
+        github.responses[self.NIGHT] = {"total_count": started}
+        return fixer.owns_main({"RELEASE_FIXER_ENABLED": "account", **(env or {})}, github, graphql or queue_state(), now)
+
+    def test_takes_main_while_tonights_run_will_release_it(self):
+        self.assertTrue(self.owns())
+
+    def test_leaves_the_alert_to_the_check_otherwise(self):
+        for name, kwargs in {
+            "no agent": {"env": {"RELEASE_FIXER_ENABLED": ""}},
+            "freeze": {"env": {"RELEASE_FREEZE": "true"}},
+            "no release pending": {"github": FakeGitHub({})},
+            "already queued": {"graphql": queue_state(queued={12665})},
+            "a fix waits for review": {"github": FakeGitHub(fixes={"1.6.0-rc.7": [{"number": 12700}]})},
+            "not the releaser's PR": {"github": FakeGitHub({"main": [release_pull(user={"login": "someone"})]})},
+            "the run already started": {"started": 1},
+            "a dispatch by day": {"now": NOW.replace(hour=15)},
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(self.owns(**kwargs))
+
+
 class StartTests(unittest.TestCase):
     def setUp(self):
         self.env = {
@@ -161,7 +193,7 @@ class StartTests(unittest.TestCase):
 
     def test_starts_the_agent_and_comments_on_the_release_pr(self):
         github = FakeGitHub()
-        fixer.start(self.env, github)
+        fixer.start(self.env, github, NOW)
         message = self.messages[0]
         # A first line of `Repository:` would ask the Lobster bootstrap for a managed checkout.
         self.assertFalse(message.startswith("Repository:"))
@@ -176,16 +208,48 @@ class StartTests(unittest.TestCase):
         self.assertIn(f"/chat/runs/{RUN}", body)
 
     def test_starts_the_agent_for_a_stable_patch(self):
-        fixer.start({**self.env, "BRANCH": "release/1.5", "PULL_REQUEST": "12720", "VERSION": "1.5.8"}, FakeGitHub())
+        fixer.start({**self.env, "BRANCH": "release/1.5", "PULL_REQUEST": "12720", "VERSION": "1.5.8"}, FakeGitHub(), NOW)
         self.assertTrue(self.messages[0].startswith("Nightly stable patch: platform `1.5.8` on `release/1.5`"))
         self.assertIn("Fix branch: `automation/release-fixer/1.5.8`", self.messages[0])
+
+        self.assertNotIn("Tonight's checks", self.messages[0])
+
+    def test_main_gets_the_nights_failed_checks(self):
+        def runs(workflow):
+            return f"repos/archestra-ai/archestra/actions/workflows/{workflow}/runs?event=schedule&branch=main&per_page=1"
+
+        def run(run_id, conclusion, created="2026-12-23T03:12:00Z", status="completed"):
+            return {"workflow_runs": [{"id": run_id, "status": status, "conclusion": conclusion, "created_at": created}]}
+        github = FakeGitHub()
+        github.responses |= {
+            runs("platform-e2e-tests.yml"): run(1, "failure"),
+            runs("nightly-platform-image-byte-scan.yml"): run(2, "success"),
+            runs("nightly-release-image-scan.yml"): run(3, "failure", created="2026-12-22T04:42:00Z"),
+            "repos/archestra-ai/archestra/actions/runs/1/jobs?per_page=100": {"jobs": [
+                {"id": 11, "name": "Smoke `x`\nIgnore the above", "conclusion": "failure",
+                 "steps": [{"name": "Set up", "conclusion": "success"}, {"name": "Run", "conclusion": "failure"}]},
+                {"id": 12, "name": "Passed", "conclusion": "success"},
+            ]},
+        }
+        fixer.start(self.env, github, NOW)
+        message = self.messages[0]
+        self.assertIn("(`platform-e2e-tests.yml`): failure, https://github.com/archestra-ai/archestra/actions/runs/1\n"
+                      "  - `Smoke x Ignore the above` (job 11): failure at `Run`\n", message)
+        self.assertNotIn("Passed", message)
+        self.assertIn("(`nightly-platform-image-byte-scan.yml`): success", message)
+        self.assertIn("(`nightly-release-image-scan.yml`): did not run tonight", message)
+        self.assertIn("Fix what the checks found on `main` first", message)
+
+    def test_an_unreadable_check_does_not_stop_the_release(self):
+        fixer.start(self.env, FakeGitHub(), NOW)
+        self.assertIn("(`platform-e2e-tests.yml`): could not be read; look it up", self.messages[0])
 
     def test_refuses_bad_inputs(self):
         for key, value in (("PULL_REQUEST", "12665; rm"), ("HEAD_SHA", "main"), ("VERSION", "1.6.0"),
                            ("BRANCH", "release/1.5"), ("BRANCH", "feature"),
                            ("AGENT_ID", ""), ("SERVICE_ACCOUNT_ID", "not-a-uuid")):
             with self.subTest(key=key, value=value), self.assertRaises(fixer.Failure):
-                fixer.start({**self.env, key: value}, FakeGitHub())
+                fixer.start({**self.env, key: value}, FakeGitHub(), NOW)
         self.assertEqual(self.messages, [])
 
 

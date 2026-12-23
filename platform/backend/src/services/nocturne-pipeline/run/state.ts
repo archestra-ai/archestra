@@ -14,8 +14,9 @@ import type { CuratorProgress } from "../stages/curate/progress";
  *    handoffs keyed by their issue, repo skills by a free name.
  * 9: files no agent loads have no budget, scopes are published as they end,
  *    a person's own after the repositories'.
+ * 10: the curator's turns carry their lane and number, scores their turn.
  */
-export const STATE_VERSION = 9;
+export const STATE_VERSION = 10;
 
 /** A core entry, with the prompts it comes from: the host's, the core never reads them. */
 export type RunEntry = Wire.Entry & { prompt_hashes?: NocturnePromptHash[] };
@@ -82,7 +83,7 @@ const CuratorStageSchema = JobBaseSchema.extend({
   /** The Curator's progress, from its first checkpoint on. */
   curator: z.custom<CuratorProgress>().optional(),
   /**
-   * Review scores of the routed proposals, by scope key and call id, as they are
+   * Review scores of the routed proposals, by scope key, turn and call id, as they are
    * answered: a resumed run asks only for the rest. Numbers only, no text.
    */
   scores: z.record(z.string(), z.custom<NocturneDecisionScore>()).optional(),
@@ -96,6 +97,7 @@ const DoneStateSchema = z.object({
     z.literal(6),
     z.literal(7),
     z.literal(8),
+    z.literal(9),
     z.literal(STATE_VERSION),
   ]),
   stage: z.literal("done"),

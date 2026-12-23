@@ -37,7 +37,7 @@ use super::{
     DisconnectArgs, Exit, Host, Stop, columns, host_of, known_app, recover_interrupted, runtime,
     usage,
 };
-use crate::connect::apps::{APPS, App};
+use crate::connect::apps::{self, APPS, App};
 use crate::connect::events::{AppState, Event, PartState};
 use crate::connect::legacy::{self, LegacySetup};
 use crate::connect::plan::Part;
@@ -57,6 +57,13 @@ const EARLIER: &str = "Set up by an earlier version";
 
 /// Runs `archestra disconnect`.
 pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
+    if let Some((exit, handed_over)) = fitted_off(args, host) {
+        // A newer program that took the run over ended the events itself.
+        if !handed_over {
+            host.progress.event(&Event::End { code: exit.code() });
+        }
+        return exit;
+    }
     let exit = match run(args, host) {
         Ok(Ran::AllOut) => Exit::Done,
         Ok(Ran::LeftBehind | Ran::StillConnected | Ran::Cancelled) => Exit::Failed,
@@ -67,6 +74,100 @@ pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
     };
     host.progress.event(&Event::End { code: exit.code() });
     exit
+}
+
+/// Turns parts of one app off where the rest of its setup depends on them
+/// ([`App::fits_its_parts`]): the app gets its fresh plan, fitted to what
+/// is on without them, which takes them out with the rest in its order and
+/// keeps them off in the receipt. Without it, Claude Desktop with the LLM
+/// proxy off would keep a gateway in a profile that it no longer reads,
+/// and show its tools as connected. The receipt changes only with the plan
+/// that is applied: a run that stops halfway leaves both as they were.
+///
+/// `None`: the run takes the parts off as for any app. That is so for
+/// another app, for no part of it that is on, for the last part that
+/// connects the app (the app is then disconnected, and its setup kept),
+/// and where no fresh plan comes: from a deployment that gives none
+/// without an approval, or that does not answer now. A person can always
+/// turn a part off. `Some(_, true)`: a newer program took the run over and
+/// ended the events.
+fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<(Exit, bool)> {
+    let app = args
+        .app
+        .as_deref()
+        .and_then(apps::find)
+        .filter(|app| app.fits_its_parts())?;
+    if args.parts.is_empty() || args.list || args.forget {
+        return None;
+    }
+    let home = host.env.home().to_path_buf();
+    let before = receipt::load(&home, app.id).ok().flatten()?;
+    let going: Vec<Part> = before
+        .part_switches()
+        .into_iter()
+        .filter(|(part, on)| *on && args.parts.contains(part))
+        .map(|(part, _)| part)
+        .collect();
+    let origin = crate::connect::remote::origin_of(&before.base_url);
+    if going.is_empty() || !super::account::keeps_setups(&home, &origin) {
+        return None;
+    }
+    // Nothing that connects the app would stay: that is a disconnect of
+    // the app, which the run does as for any app.
+    let stays_connected =
+        removal::connected_parts(&before).any(|part| part.is_resource() && !going.contains(&part));
+    if !stays_connected {
+        return None;
+    }
+    let (fitted, handed_over) = super::connecting::connect_within_or_handed_over(
+        &super::ConnectArgs {
+            app: Some(app.id.to_owned()),
+            url: Some(origin),
+            yes: true,
+            grant_only: true,
+            no_open: true,
+            ..super::ConnectArgs::default()
+        },
+        &going,
+        host,
+    );
+    if handed_over {
+        return Some((fitted, true));
+    }
+    let names: Vec<&str> = going.iter().map(|part| part.label()).collect();
+    // The run can end well with the plan not applied (the deployment
+    // refused it, or wants an approval): only a setup that has nothing of
+    // the parts any more went through.
+    let applied = fitted == Exit::Done
+        && receipt::load(&home, app.id)
+            .ok()
+            .flatten()
+            .is_some_and(|now| {
+                going.iter().all(|part| now.off.contains(part))
+                    && now
+                        .undo
+                        .iter()
+                        .all(|entry| entry.part.is_none_or(|part| !going.contains(&part)))
+            });
+    if applied {
+        host.terminal.say("");
+        host.terminal.say(&format!(
+            "{}: {} off. The rest stays connected. `archestra connect {} --part <part>` turns a part on again.",
+            app.label,
+            names.join(", "),
+            app.id
+        ));
+        return Some((Exit::Done, false));
+    }
+    // No fresh plan (the deployment does not answer, or the run could not
+    // go on): the part itself still comes off, as for any app.
+    host.terminal.say(&format!(
+        "{}: its setup could not be fitted to {} being off now, so only that comes off. `archestra connect {}` fits the rest later.",
+        app.label,
+        names.join(", "),
+        app.id
+    ));
+    None
 }
 
 /// Ends every setup for good, for `archestra uninstall`: every app is
@@ -94,6 +195,7 @@ pub fn disconnect_all(host: &mut Host<'_>) -> bool {
             for (app, _) in remembered::of_context(home, context) {
                 removal::forget_remembered(home, context, app.id, RevokeWait::COMMAND);
             }
+            removal::forget_what_was_kept_for(home, &context.base_url);
         }
     }
     out

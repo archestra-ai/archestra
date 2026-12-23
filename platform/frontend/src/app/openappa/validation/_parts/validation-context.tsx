@@ -1,5 +1,6 @@
 "use client";
 
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { Info } from "lucide-react";
 import {
   createContext,
@@ -132,10 +133,14 @@ function useSuite({
     collection.activeDirectory !== baseline.activeDirectory;
   const available = !collection.error && !loadError && !sourceChanged;
   const runnable =
-    canWrite && !busy && files.length <= 32 && validPaths && available;
+    canWrite &&
+    !busy &&
+    files.length <= OPENAPPA_VALIDATIONS_MAX &&
+    validPaths &&
+    available;
   const inspection = useValidationInspection(
     files,
-    available && validPaths && files.length <= 32,
+    available && validPaths && files.length <= OPENAPPA_VALIDATIONS_MAX,
   );
   function save(
     path: string,
@@ -228,7 +233,7 @@ function useSuite({
       busy ||
       !available ||
       expectedVersion !== baseline.version ||
-      baseline.files.length >= 32
+      baseline.files.length >= OPENAPPA_VALIDATIONS_MAX
     )
       return;
     saveMutation.mutate(

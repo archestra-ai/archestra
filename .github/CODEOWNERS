@@ -1,0 +1,2 @@
+# Requests a review; does not block merging. Owners need write access to this repo.
+/platform/frontend/src/components/kit/ @iskhakov

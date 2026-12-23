@@ -118,6 +118,11 @@
       "name": "created_at",
       "type": "text",
       "notNull": true
+    },
+    {
+      "name": "lane",
+      "type": "text",
+      "notNull": false
     }
   ],
   "nocturne_insight_entries": [
@@ -418,6 +423,11 @@
     },
     {
       "name": "miner_state",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "loads",
       "type": "text",
       "notNull": false
     }

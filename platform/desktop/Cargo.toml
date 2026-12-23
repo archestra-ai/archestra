@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_desktop"
-version = "0.5.12"
+version = "0.5.14"
 edition = "2024"
 publish = false
 
@@ -71,9 +71,11 @@ toml_edit = { version = "0.25", default-features = false, features = ["parse", "
 # dup2: the MCP bridge in the background on Linux writes to its log file.
 # termios and poll: the screen of the startup check reads single keys from the
 # terminal. termios: `rooms connect` reads the API key without showing it.
+# fs: a rename that needs the file it replaces to be there.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = [
     "event",
+    "fs",
     "process",
     "pty",
     "stdio",
@@ -160,6 +162,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
+    "NSStringDrawing",
     "NSTableColumn",
     "NSTableView",
     "NSText",

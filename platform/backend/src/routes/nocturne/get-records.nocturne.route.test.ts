@@ -123,12 +123,12 @@ describe("GET /api/nocturne/records", () => {
     const triage: NocturneTriage = {
       provider: "jev",
       model: "jev-1.16.0",
-      specVersion: "nocturne-triage/1",
+      specVersion: "nocturne-triage/2",
       renderVersion: "r1",
       skipThreshold: 0.25,
       contentHash: "c1",
       outcome: { kind: "low_signal" },
-      probabilities: { friction: 0.1, chore: 0.05, sensitive: 0.01 },
+      probabilities: { friction: 0.1, chore: 0.05, setup: 0, sensitive: 0.01 },
       cost: { latencyMs: 40, inputTokens: 900, outputTokens: 0, costUsd: null },
     };
     await nocturneTransaction((tx) =>

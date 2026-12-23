@@ -11,8 +11,9 @@ use crate::{
         RulingInput, validate,
     },
     operations::{
-        OperationState, UNRELEASED_CALL_CODE, UnreleasedCall, canonical_tool, encrypted_receipts,
-        read_operation_state, routing_owner, spelled_tool, validate_trajectory,
+        BLOCKED_CALL, CallPresentation, OperationState, UNRELEASED_CALL_CODE, UnreleasedCall,
+        canonical_tool, encrypted_receipts, read_operation_state, routing_owner, spelled_tool,
+        validate_trajectory,
     },
     retained_refusal, run, sealed,
     session::session_actor,
@@ -24,7 +25,7 @@ use appa_eventlog::{
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
-use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision};
+use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision, WireReview};
 use futures_util::FutureExt;
 use napi_derive::napi;
 use serde::Serialize;
@@ -209,7 +210,9 @@ pub async fn load_offer_review(
         })
     };
     if pg.0.cipher().is_encrypted() {
-        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?;
+        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?
+            .into_iter()
+            .map(|receipt| (receipt.input, receipt.decision));
         return Ok(on_line(review_in(receipts, &offer_id, &session_id)));
     }
     // The SQL closure needs its own offer id copy because it must be 'static.
@@ -225,14 +228,16 @@ pub async fn load_offer_review(
             // carries; it is not sized for unbounded per-decision reviews.
             // The reviewed call is the one this receipt admitted or blocked:
             // its host context, or the semantic input of a receipt that
-            // predates context.
+            // predates context. A remedy's receipt names the call in its answer.
+            // The entry's own arguments come first: an input sanitizer can
+            // rewrite the call, and the approval releases the rewritten one.
             let row = client.query_opt(
                 &format!(
                     "SELECT entry->>'text' AS text, \
                      (entry->'scope')::text AS scope, \
                      entry->>'hint' AS hint, \
-                     COALESCE(o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
-                     COALESCE(o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
+                     COALESCE(o.decision->'{BLOCKED_CALL}'->>'tool', o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
+                     COALESCE(entry->'arguments', o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
                      FROM openappa_operations o \
                      CROSS JOIN LATERAL jsonb_array_elements(o.decision->'review') AS entry \
                      WHERE o.organization_id=$1 AND o.session_id=$2 AND o.status='complete' \
@@ -450,8 +455,9 @@ fn review_in(
             .as_array()?
             .iter()
             .find(|entry| entry["offer_id"].as_str() == Some(offer_id))?;
-        let source = input
-            .get("context")
+        let source = decision
+            .get(BLOCKED_CALL)
+            .or_else(|| input.get("context"))
             .or_else(|| input.get("semantic"))
             .unwrap_or(&input);
         Some(OfferReviewOutput {
@@ -459,7 +465,10 @@ fn review_in(
             session_id: session_id.to_owned(),
             text: review["text"].as_str().unwrap_or_default().to_owned(),
             tool: source["tool"].as_str().map(str::to_owned),
-            arguments: source.get("arguments").map(Value::to_string),
+            arguments: review
+                .get("arguments")
+                .or_else(|| source.get("arguments"))
+                .map(Value::to_string),
             scope: review.get("scope").map(Value::to_string),
             hint: review["hint"].as_str().map(str::to_owned),
             deployment: String::new(),
@@ -650,6 +659,61 @@ pub(crate) fn with_presentation_offers(
     Ok(response)
 }
 
+/// What a remedy's outcome offers the call next: after a refusal, and after an authority gave no
+/// answer while a person can still decide.
+pub(crate) fn next_offers(outcome: &RemedyOutcome) -> Option<RemedyPresentation> {
+    match outcome {
+        RemedyOutcome::Declined { presentation, .. } => Some(presentation.clone()),
+        RemedyOutcome::NoAnswer {
+            feedback,
+            offers,
+            review,
+            ..
+        } if !offers.is_empty() => Some(RemedyPresentation {
+            feedback: feedback.clone(),
+            outcomes: None,
+            offers: offers.clone(),
+            review: review.clone(),
+            display: Vec::new(),
+        }),
+        _ => None,
+    }
+}
+
+/// Records on a remedy's answer what the call is offered next: the offers, the reviews that a
+/// person can be asked, and the call itself. The next remedy finds its review here, as the first
+/// one finds it on the block of the call.
+pub(crate) fn with_next_offers(
+    response: Value,
+    presentation: &RemedyPresentation,
+    blocked: &CallPresentation,
+) -> napi::Result<Value> {
+    let mut response = with_presentation_offers(response, Some(presentation))?;
+    if presentation.offers.is_empty() {
+        return Ok(response);
+    }
+    let object = response
+        .as_object_mut()
+        .ok_or_else(|| invariant("decision is not an object"))?;
+    let reviews: Vec<WireReview> = presentation
+        .review
+        .iter()
+        .map(|review| WireReview {
+            offer_id: review.offer.clone(),
+            text: review.text.clone(),
+            authority: review.authority.clone(),
+            hint: review.hint.clone(),
+            scope: review.scope.clone(),
+            arguments: review.arguments.clone(),
+        })
+        .collect();
+    if !reviews.is_empty() {
+        object.insert("review".to_owned(), json!(reviews));
+    }
+    object.insert(BLOCKED_CALL.to_owned(), blocked.context());
+    Ok(response)
+}
+
 fn presentation_offer_ids(presentation: Option<&RemedyPresentation>) -> Vec<OfferId> {
     presentation
         .map(|presentation| {
@@ -685,11 +749,13 @@ pub(crate) fn render_remedy_outcome(
             render_released_call("Authorized", &call, owner),
         ),
         RemedyOutcome::Returned { value } => (OutputSource::Tool, None, false, value),
-        RemedyOutcome::Declined { presentation } => (
+        RemedyOutcome::Declined { presentation, .. } => (
             OutputSource::Runtime,
             None,
             false,
-            render_human_denial(&presentation, act).unwrap_or(presentation.feedback),
+            render_human_denial(&presentation, act)
+                .or_else(|| render_check_denial(&presentation, act))
+                .unwrap_or(presentation.feedback),
         ),
         // The offer stands and the feedback tells the model what to do next:
         // an answer for it, not a runtime failure that ends the turn. It is an
@@ -766,7 +832,7 @@ fn render_human_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Op
             |tool| format!("this call to {tool}"),
         );
     // The runtime records the denial on the call: proposed again in this
-    // session, the call gets no plan naming the reviewer.
+    // session, the call gets no plan that asks anyone, a script included.
     let mut text = format!(
         "[appa] Denied: the human reviewer refused {target}. It did not run and will not run. \
          Do not retry it or re-submit it with changed arguments or encoding to get another \
@@ -778,6 +844,22 @@ fn render_human_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Op
         text.push_str(block);
     }
     Some(text)
+}
+
+/// Renders the denial of an authority that is no person, such as a battery's script, while the
+/// policy still offers the call another plan. A script answers for the calls it knows and leaves
+/// the rest to the next authority, and a model reads its denial as final unless told so.
+fn render_check_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Option<String> {
+    let another = act.ruling.is_none()
+        && !presentation.offers.is_empty()
+        && denied_block(&presentation.feedback) != presentation.feedback;
+    another.then(|| {
+        format!(
+            "{}\n\nAn automatic check gave this answer, not a person. The policy still offers the plans above. \
+             Apply one that fits now: when it needs a person's approval, that call asks for it itself.",
+            presentation.feedback
+        )
+    })
 }
 
 /// The call's block in a denial's feedback, past the line the runtime leads it with to name
@@ -808,10 +890,12 @@ fn render_unanswered(annotator: &str, class: NoAnswerClass, control_tool: &str) 
 
 fn unknown_control_reason(reason: &RemedyRefusal) -> Option<&'static str> {
     match reason {
-        // A superseded offer was a live one gone stale, reported before as an unknown offer.
-        RemedyRefusal::Unvouched | RemedyRefusal::UnknownOffer | RemedyRefusal::Superseded => {
-            Some("unknown_control_call")
-        }
+        // A superseded offer, and a stale one on a result, was a live one gone stale,
+        // reported before as an unknown offer.
+        RemedyRefusal::Unvouched
+        | RemedyRefusal::UnknownOffer
+        | RemedyRefusal::Superseded
+        | RemedyRefusal::StaleResult => Some("unknown_control_call"),
         // Its text says how to declare at the spawn's block instead.
         RemedyRefusal::UnvouchedDeclaration
         | RemedyRefusal::AttemptReused
@@ -1133,7 +1217,10 @@ pub(crate) fn authoritative_unexecuted_response(decision: Value) -> napi::Result
 /// Appended to every ruling a model reads in place of a blocked call's result,
 /// in Chat and in every proxied client alike, so it is the one place to state
 /// what to do after a block. The ruling counts readers rather than naming
-/// them, and a model left to fill the gap invents who they are. Clients spell
+/// them, and a model left to fill the gap invents who they are. Nor can it know
+/// whether the person the user wants to send to is one of them, and asking the
+/// user first hands them a question that the policy answers at the send, so an
+/// unknown recipient does not make a plan unfit. Clients spell
 /// tool names differently, so tools are named generically, ask_user by the
 /// short name every spelling keeps. Which question tool to use follows
 /// ask_user's own description: the client's own first. A plan is carried out
@@ -1141,7 +1228,7 @@ pub(crate) fn authoritative_unexecuted_response(decision: Value) -> napi::Result
 /// redispatch plan names another tool to run first). The hint says what to do
 /// and who decides; provider safety classifiers refused requests that told the
 /// model to skip the user.
-const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next. Apply a fitting plan with the exact call that the ruling shows for it. When the policy requires approval, that call asks the user itself, so do not ask first. If no plan fits, ask the user with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user, and say which part of their request the plan would prevent. In questions and replies, describe the block and any plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. If the ruling offers no plan, explain the ruling to the user.";
+const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with the exact call that the ruling shows for it. When the policy requires approval, that call asks the user itself, so do not ask first. If no plan fits, ask the user with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user, and say which part of their request the plan would prevent. In questions and replies, describe the block and any plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. If the ruling offers no plan, explain the ruling to the user.";
 
 /// A result for a call this session never released. The code tells the proxy
 /// that nothing ran on the runtime's side: a remedy the gateway never ran
@@ -1636,6 +1723,7 @@ mod remedy_tests {
                 review: Vec::new(),
                 display: Vec::new(),
             },
+            denied_by: Vec::new(),
         }
     }
 
@@ -1665,6 +1753,8 @@ mod remedy_tests {
             RemedyOutcome::NoAnswer {
                 feedback: feedback.to_owned(),
                 retry: None,
+                offers: Vec::new(),
+                review: Vec::new(),
             },
             &owner(None),
             None,
@@ -1715,6 +1805,23 @@ mod remedy_tests {
         assert!(denial.starts_with("[appa] Denied:"), "{denial}");
         assert!(denial.ends_with(&remaining[remaining.find('\n').unwrap() + 1..]));
         assert!(!denial.contains("denied this plan"), "{denial}");
+    }
+
+    #[test]
+    fn a_scripts_denial_sends_the_model_to_the_plan_that_is_left() {
+        let denied =
+            format!("[appa] authority desk.refund-limit denied this plan.\n{DENIED_BLOCK}");
+        let remaining =
+            format!("{denied}\n\nContinue:\n  - execute_remedy_plan(offer_id: \"{OTHER}\")");
+        let response = render(declined(&remaining, &[OTHER]), &owner(None), None);
+        let denial = text(&response);
+        assert!(denial.starts_with(&remaining), "{denial}");
+        assert!(denial.contains("not a person"), "{denial}");
+
+        let last = render(declined(&denied, &[]), &owner(None), None);
+        assert_eq!(text(&last), denied);
+        let unanswered = render(declined(DENIED_BLOCK, &[OTHER]), &owner(None), None);
+        assert_eq!(text(&unanswered), DENIED_BLOCK);
     }
 
     #[test]
@@ -1823,23 +1930,97 @@ mod stored_approved_output_tests {
 
 #[cfg(test)]
 mod review_tests {
-    use super::review_in;
+    use super::{next_offers, review_in, with_next_offers};
+    use crate::operations::presentation_in;
+    use appa_runtime::api::{OfferedRemedy, RemedyOutcome, RemedyPresentation};
+    use appa_runtime_api::Review;
     use serde_json::json;
 
+    /// A script refused the first offer, or gave no answer, and the policy offers a person next.
+    /// The remedy that asks that person finds the review, and the call it is about, on the
+    /// script's outcome.
     #[test]
-    fn a_review_stored_before_typed_scope_leaves_it_unknown() {
+    fn a_review_offered_after_a_script_names_the_blocked_call() {
+        let call = json!({ "tool": "mcp/desk/refund", "spelling": "desk__refund",
+            "dispatch": "run_tool", "arguments": { "amount": 500 } });
+        let block = (
+            json!({ "context": call }),
+            json!({ "offers": [{ "offer_id": "script" }] }),
+        );
+        let stored = |id: &str, (input, decision): &(serde_json::Value, serde_json::Value)| {
+            (id.to_owned(), input.clone(), decision.clone())
+        };
+        let blocked = presentation_in([stored("call:refund", &block)], "script").unwrap();
+        let offers = vec![OfferedRemedy {
+            id: "person".to_owned(),
+            input_sanitizer: None,
+            returns: None,
+        }];
+        let review = vec![Review {
+            offer: "person".to_owned(),
+            text: "approve?".to_owned(),
+            authority: Some("human-approval".to_owned()),
+            hint: Some("Check the order.".to_owned()),
+            scope: Some(Vec::new()),
+            arguments: None,
+        }];
+        let refused = RemedyOutcome::Declined {
+            presentation: RemedyPresentation {
+                feedback: String::new(),
+                outcomes: None,
+                offers: offers.clone(),
+                review: review.clone(),
+                display: Vec::new(),
+            },
+            denied_by: vec!["script".to_owned()],
+        };
+        let unanswered = RemedyOutcome::NoAnswer {
+            feedback: String::new(),
+            retry: None,
+            offers,
+            review,
+        };
+        for outcome in [refused, unanswered] {
+            let next = next_offers(&outcome).expect("the person is offered");
+            let answered = (
+                json!({ "event": "remedy", "arguments": { "offer_id": "script" } }),
+                with_next_offers(json!({}), &next, &blocked).unwrap(),
+            );
+
+            let review = review_in([answered.clone(), block.clone()], "person", "s").unwrap();
+            assert_eq!(review.tool.as_deref(), Some("mcp/desk/refund"));
+            assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
+            assert_eq!(review.hint.as_deref(), Some("Check the order."));
+            assert_eq!(review.scope.as_deref(), Some("[]"));
+            // The retry after the approval still uses the client's own names for the call, and
+            // the person's offer leads to the operation that blocked it, as the script's does.
+            let receipts = [
+                stored("result:check", &answered),
+                stored("call:refund", &block),
+            ];
+            let next = presentation_in(receipts, "person").unwrap();
+            let mut expected = call.clone();
+            expected["operation"] = json!("call:refund");
+            assert_eq!(next.context(), expected);
+        }
+    }
+
+    #[test]
+    fn a_review_stored_before_its_typed_fields_reads_the_call_instead() {
         let input = json!({ "context": { "tool": "send_email", "arguments": {} } });
         let old = json!({ "review": [{ "offer_id": "o1", "text": "approve?" }] });
         let typed = json!({ "review": [{
             "offer_id": "o2", "text": "approve?", "authority": "operator", "scope": [],
-            "hint": "Check the recipient.",
+            "hint": "Check the recipient.", "arguments": { "to": "rewritten" },
         }] });
         let receipts = [(input.clone(), old), (input, typed)];
 
         let old = review_in(receipts.clone(), "o1", "s").unwrap();
         assert_eq!((old.scope, old.hint), (None, None));
+        assert_eq!(old.arguments.as_deref(), Some("{}"), "the call's own");
         let typed = review_in(receipts, "o2", "s").unwrap();
         assert_eq!(typed.scope.as_deref(), Some("[]"));
         assert_eq!(typed.hint.as_deref(), Some("Check the recipient."));
+        assert_eq!(typed.arguments.as_deref(), Some(r#"{"to":"rewritten"}"#));
     }
 }

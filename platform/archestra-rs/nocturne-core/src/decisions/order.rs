@@ -19,20 +19,19 @@ pub struct ReviewKey<I> {
 }
 
 impl<I> ReviewKey<I> {
-    /// The review score when one was given, else the weight; a proposal with neither ranks last.
-    fn effective_score(&self) -> f64 {
-        match self.review_score.or(self.weight) {
-            Some(score) if score.is_finite() => score,
-            _ => f64::NEG_INFINITY,
-        }
+    fn rank(score: Option<f64>) -> f64 {
+        score.filter(|s| s.is_finite()).unwrap_or(f64::NEG_INFINITY)
     }
 }
 
-/// The highest effective score first, then the one more pieces support, then by id, so every
-/// read agrees. With no scores it is the weight order.
+/// The highest review score first, those without one after them: a weight is on another scale.
+/// Then the heavier, the one more pieces support, and by id, so every read agrees. With no scores
+/// it is the weight order.
 pub fn review_order<I: Ord>(a: &ReviewKey<I>, b: &ReviewKey<I>) -> Ordering {
-    b.effective_score()
-        .total_cmp(&a.effective_score())
+    let rank = ReviewKey::<I>::rank;
+    rank(b.review_score)
+        .total_cmp(&rank(a.review_score))
+        .then_with(|| rank(b.weight).total_cmp(&rank(a.weight)))
         .then_with(|| b.support_pieces.cmp(&a.support_pieces))
         .then_with(|| a.id.cmp(&b.id))
 }
@@ -61,13 +60,14 @@ mod tests {
     }
 
     #[test]
-    fn a_review_score_ranks_in_place_of_the_weight_zero_included() {
+    fn a_scored_proposal_ranks_before_an_unscored_one_and_the_weight_breaks_ties() {
         let keys = vec![
             key("a", Some(0.9), Some(0.0), 1),
             key("b", Some(0.1), Some(0.5), 1),
-            key("c", Some(0.3), None, 1),
+            key("c", Some(0.95), None, 1),
+            key("d", Some(0.2), Some(0.5), 1),
         ];
-        assert_eq!(ordered(keys), ["b", "c", "a"]);
+        assert_eq!(ordered(keys), ["d", "b", "a", "c"]);
     }
 
     #[test]
@@ -88,6 +88,6 @@ mod tests {
             key("c", Some(0.5), None, 1),
             key("d", Some(f64::NAN), None, 1),
         ];
-        assert_eq!(ordered(keys), ["c", "b", "a", "d"]);
+        assert_eq!(ordered(keys), ["b", "c", "a", "d"]);
     }
 }

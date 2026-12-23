@@ -2398,6 +2398,8 @@ function git(args, cwd) {
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    // A meta/*_snapshot.json is over 1 MiB, Node's default limit.
+    maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }

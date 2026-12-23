@@ -32,6 +32,13 @@ export const CONNECT_FORMAT = 1;
  *   set and not empty, else `{home}`.
  * - `codexHome`: Codex's folder: `CODEX_HOME` when set and not empty, else
  *   `{home}/.codex`.
+ * - `claudeDesktopDir`: Claude Desktop's folder of third-party configuration
+ *   (`Claude-3p`): in `{home}/Library/Application Support` on macOS, in
+ *   `LOCALAPPDATA` on Windows, in `XDG_CONFIG_HOME` (else `{home}/.config`)
+ *   on Linux. Program 0.5.13 and later.
+ * - `claudeDesktopStandardDir`: the folder Claude Desktop reads while it is
+ *   signed in to Claude.ai (`Claude`): where `claudeDesktopDir` is, except on
+ *   Windows, where it is in `APPDATA`. Program 0.5.13 and later.
  */
 export const CONNECT_PATH_BASES = [
   "home",
@@ -39,6 +46,8 @@ export const CONNECT_PATH_BASES = [
   "claudeConfigDir",
   "claudeConfigHome",
   "codexHome",
+  "claudeDesktopDir",
+  "claudeDesktopStandardDir",
 ] as const;
 
 /**
@@ -92,6 +101,17 @@ const StepBase = {
   /** One line the terminal prints before the step. */
   say: z.string().optional(),
   part: ConnectPartSchema.optional(),
+  /**
+   * The step is of the plan only while these parts are on on the computer
+   * (the person can turn a part off there): what an app takes only together
+   * with another part. Program 0.5.13 and later.
+   */
+  ifOn: z.array(ConnectPartSchema).optional(),
+  /**
+   * The step is of the plan only while these parts are off on the computer:
+   * what stands in for a step of `ifOn`. Program 0.5.13 and later.
+   */
+  ifOff: z.array(ConnectPartSchema).optional(),
 };
 
 export const ConnectStepSchema = z.discriminatedUnion("type", [
@@ -250,6 +270,90 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...StepBase,
     /**
+     * Lists Claude Desktop's profile `profileId` in `configLibrary/_meta.json` of
+     * `claudeDesktopDir` and applies it. The plan fills the profile
+     * (`configLibrary/<profileId>.json`) key by key. The program closes Claude
+     * Desktop before the first change of the run and opens it again after.
+     * Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopProfile"),
+    profileId: z.uuid(),
+    name: z.string().min(1).max(200),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
+     * The credential of Claude Desktop's LLM proxy. The program checks it
+     * with one request to `url` (with `headers` and `model`), keeps it in the
+     * credential store of the system, and names itself as the profile's
+     * credential helper (`inferenceCredentialHelper`,
+     * `inferenceCredentialHelperArgs`, `inferenceCredentialHelperTtlSec`:
+     * the plan sets none of the three). With no `key` it is the person's
+     * Claude subscription, which the program signs the person in to with the
+     * browser when it has none the proxy takes. No credential is written to
+     * a file. Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopCredential"),
+    file: ConnectPathRefSchema,
+    deployment: z.string().min(1),
+    url: z.string().min(1),
+    headers: z.record(z.string(), z.string()).optional(),
+    model: z.string().min(1),
+    /** A key of Archestra: redacted in output and never stored in a file. */
+    key: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
+     * The MCP gateway as a connector of Claude Desktop that needs no sign-in
+     * of its own, at `at` of `file` (`managedMcpServers`). The program names
+     * itself as the connector's headers helper: Desktop runs `archestra
+     * token --for mcp`, which prints the gateway's header with a token of the
+     * program's sign-in to `deployment`. Only a setup of a signed-in program
+     * (a CLI grant) gets this step. Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopGateway"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    name: z.string().min(1),
+    url: z.string().min(1),
+    deployment: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
+     * The MCP gateway as a local MCP server of a Claude Desktop that is
+     * signed in to Claude.ai, where it reads no connector from the setup's
+     * profile: at `at` of `file` (`mcpServers`, then the server's name, in
+     * Desktop's own `claude_desktop_config.json`). The program names itself
+     * as the server: Desktop runs `archestra mcp-gateway`, which passes each
+     * message to the gateway at `url` with a token of the program's sign-in
+     * to `deployment`. Only a setup of a signed-in program (a CLI grant) gets
+     * this step. Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopLocalGateway"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    url: z.string().min(1),
+    deployment: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
+     * Allows the marketplace at `cloneUrl` in Claude Desktop's profile, at
+     * `at` of `file`, pinned to the commit of its `HEAD` so that Desktop
+     * installs it by itself (over HTTPS). Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopMarketplace"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    name: z.string().min(1),
+    /** A snapshot link: redacted in output. */
+    cloneUrl: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
      * Writes Codex's model catalog to `path`, with direct tool calls for
      * every model: the program takes the catalog that Codex last downloaded
      * (`models_cache.json` in its folder), else the one the app's own
@@ -269,6 +373,12 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
     type: z.literal("note"),
     level: z.enum(["ok", "warn", "info"]),
     text: z.string(),
+    /**
+     * The note's part is not in place until the person does what the note
+     * says: the program shows the part as needing a step, with this text.
+     * Program 0.5.13 and later.
+     */
+    byHand: z.boolean().optional(),
   }),
 ]);
 
@@ -606,6 +716,13 @@ export function connectContextFileName(origin: string): string {
 // ===================================================================
 
 /**
+ * The id of the profile of Archestra's setup in Claude Desktop: the same on
+ * every computer (`uuid5(NAMESPACE_URL, "archestra-desktop:managed")`), as
+ * Archestra's installer named it.
+ */
+export const CLAUDE_DESKTOP_PROFILE_ID = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
+
+/**
  * The setup revision of each app's plan. Same rules as
  * `STARTUP_GUARD_FORMAT_VERSION`: it only goes up, by one, when a plan changes
  * in a way computers already connected should apply. Only a strictly higher
@@ -616,7 +733,7 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   cursor: 0,
   codex: 3,
   chatgpt: 1,
-  "claude-desktop": 0,
+  "claude-desktop": 1,
   "copilot-cli": 0,
   opencode: 0,
   kilo: 0,
@@ -643,6 +760,7 @@ export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
   "claude-code": "0.2.0",
   codex: "0.3.0",
   chatgpt: "0.5.13",
+  "claude-desktop": "0.5.13",
 };
 
 /**
@@ -651,11 +769,14 @@ export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
  * ChatGPT on Windows may run Codex in WSL, which reads the same
  * `config.toml` and can run neither a helper of `cmd` nor read Windows
  * Credential Manager: only the installer script handles that today.
+ * Claude Desktop: the program closes and starts the app and writes where
+ * the app keeps its files, and both were tried on macOS only.
  */
 export const CONNECT_APP_PLAN_PLATFORMS: Partial<
   Record<InstallerClientId, ReadonlyArray<"macos" | "linux" | "windows">>
 > = {
   chatgpt: ["macos"],
+  "claude-desktop": ["macos"],
 };
 
 /**
@@ -782,6 +903,8 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
     ),
   ],
   "claude-desktop": [
+    // The app, then the folder of its data.
+    path("applications", "Claude.app", ["macos"]),
     path("home", "Library/Application Support/Claude", ["macos"]),
     // Windows: the folder of the installer of before, then the app as a
     // package: the name of its program and its folder.
@@ -863,6 +986,30 @@ export const CONNECT_APP_FOOTPRINT: Partial<
     },
     { ...footprint("codexHome", "plugins", codexRereads()), folder: true },
   ],
+  "claude-desktop": [
+    // Claude Desktop reads its profiles at its start: the program closes it
+    // first.
+    footprint("claudeDesktopDir", "configLibrary/_meta.json", desktopClosed()),
+    footprint(
+      "claudeDesktopDir",
+      `configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json`,
+      desktopClosed(),
+    ),
+    footprint(
+      "claudeDesktopDir",
+      "claude_desktop_config.json",
+      desktopClosed(),
+    ),
+    // With the LLM proxy off: the gateway as a local MCP server, in the file
+    // Desktop reads while it is signed in to Claude.ai.
+    footprint(
+      "claudeDesktopStandardDir",
+      "claude_desktop_config.json",
+      desktopClosed(),
+    ),
+    // The allow rules of the guardrail helpers, for Desktop's Code sessions.
+    footprint("claudeConfigDir", "settings.json", claudeCodeLocks()),
+  ],
 };
 
 /** Whether setting the app up closes it first. */
@@ -916,6 +1063,10 @@ function path(
 
 function claudeCodeLocks(): ConnectFootprintEntry["writers"] {
   return [{ who: "Claude Code", keeps: "ownLock" }];
+}
+
+function desktopClosed(): ConnectFootprintEntry["writers"] {
+  return [{ who: "Claude Desktop", keeps: "closedFirst" }];
 }
 
 function codexRereads(): ConnectFootprintEntry["writers"] {

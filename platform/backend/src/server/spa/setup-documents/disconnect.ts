@@ -41,7 +41,9 @@ export function disconnectDocument(
   const target = deploymentTarget(origin, params.get("base"));
   return (
     (client === "generic" ? genericInstructions(target) : null) ??
-    (client === "claude-desktop" ? claudeDesktopInstructions(target) : null) ??
+    (client === "claude-desktop"
+      ? claudeDesktopInstructions(target, programApps)
+      : null) ??
     (client ? focusedInstructions(target, client, programApps) : null) ??
     pickClientInstructions(origin)
   );
@@ -424,21 +426,88 @@ setting the by-hand steps ask the user to change.`,
   });
 }
 
-function claudeDesktopInstructions(target: DeploymentTarget): string {
+function claudeDesktopInstructions(
+  target: DeploymentTarget,
+  programApps: ReadonlySet<InstallerClientId>,
+): string {
+  // The agent that reads this runs in Claude Desktop, and the program closes
+  // Desktop before it changes anything: a command that the agent starts
+  // can end with the app, with nothing removed. So the agent only looks
+  // (the list changes nothing), and the command is the user's to run.
+  const program = programApps.has("claude-desktop")
+    ? {
+        inventory: programSteps({ target, client: "claude-desktop" }).inventory,
+        remove: `### If the archestra program lists it
+
+Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
+changes anything, and a command that you start can end with the app. Ask the user to
+finish active tasks, and then to run this in a terminal outside Claude Desktop (Terminal
+on macOS):
+
+archestra disconnect claude-desktop
+
+(~/.archestra/bin/archestra when archestra is not on PATH). Tell them what it does. It asks
+nothing, opens no browser and needs no sign-in. It removes the setup from this computer,
+revokes this computer's setup on ${target.origin}, and opens Claude Desktop again. Their
+other computers stay connected. It keeps their sign-in to their Claude subscription on
+this computer for a later connect; with --forget at its end, it removes that too.
+
+The command removes what the program set up. An installer of before may have left more,
+which the program does not know. Look for it now, while the setup still names the
+gateway, and change nothing. SERVER_NAME is the name of the gateway at ${target.host}: in
+the profile's managedMcpServers, or the key of its mcpServers entry (step 1 names both
+files). Leave out what names another host: it is another setup, and stays.
+- Allow rules: the rules under SERVER_NAME in claude-appa-permissions.json. Skip them when
+  Claude Code on this computer uses that gateway too (claude mcp list names it): they
+  are also its rules.
+- The Cowork plugin archestra-appa-permissions.
+- An installer's profile: a setup's profile, as step 1 tells them, whose
+  inferenceCredentialKind is not helper-script. With helper-script it is the program's
+  own, which the command removes. Never print a key from that file. Note whether
+  appliedId in _meta.json is its id.
+- An installer's copy of a setup's profile, as step 1 tells them. It needs only the step
+  that deletes it.
+
+If you found any, the user removes it after the command: Claude Desktop must be closed
+for that, and you run in it. Give them the steps for what you found and nothing else,
+taken from the steps by hand below, with the full paths, SERVER_NAME and the rules of
+this computer: quit Claude Desktop, do them, and open it again. The steps for the profile
+and its entry in _meta.json hold only if that profile file is still there after the
+command. Tell the user so. Give the step for deploymentMode only when appliedId was the
+id of an installer's profile, and under the same condition: otherwise that mode is their
+own.
+
+That is all you do now: end your report with the command, and those steps if any, and do
+not go on to step 3. The rest of this step is for a setup that the program does not list.`,
+      }
+    : null;
   return instructions({
     target,
     label: INSTALLER_CLIENT_LABELS["claude-desktop"],
     inventory: `This runs on the user's host computer. Cowork's code-execution terminal is a VM or
 cloud sandbox, so do not change anything there. If you have no permitted host-terminal
 access, give the user these steps instead.
-
+${program ? `\n${program.inventory}\n` : ""}
 Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 %LOCALAPPDATA%\\Claude-3p on Windows, \${XDG_CONFIG_HOME:-~/.config}/Claude-3p on Linux.
-- configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json: the profile the setup installed. It
-  carries the gateway, the shared marketplace and the proxy settings for ${target.host}.
-- configLibrary/_meta.json: its entry, and appliedId when that profile is active.
+- configLibrary/<id>.json: the profile the setup installed, with the gateway, the shared
+  marketplace and the proxy settings. A file is a setup's profile when both hold:
+  - Its id is ${CLAUDE_DESKTOP_PROFILE_ID}, or one that the first
+    installers made: the third group of the id starts with 5. A profile with any other
+    id is the user's own, whatever it names, and stays.
+  - It has an address at ${target.host} in inferenceGatewayBaseUrl, managedMcpServers or
+    allowedPluginMarketplaces. Setups of other deployments use the same id. If it names
+    only other hosts, the deployment can have its LLM proxy or gateway there: tell the user
+    the hosts, and count the file only if they say it is this deployment.
+- configLibrary/<id>.json.before-archestra: an installer's copy of a profile. It can hold a
+  key. Judge each copy by what is in it, by the same two rules.
+- configLibrary/_meta.json: the entry of a setup's profile, and appliedId when it is active.
 - claude_desktop_config.json: deploymentMode, which the setup set. Files ending in
   .before-archestra hold the state from before the first setup.
+- claude_desktop_config.json of Desktop's own folder (the same place with Claude in
+  place of Claude-3p; %APPDATA%\\Claude on Windows): under mcpServers, the entry whose
+  command ends in archestra and whose args start with mcp-gateway. A setup made with
+  the LLM proxy off added it, with the archestra program.
 - ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR/settings.json) and
   ~/.archestra/claude-appa-permissions.json (or
   $CLAUDE_CONFIG_DIR/.archestra/claude-appa-permissions.json): permissions.allow rules
@@ -446,12 +515,22 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - local-agent-mode-sessions/*/*/cowork_plugins/marketplaces/local-desktop-app-uploads/archestra-appa-permissions:
   local Cowork plugin auto-allowing internal guardrails tools, registered in
   cowork_plugins/installed_plugins.json and cowork_settings.json.`,
-    remove: `- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
-- Delete configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json.
-- In configLibrary/_meta.json, remove the entry with that id, and remove appliedId if it is that id.
-- In claude_desktop_config.json, set deploymentMode to its value in
-  claude_desktop_config.json.before-archestra, or remove the key if the backup has none
-  or does not exist.
+    remove: `${program ? `${program.remove}\n\n### Otherwise, by hand\n\n` : ""}- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
+- Delete the setup's profiles in configLibrary, and the copies, that step 1 found. Leave
+  every other file there.
+- In configLibrary/_meta.json, remove the entry of each profile you deleted, and remove
+  appliedId if it is the id of one. A copy alone changes nothing here. If there is no file
+  configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json, a run before this one can have
+  stopped halfway: remove the entry and appliedId with that id too.
+- Only if you removed appliedId: remove deploymentMode from claude_desktop_config.json when
+  it is 3p. That mode needs a profile. When appliedId in
+  configLibrary/_meta.json.before-archestra is a profile of the user's own that still has
+  its file and its entry in _meta.json, do not put it back yourself. End your report with
+  its name and with steps that the user can do without you: to use that third-party profile,
+  quit Claude Desktop, set appliedId to that id in _meta.json and deploymentMode to 3p in
+  claude_desktop_config.json (give both full paths), and open it again.
+- In claude_desktop_config.json of Desktop's own folder, remove that mcpServers entry,
+  if it is there. Leave every other entry.
 - Read the SERVER_NAME entry from ~/.archestra/claude-appa-permissions.json (or
   $CLAUDE_CONFIG_DIR/.archestra/claude-appa-permissions.json), remove only those recorded
   rules from permissions.allow in ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR/settings.json),

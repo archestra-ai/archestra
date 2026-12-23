@@ -195,6 +195,7 @@ impl WeightConfig {
         let skill = |ran: SkillRuns| eps + (1.0 - eps) * ran.frequency();
         match load {
             ContextLoad::Always => 1.0,
+            ContextLoad::Folder(ran) => eps + (1.0 - eps) * ran.at_most(),
             ContextLoad::Skill(ran) => skill(ran),
             ContextLoad::Reference(ran) => skill(ran).powi(2),
         }
@@ -216,6 +217,8 @@ impl WeightConfig {
 pub enum ContextLoad {
     /// Every session: a rule file.
     Always,
+    /// The sessions that work under its folder: a nested rule file.
+    Folder(SkillRuns),
     /// The sessions that run the skill: its `SKILL.md`.
     Skill(SkillRuns),
     /// Some of those: a file its `SKILL.md` routes to.
@@ -237,6 +240,13 @@ impl SkillRuns {
     fn frequency(self) -> f64 {
         let ran = self.ran.saturating_add(1) as f64;
         (ran / self.eligible.saturating_add(Self::PRIOR_PIECES) as f64).min(1.0)
+    }
+
+    /// `p` when the pieces assumed before any is seen all loaded it: a rule file is one every
+    /// session loads until the corpus shows otherwise.
+    fn at_most(self) -> f64 {
+        let ran = self.ran.min(self.eligible) + Self::PRIOR_PIECES;
+        ran as f64 / (self.eligible + Self::PRIOR_PIECES) as f64
     }
 }
 
@@ -544,6 +554,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_nested_rule_file_costs_as_the_root_one_until_the_corpus_shows_otherwise() {
+        let config = WeightConfig::default();
+        let price = |ran, eligible| config.price(ContextLoad::Folder(runs(ran, eligible)));
+        assert_eq!(price(0, 0), config.price(ContextLoad::Always));
+        assert_eq!(price(400, 400), 1.0);
+        assert!(price(0, 5) > 0.7);
+        assert!(price(20, 400) < 0.4);
+        // Never cheaper than a skill as rarely loaded.
+        assert!(price(20, 400) >= config.price(ContextLoad::Skill(runs(20, 400))));
     }
 
     #[test]

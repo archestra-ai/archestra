@@ -92,6 +92,10 @@ impl Writer {
                 })
                 .collect(),
             friction: i64::from(m.meta.friction),
+            loads: nocturne_core::PieceLoads {
+                used: m.record.used.clone(),
+                ..m.meta.loads.clone()
+            },
             triage: m.triage.cloned(),
             miner_state: MinerState {
                 checkpoint: m.checkpoint.clone(),

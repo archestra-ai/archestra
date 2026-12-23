@@ -2111,6 +2111,7 @@ async function handleObservedLLMProxy<
           virtualKeyId,
           passthroughVirtualKeyId,
           userId,
+          serviceAccountId,
         },
         deployment: {
           active: appaActive,

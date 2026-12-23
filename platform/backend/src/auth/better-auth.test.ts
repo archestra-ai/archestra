@@ -274,6 +274,14 @@ describe("organization invitations", () => {
     });
     expect(list.status).toBe(200);
     expect(await list.json()).toMatchObject([{ id: invitation.id }]);
+    const details = await requestAuth({
+      path: "/organization/get-full-organization",
+      session,
+    });
+    expect(details.status).toBe(200);
+    expect(await details.json()).toMatchObject({
+      invitations: [{ id: invitation.id }],
+    });
     const response = await requestAuth({
       path: "/organization/cancel-invitation",
       session,

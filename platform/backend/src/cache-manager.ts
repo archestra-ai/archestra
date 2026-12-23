@@ -33,6 +33,8 @@ export const CacheKey = {
   ModelsDevSync: "models-dev-sync",
   /** Recent scheduled model sync attempt for an LLM provider API key */
   LlmModelSyncAttempt: "llm-model-sync-attempt",
+  /** Recent model sync of a provider key, run because it lacked a picked model */
+  LlmModelSyncOnMiss: "llm-model-sync-on-miss",
   /** MCP tools for chat feature */
   ChatMcpTools: "chat-mcp-tools",
   /** Last verified provider tool-token count, bounded to one slot per gateway. */
@@ -77,6 +79,8 @@ export const CacheKey = {
   ChatMcpElicitationPending: "chat-mcp-elicitation-pending",
   /** Native OpenAPPA questions issued by this proxy and not answered yet */
   OpenAppaNativeQuestion: "openappa-native-question",
+  /** Who can read what a Google Drive write lands in, as Guardrails judged it */
+  OpenAppaDriveReach: "openappa-drive-reach",
   /** Original ask_user call behind an issued native review question, retained for history replay */
   OpenAppaNativeQuestionSource: "openappa-native-question-source",
   /** Original choices behind an ordinary native question, retained for replay. */

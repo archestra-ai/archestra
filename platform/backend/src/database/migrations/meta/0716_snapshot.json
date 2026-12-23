@@ -1,5 +1,5 @@
 {
-  "id": "4d2a8757-7489-44c8-89a9-bf8b35316cf4",
+  "id": "47c14a7c-e1e5-43ea-a995-7e2e36d4d1a4",
   "prevId": "65c55b73-f37d-400f-8ad0-12ebda5be870",
   "version": "7",
   "dialect": "postgresql",
@@ -11633,92 +11633,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.credential_definition_labels": {
-      "name": "credential_definition_labels",
-      "schema": "",
-      "columns": {
-        "credential_definition_id": {
-          "name": "credential_definition_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "value_id": {
-          "name": "value_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "credential_definition_labels_credential_definition_id_credential_definitions_id_fk": {
-          "name": "credential_definition_labels_credential_definition_id_credential_definitions_id_fk",
-          "tableFrom": "credential_definition_labels",
-          "tableTo": "credential_definitions",
-          "columnsFrom": [
-            "credential_definition_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "credential_definition_labels_key_id_label_keys_id_fk": {
-          "name": "credential_definition_labels_key_id_label_keys_id_fk",
-          "tableFrom": "credential_definition_labels",
-          "tableTo": "label_keys",
-          "columnsFrom": [
-            "key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "credential_definition_labels_value_id_label_values_id_fk": {
-          "name": "credential_definition_labels_value_id_label_values_id_fk",
-          "tableFrom": "credential_definition_labels",
-          "tableTo": "label_values",
-          "columnsFrom": [
-            "value_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "credential_definition_labels_credential_definition_id_key_id_pk": {
-          "name": "credential_definition_labels_credential_definition_id_key_id_pk",
-          "columns": [
-            "credential_definition_id",
-            "key_id"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -24234,6 +24148,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "lane": {
+          "name": "lane",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "purpose": {
           "name": "purpose",
           "type": "text",
@@ -25190,6 +25110,12 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "loads": {
+          "name": "loads",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "entry_id_floor": {
           "name": "entry_id_floor",
@@ -27908,92 +27834,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.organization_role_labels": {
-      "name": "organization_role_labels",
-      "schema": "",
-      "columns": {
-        "role_id": {
-          "name": "role_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "value_id": {
-          "name": "value_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "organization_role_labels_role_id_organization_role_id_fk": {
-          "name": "organization_role_labels_role_id_organization_role_id_fk",
-          "tableFrom": "organization_role_labels",
-          "tableTo": "organization_role",
-          "columnsFrom": [
-            "role_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "organization_role_labels_key_id_label_keys_id_fk": {
-          "name": "organization_role_labels_key_id_label_keys_id_fk",
-          "tableFrom": "organization_role_labels",
-          "tableTo": "label_keys",
-          "columnsFrom": [
-            "key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "organization_role_labels_value_id_label_values_id_fk": {
-          "name": "organization_role_labels_value_id_label_values_id_fk",
-          "tableFrom": "organization_role_labels",
-          "tableTo": "label_values",
-          "columnsFrom": [
-            "value_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "organization_role_labels_role_id_key_id_pk": {
-          "name": "organization_role_labels_role_id_key_id_pk",
-          "columns": [
-            "role_id",
-            "key_id"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -33445,92 +33285,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.schedule_trigger_labels": {
-      "name": "schedule_trigger_labels",
-      "schema": "",
-      "columns": {
-        "schedule_trigger_id": {
-          "name": "schedule_trigger_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "value_id": {
-          "name": "value_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "schedule_trigger_labels_schedule_trigger_id_schedule_triggers_id_fk": {
-          "name": "schedule_trigger_labels_schedule_trigger_id_schedule_triggers_id_fk",
-          "tableFrom": "schedule_trigger_labels",
-          "tableTo": "schedule_triggers",
-          "columnsFrom": [
-            "schedule_trigger_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "schedule_trigger_labels_key_id_label_keys_id_fk": {
-          "name": "schedule_trigger_labels_key_id_label_keys_id_fk",
-          "tableFrom": "schedule_trigger_labels",
-          "tableTo": "label_keys",
-          "columnsFrom": [
-            "key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "schedule_trigger_labels_value_id_label_values_id_fk": {
-          "name": "schedule_trigger_labels_value_id_label_values_id_fk",
-          "tableFrom": "schedule_trigger_labels",
-          "tableTo": "label_values",
-          "columnsFrom": [
-            "value_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "schedule_trigger_labels_schedule_trigger_id_key_id_pk": {
-          "name": "schedule_trigger_labels_schedule_trigger_id_key_id_pk",
-          "columns": [
-            "schedule_trigger_id",
-            "key_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.schedule_trigger_runs": {
       "name": "schedule_trigger_runs",
       "schema": "",
@@ -37718,92 +37472,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.slack_agent_bot_labels": {
-      "name": "slack_agent_bot_labels",
-      "schema": "",
-      "columns": {
-        "agent_id": {
-          "name": "agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "value_id": {
-          "name": "value_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "slack_agent_bot_labels_agent_id_agents_id_fk": {
-          "name": "slack_agent_bot_labels_agent_id_agents_id_fk",
-          "tableFrom": "slack_agent_bot_labels",
-          "tableTo": "agents",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "slack_agent_bot_labels_key_id_label_keys_id_fk": {
-          "name": "slack_agent_bot_labels_key_id_label_keys_id_fk",
-          "tableFrom": "slack_agent_bot_labels",
-          "tableTo": "label_keys",
-          "columnsFrom": [
-            "key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "slack_agent_bot_labels_value_id_label_values_id_fk": {
-          "name": "slack_agent_bot_labels_value_id_label_values_id_fk",
-          "tableFrom": "slack_agent_bot_labels",
-          "tableTo": "label_values",
-          "columnsFrom": [
-            "value_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "slack_agent_bot_labels_agent_id_key_id_pk": {
-          "name": "slack_agent_bot_labels_agent_id_key_id_pk",
-          "columns": [
-            "agent_id",
-            "key_id"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

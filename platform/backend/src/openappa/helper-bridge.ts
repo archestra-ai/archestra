@@ -22,7 +22,7 @@ import { servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
 import { bundledGithubContextNoop } from "./github-context-noop";
-import { consultWorkspace } from "./google-workspace";
+import { consultWorkspace, type RefreshDriveGrant } from "./google-workspace";
 import { HelperSlots } from "./helper-slots";
 
 /**
@@ -75,6 +75,8 @@ type HelperRequest = {
   externalName: string;
   request: string;
   principal?: string;
+  /** Renews the member's expired Drive grant before a check that uses it. */
+  refreshGrant?: RefreshDriveGrant;
 };
 
 /**

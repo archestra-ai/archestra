@@ -35,10 +35,10 @@
     },
     "handoff": null,
     "basis": {
-      "pipeline": "55926ceb869c",
+      "pipeline": "5d0b29db3625",
       "base": "0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a",
       "entries": {
-        "e2bd2a4d-dc7f-44ea-8a7d-021aed1ca86a": 2
+        "00000000-0000-4000-8000-000000000004": 2
       }
     },
     "new_skill": null

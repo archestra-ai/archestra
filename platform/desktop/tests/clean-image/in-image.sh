@@ -113,11 +113,17 @@ run() { # run <output file> <arguments...>: sets $code
   set -e
 }
 
-# The line that holds the TOML value of a step (input) in its file: a table
-# has its header, any other value its `key = value` line. The fixtures' keys
-# and values need no other quoting than JSON's, which TOML shares for them.
-TOML_LINE='. as $step | ($step.at | map(if test("^[A-Za-z0-9_-]+$") then . else tojson end)) as $keys
-  | if ($step.value | type) == "object" then "[" + ($keys | join(".")) + "]"
+# The lines that hold the TOML value of a step (input) in its file: a table
+# has its header and those of the tables in it, any other value its
+# `key = value` line. A table that holds only tables has no header of its
+# own. The fixtures' keys and values need no other quoting than JSON's, which
+# TOML shares for them.
+TOML_LINES='def bare: if test("^[A-Za-z0-9_-]+$") then . else tojson end;
+  def tables($at):
+    (if length == 0 or any(.[]; type != "object") then "[" + ($at | join(".")) + "]" else empty end),
+    (to_entries[] | select(.value | type == "object") | .key as $key | .value | tables($at + [$key | bare]));
+  . as $step | ($step.at | map(bare)) as $keys
+  | if ($step.value | type) == "object" then $step.value | tables($keys)
     else ($keys[-1]) + " = " + ($step.value | tojson) end'
 
 # Each step's change is in place after the connect.
@@ -153,8 +159,19 @@ check_steps() {
         ;;
       tomlSet)
         file=$(file_of "$(jq -r .file.base "$step")" "$(jq -r .file.rel "$step")")
-        grep -qxF -- "$(jq -r "$TOML_LINE" "$step")" "$file" ||
-          die "$name: step $id is not in $file" "$dir/apply.out"
+        jq -r "$TOML_LINES" "$step" >"$dir/lines"
+        while IFS= read -r line; do
+          grep -qxF -- "$line" "$file" || die "$name: step $id: $line is not in $file" "$dir/apply.out"
+        done <"$dir/lines"
+        ;;
+      codexModelCatalog)
+        # The stand-in's own list, with every model set to call its tools
+        # directly.
+        file=$(file_of "$(jq -r .path.base "$step")" "$(jq -r .path.rel "$step")")
+        jq -e '.models | length > 0 and all(.tool_mode == "direct")' "$file" >/dev/null ||
+          die "$name: step $id: $file is no model list with direct tool calls" "$dir/apply.out"
+        grep -qxF -- "debug models --bundled" "$dir/app.log" ||
+          die "$name: step $id: codex was not asked for its model list" "$dir/apply.out"
         ;;
       codexMarketplace)
         grep -qxF -- "[marketplaces.$(jq -r .name "$step")]" "$home/.codex/config.toml" ||
@@ -178,7 +195,7 @@ check_steps() {
           case $file in
             *.toml)
               # A table: its header.
-              grep -qxF -- "$(jq -r '{at: .present.at, value: {}} | '"$TOML_LINE" "$step")" "$file"
+              grep -qxF -- "$(jq -r '{at: .present.at, value: {}} | '"$TOML_LINES" "$step")" "$file"
               ;;
             *)
               jq -e --slurpfile doc "$file" '. as $step | $doc[0] | getpath($step.present.at) != null' "$step" \

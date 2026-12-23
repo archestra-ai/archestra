@@ -997,6 +997,7 @@ where
         .await
     {
         Ok(result) => Ok((typed, result)),
+        Err(err @ crate::relay::RelayError::Taken(_)) => Err(err.into()),
         Err(err) => {
             link.set_fatal(format!("{tool_name}: {err}"));
             Err(err.into())
@@ -1246,13 +1247,10 @@ impl SkipInsightsTool {
         if newly_added > 0 {
             self.link.record_progress();
         }
-        let total = self.known_insights.len();
-        let covered = ledger.covered.len();
-        let skipped = ledger.skipped.len();
-        let accounted = covered + skipped;
-        let remaining = total.saturating_sub(accounted);
+        // Not how far the whole scope is: agents that work at once would each read what the others
+        // did by then, and an agent started again would not be told the same.
         Ok(format!(
-            "Recorded {accepted} skipped ({newly_added} new). Progress: {accounted}/{total} accounted ({covered} accepted, {skipped} skipped), {remaining} remaining.",
+            "Recorded {accepted} skipped ({newly_added} new). {STATUS_TOOL} lists what remains."
         ))
     }
 }
@@ -1958,8 +1956,6 @@ mod tests {
         .await
         .unwrap();
         assert!(r1.contains("1 new"), "{r1}");
-        assert!(r1.contains("1/3 accounted"), "{r1}");
-        assert!(r1.contains("2 remaining"), "{r1}");
 
         // Cursor pagination stays valid even after skipping earlier entries: offset=2 still shows I-low.
         let page2_after_skip = call_in(&tools, STATUS_TOOL, json!({"offset": 2, "limit": 2}))
@@ -1981,8 +1977,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(r2.contains("3/3 accounted"), "{r2}");
-        assert!(r2.contains("0 remaining"), "{r2}");
+        assert!(r2.contains("2 new"), "{r2}");
 
         let done_status = call_in(&tools, STATUS_TOOL, json!({})).await.unwrap();
         assert!(done_status.contains("0 remaining"), "{done_status}");

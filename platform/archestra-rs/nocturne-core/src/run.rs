@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// The version of `Run`'s JSON: a host fails a run saved by another one.
-pub const STATE_VERSION: u32 = 9;
+pub const STATE_VERSION: u32 = 10;
 
 /// What a run says when an item does not fit one Grouper call on its own.
 pub const LANE_TOO_LARGE_MESSAGE: &str = "Nocturne could not group this run: one insight or session entry is too long to fit in a single grouping request.";
@@ -551,6 +551,7 @@ pub fn stored_record(tasks: &[EntryRow], problems: &[EntryRow]) -> Record {
         ..Problem::default()
     };
     Record {
+        used: None,
         next_ids: NextIds {
             task: past(tasks),
             problem: past(problems),

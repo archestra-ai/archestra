@@ -939,6 +939,7 @@ fn marketplaces(
                 was_present: false,
                 codex_home: places.codex_home.clone(),
                 restore: None,
+                no_helper: Vec::new(),
             }),
         );
         for reference in refs {

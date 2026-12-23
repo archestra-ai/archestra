@@ -148,6 +148,10 @@ pub struct BriefInsight {
     /// depends on the target too: only `resolve_target` says.
     pub people: u32,
     pub audience: Audience,
+    /// The files of the earlier proposals for it that people decided on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub decided: Vec<String>,
 }
 
 /// Its words a space apart. Whitespace is JavaScript's `\s`: these texts were first written there.
@@ -187,6 +191,9 @@ pub fn brief(mut insights: Vec<BriefInsight>) -> (Vec<BriefInsight>, String) {
         let description = one_line(&facts.description);
         if !description.is_empty() {
             index += &format!("description: {description}\n");
+        }
+        if !insight.decided.is_empty() {
+            index += &format!("decided before: {}\n", insight.decided.join(", "));
         }
     }
     (insights, index)
@@ -409,6 +416,7 @@ mod tests {
             weight,
             people: 2,
             audience: Audience::Team,
+            decided: Vec::new(),
         };
         let (insights, index) = brief(vec![
             insight("c", 0.125, "  tabs\tand\n lines ", " \n "),
@@ -449,6 +457,7 @@ mod tests {
 
     fn input() -> EvidenceInput {
         let record = Record {
+            used: None,
             tasks: vec![Task {
                 id: "t0".into(),
                 did: "released".into(),

@@ -13,6 +13,9 @@ export const BatteryPackageFileSchema = z.strictObject({
 });
 export type BatteryPackageFile = z.infer<typeof BatteryPackageFileSchema>;
 
+/** The most files one battery package may hold. */
+export const BATTERY_PACKAGE_MAX_FILES = 64;
+
 /** The variables a battery may read: the runtime's provider-credential namespace. */
 export const BATTERY_CREDENTIAL_VARIABLE = /^APPA_PROVIDER_[A-Z0-9_]+$/;
 
@@ -240,8 +243,11 @@ export const EffectivePolicyViewSchema = EffectivePolicySchema.omit({
 });
 export type EffectivePolicyView = z.infer<typeof EffectivePolicyViewSchema>;
 
-/** Where an include entry's bytes come from: the pinned bundle or a stored upload. */
-export const BatterySourceSchema = z.enum(["bundled", "upload"]);
+/**
+ * Where an include entry's bytes come from: the pinned bundle, a stored upload
+ * or the policy repository's `batteries/` folder.
+ */
+export const BatterySourceSchema = z.enum(["bundled", "upload", "repository"]);
 export type BatterySource = z.infer<typeof BatterySourceSchema>;
 
 /** The policy file supplied by an exact include in the organization's root TOML. */
@@ -419,7 +425,7 @@ export const UploadBatteryPackageSchema = z.strictObject({
   files: z
     .array(BatteryPackageFileSchema)
     .min(1)
-    .max(64)
+    .max(BATTERY_PACKAGE_MAX_FILES)
     .refine(
       (files) => new Set(files.map((file) => file.path)).size === files.length,
       "Each file path may appear once",

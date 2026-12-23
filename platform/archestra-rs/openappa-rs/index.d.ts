@@ -21,6 +21,18 @@ export interface BatteryFileInput {
   text: string
 }
 
+/** One folder of the policy repository's `batteries/`, by its name. */
+export interface BatteryFolderInput {
+  name: string
+  files: Array<BatteryFileInput>
+}
+
+/** One folder's battery, or why the policy cannot include it. */
+export interface BatteryFolderResult {
+  battery?: BatteryPackage
+  error?: string
+}
+
 export interface BatteryPackage {
   name: string
   description: string
@@ -280,6 +292,13 @@ export declare function initializeOpenappa(databaseUrl: string, postgresMaxConne
  * what the host needs from it. The message names the first refusal.
  */
 export declare function inspectOpenappaBattery(files: Array<BatteryFileInput>): Promise<BatteryPackage>
+
+/**
+ * Checks the batteries an organization keeps in its policy repository together:
+ * each by the marketplace's checks, held to its own servers and credentials, and
+ * apart from the others and the shipped ones. Answers in the order given.
+ */
+export declare function inspectOpenappaBatteryFolders(folders: Array<BatteryFolderInput>): Promise<Array<BatteryFolderResult>>
 
 /**
  * Parse scenario files into tools and assertion counts without loading a policy

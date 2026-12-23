@@ -15,12 +15,15 @@ use tokio::process::Command;
 
 use crate::ipc::{CuratorInput, CuratorOutput};
 use crate::mcp::{MCP_PATH, McpTools, router};
-use crate::relay::{StopReason, lock};
+use crate::relay::{HostLink, StopReason, lock};
 use crate::tools::FINISH_TOOL;
 use crate::{CuratorError, Prepared, prepare};
 
 /// The name the tools go by in Claude Code: `mcp__curator__<tool>`.
 const SERVER_NAME: &str = "curator";
+/// Claude Code's own tool that spawns a subagent, and the one kind of it the run defines.
+const SUBAGENT_TOOL: &str = "Agent";
+const SUBAGENT_NAME: &str = "curator-worker";
 /// How long Claude Code may go on after `finish_curation` was taken (a last word, its result
 /// line) before it is stopped: the outcome is final already.
 const AFTER_FINISH: Duration = Duration::from_secs(120);
@@ -63,7 +66,7 @@ pub struct ClaudeAgent {
 }
 
 /// Runs one scope's curation with Claude Code. `input.model` is a Claude Code model name, such as
-/// `opus`; `input.max_turns` caps its turns and `input.timeout_secs` the whole run.
+/// `opus`; `input.max_turns` caps its turns and `input.timeout_secs` the time without a new decision.
 pub async fn run_with_claude(
     input: CuratorInput,
     agent: ClaudeAgent,
@@ -73,6 +76,7 @@ pub async fn run_with_claude(
         result,
         tools,
         message,
+        subagent_prompt,
         work_dir,
     } = prepare(&input)?;
     let token = random_hex().map_err(CuratorError::InvalidInput)?;
@@ -110,18 +114,32 @@ pub async fn run_with_claude(
         }
     });
     let config_file = dir.write("mcp.json", &config.to_string())?;
-    let prompt_file = dir.write("system-prompt.md", &system_prompt(&input.system_prompt))?;
+    let prompt_file = dir.write(
+        "system-prompt.md",
+        &format!(
+            "{} The work is done only once `mcp__{SERVER_NAME}__{FINISH_TOOL}` accepts your list; until then, keep calling tools.",
+            with_tool_names(&input.system_prompt)
+        ),
+    )?;
+    let agents = json!({
+        SUBAGENT_NAME: {
+            "description": "Works on a part of the curation, with all of its tools and rules.",
+            "prompt": with_tool_names(&subagent_prompt),
+        }
+    });
+    let agents_file = dir.write("agents.json", &agents.to_string())?;
     let mut command = Command::new(&agent.program);
     command.args(arguments(
         &input.model,
         &config_file,
         &prompt_file,
+        &agents_file,
         input.max_turns.get(),
     ));
 
     let started = Instant::now();
     let limit = Duration::from_secs(input.timeout_secs.get());
-    let ended = run(command, dir.path(), &message, limit, &finished).await;
+    let ended = run(command, dir.path(), &message, &link, limit, &finished).await;
     drop(serving);
     if let Some(stop) = link.stop_reason() {
         return Err(match stop {
@@ -142,7 +160,7 @@ pub async fn run_with_claude(
         return Ok(output);
     }
     match ended {
-        Ended::TimedOut => Err(CuratorError::TimedOut(input.timeout_secs.get())),
+        Ended::Stalled => Err(CuratorError::Stalled(input.timeout_secs.get())),
         Ended::Failed(e) => Err(CuratorError::Agent(eyre::eyre!(e))),
         Ended::Exited(output) => match report {
             Some(report) if report.is_error => Err(CuratorError::Agent(eyre::eyre!(
@@ -160,12 +178,12 @@ pub async fn run_with_claude(
     }
 }
 
-/// The agent's system prompt, and how its tools are named in Claude Code.
-fn system_prompt(prompt: &str) -> String {
+/// A prompt, and how the tools it names are named in Claude Code.
+fn with_tool_names(prompt: &str) -> String {
     format!(
         "{prompt}\n\nThe tools these instructions name are yours as `mcp__{SERVER_NAME}__<name>`: \
-         `resolve_target` is `mcp__{SERVER_NAME}__resolve_target`. The work is done only once \
-         `mcp__{SERVER_NAME}__{FINISH_TOOL}` accepts your list; until then, keep calling tools."
+         `resolve_target` is `mcp__{SERVER_NAME}__resolve_target`. `spawn_subagent` is \
+         `{SUBAGENT_TOOL}` with the subagent type `{SUBAGENT_NAME}`."
     )
 }
 
@@ -175,6 +193,7 @@ pub fn arguments(
     model: &str,
     mcp_config: &Path,
     system_prompt: &Path,
+    agents: &Path,
     max_turns: usize,
 ) -> Vec<String> {
     let path = |p: &Path| p.display().to_string();
@@ -187,11 +206,13 @@ pub fn arguments(
         "--mcp-config".into(),
         path(mcp_config),
         "--strict-mcp-config".into(),
-        // No built-in tool: no shell, no file edits, no web.
+        // Its subagents are the one built-in tool: no shell, no file edits, no web.
         "--tools".into(),
-        String::new(),
+        SUBAGENT_TOOL.into(),
+        "--agents".into(),
+        path(agents),
         "--allowedTools".into(),
-        format!("mcp__{SERVER_NAME}"),
+        format!("mcp__{SERVER_NAME},{SUBAGENT_TOOL}"),
         // Whatever is not allowed above is refused, never asked about.
         "--permission-mode".into(),
         "dontAsk".into(),
@@ -214,16 +235,17 @@ struct Output {
 
 enum Ended {
     Exited(Output),
-    TimedOut,
+    Stalled,
     Failed(String),
 }
 
-/// Runs Claude Code to its end, its whole time limit at most, and at most [`AFTER_FINISH`] past
+/// Runs Claude Code to its end, while it goes on deciding insights, and at most [`AFTER_FINISH`] past
 /// an accepted finish.
 async fn run(
     mut command: Command,
     dir: &Path,
     prompt: &str,
+    link: &HostLink,
     limit: Duration,
     finished: &tokio::sync::Notify,
 ) -> Ended {
@@ -248,19 +270,17 @@ async fn run(
     {
         return Ended::Failed(format!("cannot send Claude Code its brief: {e}"));
     }
-    let deadline = tokio::time::Instant::now() + limit;
     let waiting = child.wait_with_output();
     tokio::pin!(waiting);
     let exited = tokio::select! {
         exited = &mut waiting => Some(exited),
-        () = tokio::time::sleep_until(deadline) => None,
+        () = link.stalled(limit) => None,
         () = finished.notified() => {
-            let grace = (tokio::time::Instant::now() + AFTER_FINISH).min(deadline);
-            tokio::time::timeout_at(grace, &mut waiting).await.ok()
+            tokio::time::timeout(AFTER_FINISH, &mut waiting).await.ok()
         }
     };
     match exited {
-        None => Ended::TimedOut,
+        None => Ended::Stalled,
         Some(Err(e)) => Ended::Failed(format!("Claude Code failed: {e}")),
         Some(Ok(output)) => Ended::Exited(Output {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -607,14 +627,21 @@ echo '{result}'
 
     #[test]
     fn claude_gets_only_the_curator_tools_and_none_of_the_persons_settings() {
-        let args = arguments("opus", Path::new("/m.json"), Path::new("/p.md"), 200);
+        let args = arguments(
+            "opus",
+            Path::new("/m.json"),
+            Path::new("/p.md"),
+            Path::new("/a.json"),
+            200,
+        );
         let after = |flag: &str| {
             let i = args.iter().position(|a| a == flag).unwrap();
             args[i + 1].as_str()
         };
         assert_eq!(after("--model"), "opus");
-        assert_eq!(after("--tools"), "");
-        assert_eq!(after("--allowedTools"), "mcp__curator");
+        assert_eq!(after("--tools"), "Agent");
+        assert_eq!(after("--agents"), "/a.json");
+        assert_eq!(after("--allowedTools"), "mcp__curator,Agent");
         assert_eq!(after("--permission-mode"), "dontAsk");
         assert_eq!(after("--setting-sources"), "");
         assert_eq!(after("--max-turns"), "200");

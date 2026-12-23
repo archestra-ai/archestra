@@ -215,6 +215,13 @@ fn main() -> ExitCode {
                 commands::token(&args, &home, &mut std::io::stdout(), &mut std::io::stderr());
             ExitCode::from(exit.code())
         }
+        Command::McpGateway(args) => {
+            let Some(home) = std::env::home_dir() else {
+                eprintln!("archestra: cannot find the home folder");
+                return ExitCode::FAILURE;
+            };
+            ExitCode::from(commands::mcp_gateway(&args, &home, &mut std::io::stderr()).code())
+        }
         Command::RunApp(args) => match commands::run_without_llm_proxy(&args) {
             Ok(code) => ExitCode::from(code),
             Err(error) => {

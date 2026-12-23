@@ -32,7 +32,9 @@ import {
   type CuratorTurnRecord,
   type CuratorTurnStore,
   HostToolRequestSchema,
+  type PlacedTurn,
   type ProviderTurn,
+  type ReplayedTurn,
   ResolveTargetArgsSchema,
   SubmitProposalArgsSchema,
 } from "./nocturne-curator-ipc";
@@ -61,8 +63,11 @@ export type CuratorRunFailure =
   | { kind: "host_tool_failed"; tool: string; cause: unknown }
   /** The turn store did not keep an answered turn. */
   | { kind: "store_failed"; cause: unknown }
-  /** What the brief quotes no longer stands: the scope starts over without it. */
-  | { kind: "brief_withdrawn" }
+  /**
+   * The scope starts over: what the brief quotes no longer stands, or a
+   * resumed agent went another way while its subagents had kept turns.
+   */
+  | { kind: "started_over" }
   | { kind: "timed_out" }
   | { kind: "aborted" }
   | {
@@ -101,7 +106,7 @@ export type CuratorChatParams = Omit<
  * Run the curator agent for one scope: a private socket relays its model turns
  * to {@link nocturneChatTurn} and its host-tool calls to `hostTools`; the child
  * gets no environment beyond what git needs, and its whole process group dies
- * at the wall-clock limit, on `abortSignal`, or on the first relay failure.
+ * when it goes silent, on `abortSignal`, or on the first relay failure.
  * With `turns`, a turn the store already holds is answered from it.
  */
 export async function runCuratorAgent(params: {
@@ -165,7 +170,8 @@ export async function runCuratorAgent(params: {
       cwd,
       env,
       stdin,
-      wallClockMs: (input.timeout_secs + KILL_GRACE_SECS) * 1000,
+      silenceMs: (input.timeout_secs + KILL_GRACE_SECS) * 1000,
+      lastHeardAt: relay.lastHeardAt,
       abortSignal: params.abortSignal,
       relayFailed: relay.failed,
     });
@@ -184,6 +190,8 @@ export async function runCuratorAgent(params: {
       case "relay_failed":
         return failed({ kind: "protocol", detail: "relay failed" }, at);
     }
+    if (exit.code === STALLED_EXIT_CODE)
+      return failed({ kind: "timed_out" }, at);
     if (exit.code !== 0) {
       return failed(
         { kind: "exited", code: exit.code, signal: exit.signal },
@@ -288,21 +296,20 @@ export async function startCuratorRelay(params: {
   let failedAt: CuratorFailedAt | undefined;
   const failedController = new AbortController();
   const inFlight = new Set<Promise<void>>();
-  // Model turns the agent has asked for, in order: the next one's ordinal.
-  // The agent asks one at a time, and one started again asks the same turns
-  // in the same order, so ordinals match across restarts.
+  // One past the highest ordinal a turn was given.
   let nextOrdinal = 0;
-  // The agent turn whose answer the agent acts on: its host-tool calls belong to it.
-  let lastTurn = -1;
-  // The last model call asked and not answered: in flight, or ended
-  // unanswered (a caller's abort cuts it short before the child is seen to end).
-  // The agent asks one at a time.
-  let asking: { ordinal: number; purpose: NocturneCuratorTurnPurpose } | null =
-    null;
+  // The model turns each lane asked for so far. A lane asks one at a time, and
+  // one started again asks the same turns in the same order.
+  const asked = new Map<Wire.AgentLane, number>();
+  // The agent turn whose answer each lane acts on: its host-tool calls belong to it.
+  const lastTurns = new Map<Wire.AgentLane, number>();
+  // The model calls asked and not answered, by ordinal: in flight, or ended
+  // unanswered (a caller's abort cuts one short before the child is seen to end).
+  const asking = new Map<number, TurnAt>();
   // Turns of this attempt answered, replayed ones included.
   let answered = 0;
   const position = (
-    turn: Pick<CuratorFailedAt, "ordinal" | "purpose"> | null = asking,
+    turn: TurnAt | undefined = [...asking.values()].at(-1),
   ): CuratorFailedAt => ({
     ...(turn ?? { ordinal: nextOrdinal, purpose: null }),
     beforeAnsweredTurn: answered === 0,
@@ -312,7 +319,13 @@ export async function startCuratorRelay(params: {
   // sent them. Keyed by content, since compaction drops earlier answers from
   // the conversation. They never leave the host; an agent started again
   // rebuilds them turn by turn from the store.
-  const providerTurns = new Map<string, ProviderTurn>();
+  // By lane: two agents may give the same answer from different reasoning.
+  const providerTurns = new Map<Wire.AgentLane, Map<string, ProviderTurn>>();
+  const answersOf = (lane: Wire.AgentLane) => {
+    const answers = providerTurns.get(lane) ?? new Map<string, ProviderTurn>();
+    providerTurns.set(lane, answers);
+    return answers;
+  };
 
   const failAt = (
     reason: CuratorRunFailure,
@@ -326,7 +339,9 @@ export async function startCuratorRelay(params: {
     failedController.abort();
   };
 
+  let heardAt = 0;
   const handleFrame = async (line: string): Promise<unknown> => {
+    heardAt = Date.now();
     let frame: unknown;
     try {
       frame = JSON.parse(line);
@@ -350,51 +365,75 @@ export async function startCuratorRelay(params: {
       return errorReply("invalid model turn frame");
     }
     const request = parsed.data;
-    const ordinal = nextOrdinal++;
-    const turnAt = { ordinal, purpose: request.purpose };
-    asking = turnAt;
-    return handleTurn(request, turnAt);
+    const { lane, purpose } = request;
+    const nth = asked.get(lane) ?? 0;
+    asked.set(lane, nth + 1);
+    const hash = params.turns ? requestHash(request) : "";
+    let placed: PlacedTurn;
+    try {
+      placed = (await params.turns?.place({ lane, nth }, hash)) ?? {
+        kind: "placed",
+        ordinal: nextOrdinal,
+      };
+    } catch (error) {
+      failAt({ kind: "store_failed", cause: error });
+      return errorReply("the turn was not kept");
+    }
+    if (placed.kind === "diverged") {
+      failAt({ kind: "started_over" });
+      return errorReply("the run has ended");
+    }
+    const { ordinal, kept } = placed;
+    nextOrdinal = Math.max(nextOrdinal, ordinal + 1);
+    const turnAt = { ordinal, purpose };
+    asking.set(ordinal, turnAt);
+    return handleTurn(request, { turnAt, hash, kept });
   };
 
   const handleTurn = async (
     request: Wire.ChatTurnRequest,
-    turnAt: { ordinal: number; purpose: NocturneCuratorTurnPurpose },
+    placed: { turnAt: TurnAt; hash: string; kept?: ReplayedTurn },
   ): Promise<unknown> => {
+    const { turnAt, hash, kept } = placed;
     const { ordinal } = turnAt;
     // Failures of this turn are of this turn, whatever else is in flight.
     const fail = (reason: CuratorRunFailure) =>
       failAt(reason, position(turnAt));
     const compaction = request.purpose === "compaction";
-    const hash = params.turns ? requestHash(request) : "";
+    // The scope goes on without a summary, and without a subagent: the agent
+    // that spawned it reads that it failed.
+    const survivable = compaction || request.lane !== MAIN_LANE;
+    const failedReply = compaction ? COMPACTION_FAILED : SUBAGENT_FAILED;
     const answer = (turn: CuratorTurnRecord) => {
-      providerTurns.set(answerKey(turn), turn.providerTurn);
-      if (!compaction) lastTurn = ordinal;
+      answersOf(request.lane).set(answerKey(turn), turn.providerTurn);
+      if (!compaction) lastTurns.set(request.lane, ordinal);
       answered++;
-      asking = null;
+      asking.delete(ordinal);
       return sortedReply(replyOf(turn));
     };
-    const kept = params.turns?.replay(ordinal, hash);
     switch (kept?.kind) {
       case "answered":
         return answer(kept.turn);
       case "failed":
-        return errorReply(COMPACTION_FAILED);
+        asking.delete(ordinal);
+        return errorReply(failedReply);
       case undefined:
         break;
     }
-    const asked = askedOf(request);
-    // A failed summary is kept, so an agent started again goes on uncompacted
-    // from the same turn; the scope goes on either way.
-    const compactionFailed = async (failed: NocturneCuratorFailedTurn) => {
+    const input = askedOf(request);
+    // Such a failure is kept, so an agent started again goes on from the same
+    // turn; the scope goes on either way.
+    const survived = async (failed: NocturneCuratorFailedTurn) => {
       // A call cut short by the run ending is not the model's failure.
       if (params.abortSignal.aborted) return errorReply("the run has ended");
       try {
-        await params.turns?.record(ordinal, hash, failed, asked);
+        await params.turns?.record(ordinal, hash, failed, input);
       } catch (error) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
       }
-      return errorReply(COMPACTION_FAILED);
+      asking.delete(ordinal);
+      return errorReply(failedReply);
     };
     // A billed answer that ends an agent turn goes to the trajectory alone.
     const billedFailure = async (
@@ -402,8 +441,8 @@ export async function startCuratorRelay(params: {
       failure: CuratorRunFailure,
       message: string,
     ) => {
-      if (compaction) return compactionFailed(failed);
-      await params.turns?.logFailed(ordinal, failed, asked);
+      if (survivable) return survived(failed);
+      await params.turns?.logFailed(ordinal, failed, input);
       fail(failure);
       return errorReply(message);
     };
@@ -411,7 +450,7 @@ export async function startCuratorRelay(params: {
     // taken back since the agent started, and the model must not read it.
     try {
       if (params.turns && !(await params.turns.admit())) {
-        fail({ kind: "brief_withdrawn" });
+        fail({ kind: "started_over" });
         return errorReply("the run has ended");
       }
     } catch (error) {
@@ -422,7 +461,7 @@ export async function startCuratorRelay(params: {
     try {
       turn = await relayChatTurn(
         request,
-        providerTurns,
+        answersOf(request.lane),
         params.chat,
         params.abortSignal,
       );
@@ -437,6 +476,9 @@ export async function startCuratorRelay(params: {
         return errorReply("the turn was not kept");
       }
       if (error instanceof ProtocolError) {
+        if (request.lane !== MAIN_LANE) {
+          return survived({ kind: "failed", reason: "model_failed" });
+        }
         fail({ kind: "protocol", detail: error.message });
         return errorReply(error.message);
       }
@@ -447,8 +489,8 @@ export async function startCuratorRelay(params: {
           "the model's answer was cut short",
         );
       }
-      if (compaction) {
-        return compactionFailed({ kind: "failed", reason: "model_failed" });
+      if (survivable) {
+        return survived({ kind: "failed", reason: "model_failed" });
       }
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
@@ -470,7 +512,7 @@ export async function startCuratorRelay(params: {
         ordinal,
         hash,
         { kind: "answered", turn },
-        asked,
+        input,
       );
     } catch (error) {
       fail({ kind: "store_failed", cause: error });
@@ -485,14 +527,15 @@ export async function startCuratorRelay(params: {
       failAt({ kind: "protocol", detail: "invalid host tool frame" });
       return errorReply("invalid host tool frame");
     }
-    const { hostTool, args, toolCallId } = parsed.data;
+    const { hostTool, args, lane, toolCallId } = parsed.data;
+    const lastTurn = lastTurns.get(lane) ?? -1;
     const call = { toolCallId, turn: lastTurn };
     // A host tool acts on the agent turn it answers.
     const fail = (reason: CuratorRunFailure) =>
       failAt(
         reason,
         position(
-          lastTurn < 0 ? asking : { ordinal: lastTurn, purpose: "agent" },
+          lastTurn < 0 ? undefined : { ordinal: lastTurn, purpose: "agent" },
         ),
       );
     if (holdsUnstorable(args)) {
@@ -557,6 +600,8 @@ export async function startCuratorRelay(params: {
     failedAt: () => failedAt,
     /** Where the agent is: the turn it asked and has no answer to, or the next one. */
     position: () => position(),
+    /** When the agent last sent a frame, in ms since the epoch; 0 before the first. */
+    lastHeardAt: () => heardAt,
     /** Resolves once every frame in progress has its reply. */
     settled,
     close: async () => {
@@ -575,8 +620,13 @@ const CARGO_TARGET = fileURLToPath(
   new URL("../../../archestra-rs/target", import.meta.url),
 );
 const SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin";
-/** The agent stops itself at `timeout_secs`; this is for one that does not. */
+/**
+ * The agent stops itself after `timeout_secs` without a new decision; this
+ * is for one that hangs, which sends nothing for longer than that.
+ */
 const KILL_GRACE_SECS = 15;
+/** The agent's own exit when it stopped itself as stuck. */
+const STALLED_EXIT_CODE = 3;
 /** `sun_path` on macOS; Linux allows 108. */
 const MAX_SOCKET_PATH_BYTES = 103;
 /** A model turn frame carries the whole conversation so far. */
@@ -584,6 +634,11 @@ const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 const MAX_STDOUT_BYTES = 1024 * 1024;
 
 class ProtocolError extends Error {}
+
+type TurnAt = { ordinal: number; purpose: NocturneCuratorTurnPurpose };
+
+/** The lane of the scope's own agent. */
+const MAIN_LANE: Wire.AgentLane = "main";
 
 /**
  * The turn's purpose, and the messages it added after the agent's last
@@ -601,6 +656,7 @@ function askedOf(request: Wire.ChatTurnRequest): AskedTurn {
         message.role === "user" || message.role === "tool",
     );
   return {
+    lane: request.lane,
     purpose: request.purpose,
     input: holdsUnstorable(input) ? null : input,
   };
@@ -684,6 +740,7 @@ function answerKey(answer: Pick<Wire.ChatTurnReply, "content" | "toolCalls">) {
 }
 
 const COMPACTION_FAILED = "the summary failed; go on without it";
+const SUBAGENT_FAILED = "the subagent's model call failed";
 
 /** A kept turn as the agent reads it: the provider's own messages stay here. */
 export function replyOf(turn: CuratorTurnRecord): Wire.ChatTurnReply {
@@ -888,7 +945,8 @@ async function runChild(params: {
   cwd: string;
   env: Record<string, string>;
   stdin: string;
-  wallClockMs: number;
+  silenceMs: number;
+  lastHeardAt: () => number;
   abortSignal: AbortSignal | undefined;
   relayFailed: AbortSignal;
 }): Promise<ChildExit> {
@@ -913,7 +971,15 @@ async function runChild(params: {
       killedFor ??= reason;
       killGroup();
     };
-    const timer = setTimeout(() => stop("timed_out"), params.wallClockMs);
+    const startedAt = Date.now();
+    let timer: NodeJS.Timeout;
+    const watch = () => {
+      const heardAt = Math.max(startedAt, params.lastHeardAt());
+      const left = heardAt + params.silenceMs - Date.now();
+      if (left <= 0) return stop("timed_out");
+      timer = setTimeout(watch, left);
+    };
+    watch();
     const onAbort = () => stop("aborted");
     const onRelayFailed = () => stop("relay_failed");
     params.abortSignal?.addEventListener("abort", onAbort, { once: true });

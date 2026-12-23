@@ -16,9 +16,8 @@ name: Close External Pull Requests
 #
 # Scheduled polling instead of `pull_request_target`: the privileged trigger runs
 # in the base repository security context for untrusted PR events and is a common
-# source of Actions incidents (see random-issue-pr-assignee.yml for the same
-# reasoning). Polling runs only from the default branch and never consumes
-# PR-controlled code.
+# source of Actions incidents. Polling runs only from the default branch and
+# never consumes PR-controlled code.
 
 on:
   schedule:

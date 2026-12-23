@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.5.14](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.13...archestra-desktop-v0.5.14) (2026-12-23)
+
+
+### Features
+
+* **desktop:** connect Claude Desktop and ChatGPT on their own when they are new ([#12848](https://github.com/archestra-ai/archestra/issues/12848)) ([570e923](https://github.com/archestra-ai/archestra/commit/570e923c70de9a83838cbbc6e84347cc414136f1))
+
+
+### Bug Fixes
+
+* **desktop:** show Codex and ChatGPT as connected through one setup ([#12846](https://github.com/archestra-ai/archestra/issues/12846)) ([7799331](https://github.com/archestra-ai/archestra/commit/779933195a62fed4b0f333b312907ca47297bbb1))
+
+## [0.5.13](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.12...archestra-desktop-v0.5.13) (2026-12-22)
+
+
+### Features
+
+* **desktop:** connect Claude Desktop with archestra connect and the tray icon ([#12807](https://github.com/archestra-ai/archestra/issues/12807)) ([05cf259](https://github.com/archestra-ai/archestra/commit/05cf259de40a867e532837aa81a5c8fca4dc1da6))
+* **desktop:** connect the ChatGPT desktop app with archestra connect and the tray icon ([#12793](https://github.com/archestra-ai/archestra/issues/12793)) ([d788ef1](https://github.com/archestra-ai/archestra/commit/d788ef17c515f6ce3fed3392dcecdaeff4d2e706))
+* **desktop:** the agent is the one process that asks Archestra, with a local API ([#12766](https://github.com/archestra-ai/archestra/issues/12766)) ([92d0d3d](https://github.com/archestra-ai/archestra/commit/92d0d3d25623e50a688d6da34f97ccc7d8565403))
+* **desktop:** the agent starts at login and no longer depends on the MCP bridge ([#12765](https://github.com/archestra-ai/archestra/issues/12765)) ([6f8e314](https://github.com/archestra-ai/archestra/commit/6f8e31446219f6c298f39fae0b9f60b40c8743f1))
+* **my-ai:** hide built-in skills, split skills from MCP servers and drop the server status ([#12789](https://github.com/archestra-ai/archestra/issues/12789)) ([cfcb3f9](https://github.com/archestra-ai/archestra/commit/cfcb3f96548cb21ca0965663efce6cd70a04cdbe))
+
+
+### Bug Fixes
+
+* **desktop:** git hands a setup's marketplace credential to no credential helper ([#12763](https://github.com/archestra-ai/archestra/issues/12763)) ([2a250fe](https://github.com/archestra-ai/archestra/commit/2a250fefdff13fbfb29716168df9f83eda6e7375))
+* **desktop:** keep the tray menu open at a click on a host on macOS and Windows ([#12805](https://github.com/archestra-ai/archestra/issues/12805)) ([184369d](https://github.com/archestra-ai/archestra/commit/184369d5dc99cdd7bedb56e93f002ed20a48545c))
+* **desktop:** list only installed clients that the host is known to offer in the tray ([#12785](https://github.com/archestra-ai/archestra/issues/12785)) ([974a475](https://github.com/archestra-ai/archestra/commit/974a475a7732927d12d2d3e0852781ac9506d307))
+* **desktop:** stop counts from widening the tray menu ([#12810](https://github.com/archestra-ai/archestra/issues/12810)) ([df40db3](https://github.com/archestra-ai/archestra/commit/df40db374dd59c9004a2f7c5db634665e6140cd1))
+
 ## [0.5.12](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.11...archestra-desktop-v0.5.12) (2026-12-21)
 
 

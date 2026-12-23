@@ -95,6 +95,14 @@ impl Connection for ReceiptConnection {
         )
     }
 
+    fn marketplace_addresses(&self) -> Vec<String> {
+        receipt::load(self.env.home(), &self.app.client_id)
+            .ok()
+            .flatten()
+            .map(|receipt| crate::connect::git_credentials::registered_addresses(&receipt.undo))
+            .unwrap_or_default()
+    }
+
     fn disconnect_app(&mut self) -> Result<Vec<String>, String> {
         self.remove(|engine| {
             removal::disconnect_app(engine, self.app.clone(), None, self.wait, &mut || {})

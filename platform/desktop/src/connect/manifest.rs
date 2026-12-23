@@ -190,6 +190,8 @@ fn resolve(path: &ProbePath, env: &Environment) -> Vec<PathBuf> {
         Base::ClaudeConfigDir,
         Base::ClaudeConfigHome,
         Base::CodexHome,
+        Base::ClaudeDesktopDir,
+        Base::ClaudeDesktopStandardDir,
     ]
     .into_iter()
     .find(|base| base.name() == path.base) else {

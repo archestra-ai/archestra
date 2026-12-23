@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+const entrypoint = readFileSync(new URL("./docker-entrypoint.sh", import.meta.url), "utf8");
+const removeKindnetLimits = entrypoint.match(/^remove_kindnet_limits\(\) \{\n[\s\S]*?^\}$/m)?.[0];
+
+/**
+ * Runs the entrypoint's remove_kindnet_limits against a stand-in cluster: a
+ * `kubectl` that answers `get` with the limits and records what else is asked.
+ */
+function run({ limits, failing = "none" }) {
+  assert.ok(removeKindnetLimits, "docker-entrypoint.sh has no remove_kindnet_limits");
+  const directory = mkdtempSync(path.join(tmpdir(), "docker-entrypoint-"));
+  const calls = path.join(directory, "calls");
+  writeFileSync(
+    path.join(directory, "kubectl"),
+    `#!/bin/sh
+for argument in "$@"; do
+    case "$argument" in get|patch|rollout) verb="$argument"; break ;; esac
+done
+echo "$verb" >> "$CALLS"
+[ "$verb" != "$FAILING" ] || exit 1
+[ "$verb" != get ] || printf '%s' "$LIMITS"
+`,
+    { mode: 0o755 },
+  );
+  // `set -e` is stricter than the background setup that calls it: a failing
+  // command that is not handled would end the script before the last line.
+  const result = spawnSync("sh", ["-c", `set -e\n${removeKindnetLimits}\nremove_kindnet_limits /kubeconfig\necho finished`], {
+    encoding: "utf8",
+    env: {
+      PATH: `${directory}:${process.env.PATH}`,
+      CALLS: calls,
+      LIMITS: limits,
+      FAILING: failing,
+    },
+  });
+  return {
+    calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
+    output: result.stdout,
+    status: result.status,
+  };
+}
+
+const LIMITS = '{"cpu":"100m","memory":"50Mi"}';
+
+test("removes the network agent's limits and waits for its restart", () => {
+  const { calls, output, status } = run({ limits: LIMITS });
+  assert.deepEqual(calls, ["get", "patch", "rollout"]);
+  assert.equal(output, "finished\n");
+  assert.equal(status, 0);
+});
+
+test("leaves a network agent without limits alone, so it does not restart", () => {
+  const { calls, output, status } = run({ limits: "" });
+  assert.deepEqual(calls, ["get"]);
+  assert.equal(output, "finished\n");
+  assert.equal(status, 0);
+});
+
+test("still removes the limits when it cannot read them first", () => {
+  const { calls, output, status } = run({ limits: LIMITS, failing: "get" });
+  assert.deepEqual(calls, ["get", "patch", "rollout"]);
+  assert.equal(output, "finished\n");
+  assert.equal(status, 0);
+});
+
+for (const [failing, warning] of [
+  ["patch", /^WARNING: Could not remove the resource limits/],
+  ["rollout", /^WARNING: The KinD network agent is still restarting/],
+]) {
+  test(`goes on with the start when kubectl ${failing} fails`, () => {
+    const { output, status } = run({ limits: LIMITS, failing });
+    assert.match(output, warning);
+    assert.match(output, /\nfinished\n$/);
+    assert.equal(status, 0);
+  });
+}

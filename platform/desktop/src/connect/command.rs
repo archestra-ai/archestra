@@ -40,6 +40,19 @@ pub trait CommandRunner: Send + Sync {
     fn find(&self, name: &str, env: &CommandEnv) -> Option<PathBuf>;
     /// Runs `program` with `args` and waits for it.
     fn run(&self, program: &Path, args: &[String], env: &CommandEnv) -> io::Result<CommandOutput>;
+    /// [`Self::run`], ended after `limit`: an error then. For a command that
+    /// the run does without when it does not answer. The answer may have no
+    /// exit code.
+    fn run_within(
+        &self,
+        program: &Path,
+        args: &[String],
+        env: &CommandEnv,
+        limit: std::time::Duration,
+    ) -> io::Result<CommandOutput> {
+        let _ = limit;
+        self.run(program, args, env)
+    }
 }
 
 /// Starts real programs.
@@ -80,6 +93,28 @@ impl CommandRunner for SystemRunner {
             code: output.status.code(),
             output: text,
         })
+    }
+
+    fn run_within(
+        &self,
+        program: &Path,
+        args: &[String],
+        env: &CommandEnv,
+        limit: std::time::Duration,
+    ) -> io::Result<CommandOutput> {
+        let mut output = String::new();
+        let ended = run_limited(program, args, env, limit, false, &mut |line| {
+            output.push_str(line);
+            output.push('\n');
+        })?;
+        match ended {
+            Limited::Ended(success) => Ok(CommandOutput {
+                success,
+                code: None,
+                output,
+            }),
+            Limited::TimedOut | Limited::Cancelled => Err(io::ErrorKind::TimedOut.into()),
+        }
     }
 }
 
@@ -278,8 +313,9 @@ pub fn find_program(name: &str, env: &CommandEnv) -> Option<PathBuf> {
 
 /// `text` with each secret replaced, and with what has the form of a
 /// credential replaced too: the user part of an address
-/// (`https://user:password@host`) and the token of a skills marketplace
-/// (`archestra_skl_...`), wherever they show and in whatever form.
+/// (`https://user:password@host`) and the tokens of a skills marketplace
+/// (`archestra_skl_...`, `archestra_mkt_...`), wherever they show and in
+/// whatever form.
 pub fn redact(text: &str, secrets: &[String]) -> String {
     let mut secrets: Vec<&String> = secrets.iter().filter(|secret| !secret.is_empty()).collect();
     // The longest first, so that a secret inside another goes with it.
@@ -290,9 +326,11 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     without_share_tokens(&without_user_parts(&text))
 }
 
-/// The start of a skills marketplace's token, as Archestra makes it. The
-/// token is a path segment of the clone address.
-const SHARE_TOKEN: &str = "archestra_skl_";
+/// The starts of the tokens of a skills marketplace, as Archestra makes
+/// them: that of a share link, which is a path segment of the clone
+/// address, and the credential of a setup, which is in the user part of its
+/// clone address.
+const MARKETPLACE_TOKENS: [&str; 2] = ["archestra_skl_", "archestra_mkt_"];
 
 /// `text` with the user part of each address replaced.
 fn without_user_parts(text: &str) -> String {
@@ -317,15 +355,22 @@ fn without_user_parts(text: &str) -> String {
 
 /// `text` with each marketplace token replaced.
 fn without_share_tokens(text: &str) -> String {
+    MARKETPLACE_TOKENS
+        .iter()
+        .fold(text.to_owned(), |text, start| without_tokens(&text, start))
+}
+
+/// `text` with each token that begins with `start` replaced.
+fn without_tokens(text: &str, start: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(SHARE_TOKEN) {
+    while let Some(at) = rest.find(start) {
         out.push_str(&rest[..at]);
-        let tail = &rest[at + SHARE_TOKEN.len()..];
+        let tail = &rest[at + start.len()..];
         let end = tail
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
             .unwrap_or(tail.len());
-        out.push_str(if end == 0 { SHARE_TOKEN } else { REDACTED });
+        out.push_str(if end == 0 { start } else { REDACTED });
         rest = &tail[end..];
     }
     out.push_str(rest);
@@ -348,6 +393,38 @@ mod tests {
         assert_eq!(redact("nothing", &secrets), "nothing");
     }
 
+    /// A command that hangs is ended at the limit, and its answer is none.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_with_a_limit_gives_its_output_or_an_error() {
+        let env = CommandEnv {
+            path: std::env::var_os("PATH"),
+            pathext: None,
+            set: Vec::new(),
+            remove: Vec::new(),
+        };
+        let run = |script: &str, limit: u64| {
+            let began = std::time::Instant::now();
+            let answer = SystemRunner.run_within(
+                Path::new("/bin/sh"),
+                &["-c".to_owned(), script.to_owned()],
+                &env,
+                std::time::Duration::from_millis(limit),
+            );
+            (answer, began.elapsed())
+        };
+        let answer = run("echo codex-cli 0.152.0", 10_000).0.expect("an answer");
+        assert!(answer.success);
+        assert_eq!(answer.output, "codex-cli 0.152.0\n");
+        assert!(!run("exit 3", 10_000).0.expect("an answer").success);
+        let (answer, took) = run("echo codex-cli 0.152.0; sleep 30", 300);
+        assert_eq!(
+            answer.expect_err("no answer").kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    }
+
     #[test]
     fn a_credential_that_no_plan_named_is_replaced_by_its_form() {
         let token = "archestra_skl_Ab3-x_9";
@@ -359,6 +436,15 @@ mod tests {
                 "Cloning https://archestra.example/skill-marketplace/***/repo",
             ),
             (format!("token {token}."), "token ***."),
+            // The credential of a setup's marketplace, outside an address.
+            (
+                "invalid credential archestra_mkt_Ab3-x_9.".to_owned(),
+                "invalid credential ***.",
+            ),
+            (
+                "the archestra_mkt_ prefix".to_owned(),
+                "the archestra_mkt_ prefix",
+            ),
             (
                 format!("~/.claude/plugins/marketplaces/{token}-repo"),
                 "~/.claude/plugins/marketplaces/***",

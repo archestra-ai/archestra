@@ -508,11 +508,11 @@ SKILLS_DIR="\${XDG_CONFIG_HOME:-$HOME/.config}/${client.dir}/skills/${ctx.skills
 if ! command -v git >/dev/null 2>&1; then
   warn "git not found — clone the marketplace into $SKILLS_DIR yourself."
 elif [ -d "$SKILLS_DIR/.git" ]; then
-  git -C "$SKILLS_DIR" remote set-url origin ${sh(ctx.skills.cloneUrl)}
-  git -C "$SKILLS_DIR" pull --ff-only -q || warn "Could not update $SKILLS_DIR."
+  cli_redacted git -C "$SKILLS_DIR" remote set-url origin ${sh(ctx.skills.cloneUrl)}
+  cli_redacted git -C "$SKILLS_DIR" pull --ff-only -q || warn "Could not update $SKILLS_DIR."
 else
   mkdir -p "$(dirname "$SKILLS_DIR")"
-  git clone -q ${sh(ctx.skills.cloneUrl)} "$SKILLS_DIR" || warn "Could not clone the marketplace into $SKILLS_DIR."
+  cli_redacted git clone -q ${sh(ctx.skills.cloneUrl)} "$SKILLS_DIR" || warn "Could not clone the marketplace into $SKILLS_DIR."
 fi
 echo "Skills folder: $SKILLS_DIR"`);
   }

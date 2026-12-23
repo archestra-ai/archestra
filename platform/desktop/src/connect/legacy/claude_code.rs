@@ -575,6 +575,7 @@ fn permissions(
                     file: settings,
                     at,
                     added,
+                    borrowed: Vec::new(),
                     removed: Vec::new(),
                     created_list,
                     created_parents,
@@ -895,6 +896,7 @@ fn marketplaces(places: &Places, guard: &Guard, own: &[String], found: &mut Foun
                 was_present: false,
                 claude_config_dir: places.config_dir.clone(),
                 restore: None,
+                no_helper: Vec::new(),
             }),
         );
         for reference in refs {

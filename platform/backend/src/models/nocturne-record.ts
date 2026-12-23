@@ -1,3 +1,4 @@
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { SelectedFields } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
@@ -207,7 +208,15 @@ class NocturneRecordModel {
           from jsonb_array_elements(r.tasks || r.problems) entry
           where coalesce(entry ->> 'skill', '') <> ''
           order by 1
-        ) as skills
+        ) as skills,
+        jsonb_array_length(r.problems) as problems,
+        array(
+          select distinct entry ->> 'skill'
+          from jsonb_array_elements(r.problems) entry
+          where coalesce(entry ->> 'skill', '') <> ''
+          order by 1
+        ) as blamed,
+        r.loads
       from dreamer_records r
       where r.organization_id = ${organizationId}
         and r.day >= ${since}::date
@@ -219,7 +228,8 @@ class NocturneRecordModel {
         })}
       union all
       select p.key, cs.user_id, (cs.ended_at at time zone 'UTC')::date::text,
-        ${canonicalRepoSql(sql`cs.repo`)}, true, 0, '{}'::text[]
+        ${canonicalRepoSql(sql`cs.repo`)}, true, 0, '{}'::text[], 0,
+        '{}'::text[], null::jsonb
       from coding_sessions cs
       cross join lateral jsonb_each(
         case when jsonb_typeof(cs.miner_state -> 'pieces') = 'object'
@@ -253,6 +263,11 @@ export type NocturneCorpusPiece = {
   friction: number;
   /** The skills its tasks and problems name, each once. */
   skills: string[];
+  problems: number;
+  /** The skills its problems name, each once. */
+  blamed: string[];
+  /** Null for a record made before they were counted. */
+  loads: Wire.PieceLoads | null;
 };
 
 // === internal ===

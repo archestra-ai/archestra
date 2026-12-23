@@ -3,12 +3,13 @@ import {
   listBundledOpenappaBatteries,
   replayOpenappaPolicy,
 } from "@archestra/openappa-rs";
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import config from "@/config";
 import {
   mintChildTrajectoryReceipt,
   stripChildTrajectoryReceipts,
 } from "@/openappa/child-trajectory-receipt";
+import { openappaDeclarations } from "@/openappa/declarations";
 import {
   collectDelegationMarkers,
   mintDelegationMarker,
@@ -41,6 +42,12 @@ const tools = [
 ];
 
 describe("Grok native wire", () => {
+  // The coding battery's annotators are answered by the backend, whose endpoint
+  // the addon reads from this process's environment when it composes a policy.
+  beforeAll(() => {
+    openappaDeclarations.publishBridgeToken();
+  });
+
   test("detects the observed CLI or explicit client routing, not an invented desktop UA", () => {
     expect(detectGrokClientId(headers)).toBe("grok-build");
     expect(

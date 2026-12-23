@@ -5,6 +5,7 @@ import config from "@/config";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
 import type { CanonicalRepo } from "@/models/nocturne-canonical-repo";
+import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneTrajectoryModel from "@/models/nocturne-trajectory";
 import type {
   NocturneCuratorFailureReason,
@@ -38,6 +39,7 @@ import { proposalScorer } from "../score";
 import { type ScopeCheckout, shallowCommits, trackedFiles } from "./checkout";
 import { runFacts, windowStart, writeEvidence } from "./evidence";
 import { revalidateScopes } from "./feedback";
+import { historyFiles, pinHistory } from "./history";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { pinPending } from "./pending";
 import { planScopes } from "./plan";
@@ -155,7 +157,7 @@ function scopeFailure(
 /** The failures that end a scope; the others end the run or start the scope over. */
 type ScopeFailure = Exclude<
   CuratorRunFailure,
-  { kind: "store_failed" | "spawn_failed" | "brief_withdrawn" }
+  { kind: "store_failed" | "spawn_failed" | "started_over" }
 >;
 
 function scopeRef(scope: ScopeProgress): NocturneCuratorScopeRef {
@@ -231,7 +233,7 @@ function bounded(detail: string | null): string | null {
 function failureWords(kind: string): string {
   switch (kind) {
     case "timed_out":
-      return "it ran out of time";
+      return "it stopped making progress";
     case "model_failed":
       return "a model call failed";
     case "truncated":
@@ -290,9 +292,9 @@ async function curateScope(params: ScopeParams): Promise<void> {
   }
 }
 
-// The agent explores as much as a scope needs; the wall clock allows 200 turns at ~12 s each.
+// The agent explores as much as a scope needs. The longest it went between two decisions was 3 min.
 const AGENT_MAX_TURNS = 200;
-const AGENT_TIMEOUT_SECS = 2400;
+const AGENT_TIMEOUT_SECS = 1200;
 
 type ScopeParams = {
   run: RunContext;
@@ -322,15 +324,20 @@ async function openTrajectory(
         ...Object.keys(state.evidence),
         ...curatorDependencies(state.curator),
       ]),
-      labels: (state.curator?.scopes ?? []).flatMap((each) =>
-        each.rejected.map(({ from }) => ({
+      labels: (state.curator?.scopes ?? []).flatMap((each) => [
+        ...each.rejected.map(({ from }) => ({
           targetType: from.targetType,
           targetId: from.targetId,
         })),
-      ),
+        ...(each.history ?? []).map(({ proposalId }) => ({
+          targetType: "proposal" as const,
+          targetId: proposalId,
+        })),
+      ]),
       proposalIds: (state.curator?.scopes ?? []).flatMap((each) => [
         ...each.landed.map((item) => item.proposalId),
         ...(each.pending ?? []).map((item) => item.wire.proposal_id),
+        ...(each.history ?? []).map((item) => item.proposalId),
       ]),
     });
   } catch (error) {
@@ -362,18 +369,45 @@ async function runScopeAgent(
     await pinPending({ ...params, repo });
     await params.save();
   }
+  if (scope.history === undefined) {
+    await pinHistory(params.run, scope);
+    await params.save();
+  }
+  if (scope.guidance === undefined) {
+    scope.guidance = await guidanceOf(params.run, scope, repo);
+    await params.save();
+  }
   if (scope.insights.length === 0) {
     scope.outcome = { kind: "done", skipped: [] };
     await params.save();
     return;
   }
   // A quoted proposal taken back while the agent runs starts the scope over
-  // without it: each start has one fewer, so this ends.
+  // without it: each start has one fewer. So does a resumed agent that leaves
+  // its kept turns: it then has none. So this ends.
   for (;;) {
     const { host, result } = await startScopeAgent(params, repo, contextWindow);
-    if (!result.ok && result.failure.kind === "brief_withdrawn") continue;
+    if (!result.ok && result.failure.kind === "started_over") continue;
     return endScopeAgent(params, host, result);
   }
+}
+
+async function guidanceOf(
+  run: RunContext,
+  scope: ScopeProgress,
+  repo: ScopeCheckout | null,
+): Promise<Wire.Guidance | null> {
+  if (!repo || !scope.repo) return null;
+  const guidance = nocturneCore.guidance({
+    repo: scope.repo,
+    index: repo.index,
+    corpus: await NocturneRecordModel.findCorpusWindow({
+      organizationId: run.organizationId,
+      since: windowStart(run),
+    }),
+  });
+  scope.context.rule_loads = guidance.rules;
+  return guidance;
 }
 
 async function startScopeAgent(
@@ -384,10 +418,15 @@ async function startScopeAgent(
   const { run, state, scope, chat } = params;
   // Rebuilt on every attempt from the run's state: the brief names only
   // `/evidence`, never this directory, so a resumed scope replays its turns.
+  const history = await historyFiles(run, scope);
+  const insights = scope.input.insights.map((insight) => {
+    const decided = history.decided[insight.insight_id];
+    return decided ? { ...insight, decided } : insight;
+  });
   const { files, texts } = nocturneCore.scopeEvidence({
     run: runFacts(state),
     since: windowStart(run),
-    insights: scope.input.insights,
+    insights,
   });
   const host = new ScopeHost({
     ...params,
@@ -395,12 +434,17 @@ async function startScopeAgent(
     texts,
     trajectoryId: await openTrajectory(run, state, scope),
   });
-  const evidenceDir = await writeEvidence(files);
+  const evidenceDir = await writeEvidence([
+    ...files,
+    ...history.files,
+    ...(scope.guidance ? [scope.guidance.file] : []),
+  ]);
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
     isolation: config.nocturne.curatorIsolation,
     input: {
       ...scope.input,
+      insights,
       rejected_feedback: scope.rejected.map((item) => item.wire),
       merged_proposals: scope.landed.map((item) => item.wire),
       run_proposals: scope.runProposals ?? [],
@@ -417,7 +461,9 @@ async function startScopeAgent(
       commit_sha: repo?.commit ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,
-      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
+      system_prompt:
+        curatorAgentSystemPrompt(repo ? "repo" : "personal") +
+        (scope.guidance?.costliest ?? ""),
       model: chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,
@@ -479,7 +525,7 @@ function scopeFailed(
     // Handled before an outcome is kept: they never end a scope.
     case "store_failed":
     case "spawn_failed":
-    case "brief_withdrawn":
+    case "started_over":
       throw new NocturneRunError(
         `The curator scope ended unexpectedly (${failure.kind})`,
       );

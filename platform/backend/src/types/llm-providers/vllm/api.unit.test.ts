@@ -79,3 +79,28 @@ describe("vLLM ChatCompletionRequestSchema", () => {
     });
   });
 });
+
+describe("vLLM ChatCompletionRequestSchema response_format", () => {
+  test("keeps a json_schema response format, so the server enforces it", () => {
+    const responseFormat = {
+      type: "json_schema" as const,
+      json_schema: {
+        name: "annotation",
+        strict: true,
+        schema: {
+          type: "object",
+          properties: { trust: { enum: ["trusted", "suspicious", null] } },
+          required: ["trust"],
+          additionalProperties: false,
+        },
+      },
+    };
+    const result = ChatCompletionRequestSchema.safeParse({
+      model: "Qwen/Qwen3.8-27B",
+      messages: [{ role: "user", content: "hi" }],
+      response_format: responseFormat,
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.response_format).toEqual(responseFormat);
+  });
+});

@@ -539,6 +539,13 @@ mod tests {
         assert!(rename_over_existing(&temporary, &path).expect("a file"));
         assert_eq!(fs::read_to_string(&path).expect("read"), "new");
         assert_eq!(names(), std::slice::from_ref(&path));
+
+        // The system did it in one step, not with the check and the rename.
+        let temporary = write_temporary(&path, b"newer", 0o600).expect("temp");
+        let end = exchange(&temporary, &path);
+        assert!(matches!(end, Ok(Exchange::Done)), "{end:?}");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "newer");
+        assert_eq!(names(), std::slice::from_ref(&path));
     }
 
     /// Windows moved the file away and could not put the new one in its

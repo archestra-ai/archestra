@@ -219,6 +219,12 @@ export const mainOnlyFeaturesTable = pgTable("main_only_features", {
   );
   drizzleKit("generate", "--name=main_only_features");
   setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 300_000);
+  // The real snapshots are over 1 MiB, more than child_process buffers by default.
+  const snapshot = path.join(migrationsDir, "meta", "0003_snapshot.json");
+  writeFileSync(
+    snapshot,
+    readFileSync(snapshot, "utf8") + " ".repeat(2 * 1024 * 1024),
+  );
   git("add", ".");
   git("commit", "-qm", "feat: main-only features table");
   git("push", "-q", "origin", "HEAD:refs/heads/main");

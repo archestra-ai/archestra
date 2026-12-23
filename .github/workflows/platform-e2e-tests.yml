@@ -278,7 +278,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -430,7 +430,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ !matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -989,7 +989,7 @@ jobs:
         run: ./platform/scripts/e2e-lite.sh up
 
       - name: Configure embedded Kind registry cache
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1163,7 +1163,7 @@ jobs:
       - name: Configure embedded Kind registry cache (OpenAPPA)
         if: ${{ steps.openappa-stack.outcome == 'success' }}
         continue-on-error: true
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1349,7 +1349,7 @@ jobs:
           echo "All services are ready!"
 
       - name: Configure embedded Kind registry cache
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 

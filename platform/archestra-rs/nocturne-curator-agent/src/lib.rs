@@ -240,6 +240,7 @@ fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
         evidence_dir.as_deref(),
         &link,
         insights,
+        &input.pending_proposals,
         input.max_turns.get(),
         Arc::clone(&result),
     );

@@ -9,8 +9,9 @@ use crate::store::types::{
     EntryRef, InsightQuote, MinerState, NewInsight, NewRecord, StoredProblem, StoredTask,
 };
 use crate::store::{Store, StoreError};
+use indexmap::IndexMap;
 use nocturne_core::decisions::Triage;
-use nocturne_core::run::{Base, RunInsight};
+use nocturne_core::run::{self, RunInsight};
 use nocturne_core::{MinerCheckpoint, PieceMeta};
 
 /// The store a run writes to, and the run's row in it.
@@ -120,7 +121,11 @@ impl Writer {
 
     /// Stores the insights the Grouper left, by the record entries `base` names: an earlier
     /// insight gets only the entries this run added to it.
-    pub fn insights(&self, base: &Base, insights: &[RunInsight]) -> Result<(), StoreError> {
+    pub fn insights(
+        &self,
+        refs: &IndexMap<String, run::EntryRef>,
+        insights: &[RunInsight],
+    ) -> Result<(), StoreError> {
         let rows: Vec<NewInsight> = insights
             .iter()
             .map(|i| NewInsight {
@@ -134,7 +139,7 @@ impl Writer {
                     .quotes
                     .iter()
                     .filter_map(|q| {
-                        let at = base.refs.get(&q.entry)?;
+                        let at = refs.get(&q.entry)?;
                         Some(InsightQuote {
                             record_id: at.record_id.clone(),
                             entry_id: at.entry_id.clone(),
@@ -144,7 +149,7 @@ impl Writer {
                     .collect(),
                 entries: if i.existing { &i.added } else { &i.entries }
                     .iter()
-                    .filter_map(|e| base.refs.get(e))
+                    .filter_map(|e| refs.get(e))
                     .map(|at| EntryRef {
                         record_id: at.record_id.clone(),
                         entry_id: at.entry_id.clone(),

@@ -40,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0005_record_miner_state.sql"),
     include_str!("migrations/0006_record_loads.sql"),
     include_str!("migrations/0007_turn_lane.sql"),
+    include_str!("migrations/0008_insight_load.sql"),
 ];
 
 pub struct SqliteStore {
@@ -1064,6 +1065,7 @@ impl Store for SqliteStore {
                     what: r.get(1)?,
                     kind: match r.get::<_, String>(2)?.as_str() {
                         "chore" => InsightKind::Chore,
+                        "load" => InsightKind::Load,
                         _ => InsightKind::Problem,
                     },
                     description: r.get(3)?,

@@ -64,6 +64,9 @@ export declare function guidance(requestJson: string): string
  */
 export declare function history(requestJson: string): string
 
+/** The `RunInsight[]` JSON of a `LoadRequest` JSON: the rule sections sessions had no use for. */
+export declare function loadInsights(requestJson: string, teamPeople: number): string
+
 /**
  * The Miner's `asked`th answer to the prompt of `part_json` of `session_json` as `MinerAnswer`
  * JSON: `"ask_again"`, or settled as `{ "record": Record }` or `{ "skip": reason }`. A fresh review of a piece that had a record passes that
@@ -105,6 +108,9 @@ export declare function personAlias(userId: string): string
 
 /** A short hash of the prompts and the numbers of the pipeline. */
 export declare function pipelineVersion(): string
+
+/** A policy's text with the rules of a `PolicyDraft` JSON before its own. */
+export declare function policyWithRules(policy: string, draftJson: string): string
 
 /**
  * The `SessionPiece[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed

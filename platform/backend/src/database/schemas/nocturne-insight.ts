@@ -64,7 +64,7 @@ const nocturneInsightsTable = pgTable(
     index("dreamer_insights_org_idx").on(table.organizationId),
     check(
       "dreamer_insights_kind_check",
-      sql`${table.kind} in ('problem', 'chore')`,
+      sql`${table.kind} in ('problem', 'chore', 'load')`,
     ),
   ],
 );

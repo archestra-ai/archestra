@@ -165,6 +165,7 @@ fn evidence_text(routed: &Routed, insights: &[CitedInsight]) -> String {
         let kind = match i.kind {
             InsightKind::Problem => "problem",
             InsightKind::Chore => "chore",
+            InsightKind::Load => "load",
         };
         Some(format!("{kind}: {}\n{}", i.what, i.description))
     });

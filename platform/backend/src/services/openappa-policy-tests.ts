@@ -223,6 +223,30 @@ async function replayCredentials(
     throw error;
   }
 }
+/** One native replay, for `userId`. */
+async function replay(params: {
+  organizationId: string;
+  userId: string | null;
+  input: (annotatorContext: string) => string;
+  listener?: (event: string) => void;
+}) {
+  const { organizationId, userId, input, listener } = params;
+  const native = await import("@archestra/openappa-rs");
+  // Replay consults the helper bridge and the archestra annotator as a
+  // dispatch does, so it reads the same host variables.
+  openappaDeclarations.publishBridgeToken();
+  const output = await withOpenappaReplayOwner(
+    { organizationId, userId },
+    (annotatorContext) =>
+      native.replayOpenappaPolicy(input(annotatorContext), listener),
+  );
+  return z
+    .object({
+      engineVersion: z.string(),
+      files: z.array(PolicyTestResultSchema.omit({ contentHash: true })),
+    })
+    .parse(JSON.parse(output));
+}
 type EvaluateParams = {
   organizationId: string;
   userId: string | null;
@@ -441,23 +465,12 @@ async function evaluateWithDraftHelpers(
   } else if ("error" in credentials) {
     files = cannotRun(credentials.error);
   } else {
-    // Replay consults the helper bridge and the archestra annotator as a
-    // dispatch does, so it reads the same host variables.
-    openappaDeclarations.publishBridgeToken();
-    const output = await withOpenappaReplayOwner(
-      { organizationId: params.organizationId, userId: params.userId },
-      (annotatorContext) =>
-        native.replayOpenappaPolicy(
-          replayInput(annotatorContext),
-          progress?.listener,
-        ),
-    ).finally(() => progress?.stopListening());
-    const response = z
-      .object({
-        engineVersion: z.string(),
-        files: z.array(PolicyTestResultSchema.omit({ contentHash: true })),
-      })
-      .parse(JSON.parse(output));
+    const response = await replay({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      input: replayInput,
+      listener: progress?.listener,
+    }).finally(() => progress?.stopListening());
     engineVersion = response.engineVersion;
     files = response.files.map((file) => ({
       ...file,
@@ -498,6 +511,56 @@ async function evaluateWithDraftHelpers(
     },
   };
 }
+/**
+ * The composition the runtime enforces for the organization; null while there
+ * is none beyond the root's own text.
+ */
+export async function enforcedPolicy(
+  organizationId: string,
+): Promise<string | null> {
+  enabled();
+  const stored =
+    await openappaBatteriesService.getEffectivePolicy(organizationId);
+  return compositionView(stored).served.kind === "root_only"
+    ? null
+    : stored.content;
+}
+
+/**
+ * Replays `files` on the policy in force and on what `amend` makes of it,
+ * recording and changing nothing. Null when no policy is in force.
+ */
+export async function replayAmendedPolicy(params: {
+  organizationId: string;
+  files: PolicyTestFile[];
+  amend: (policy: string) => string;
+}) {
+  const { organizationId, files } = params;
+  const enforced = await enforcedPolicy(organizationId);
+  if (enforced === null) return null;
+  const credentials = await replayCredentials(organizationId, enforced);
+  if ("error" in credentials) throw new Error(credentials.error);
+  const on = async (content: string) => {
+    const { files: results } = await replay({
+      organizationId,
+      userId: null,
+      input: (annotatorContext) =>
+        JSON.stringify({
+          content,
+          files,
+          credentials: credentials.values,
+          annotatorContext,
+        }),
+    });
+    return results;
+  };
+  const [current, proposed] = await Promise.all([
+    on(enforced),
+    on(params.amend(enforced)),
+  ]);
+  return { current, proposed };
+}
+
 /**
  * Replays the saved validations against an unsaved policy, without recording
  * a run, so a policy preview shows which checks the change would break. Null

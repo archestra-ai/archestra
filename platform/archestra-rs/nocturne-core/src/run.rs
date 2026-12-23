@@ -614,7 +614,10 @@ impl Machine {
     }
 
     fn start(&mut self, start: Start) -> Result<(), RunError> {
-        let (stored, sampled, notices) = (start.stored, start.sampled, start.notices);
+        // A count of the current files, made anew by every run: the Grouper has nothing to add to it.
+        let grouped = |row: &InsightRow| row.kind != InsightKind::Load;
+        let stored: Vec<InsightRow> = start.stored.into_iter().filter(grouped).collect();
+        let (sampled, notices) = (start.sampled, start.notices);
         let sampled_records: BTreeSet<String> = sampled.iter().map(|r| r.id.clone()).collect();
         let mut base = Base {
             version: STATE_VERSION,

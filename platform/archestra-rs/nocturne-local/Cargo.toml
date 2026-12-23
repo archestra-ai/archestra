@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+indexmap = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 nocturne_core = { path = "../nocturne-core", features = ["clap"] }
 nocturne-curator-agent = { path = "../nocturne-curator-agent", features = ["claude"] }
@@ -17,6 +18,7 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled"] 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+toml = "1.1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync", "fs"] }
 # Stopping a run: the runner cancels, the pipeline drops its work at the next await.

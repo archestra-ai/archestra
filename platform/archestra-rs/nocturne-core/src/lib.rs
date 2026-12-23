@@ -43,6 +43,7 @@ pub mod partition;
 pub mod pending;
 pub mod person;
 pub mod plan;
+pub mod policy;
 pub mod run;
 pub mod sink;
 pub mod weight;
@@ -109,7 +110,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "5d0b29db3625";
+pub const PIPELINE_VERSION: &str = "9fd9352eb63e";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.

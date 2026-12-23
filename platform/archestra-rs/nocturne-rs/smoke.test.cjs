@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { gzipSync } = require("node:zlib");
 const native = require("./index.cjs");
 
@@ -633,6 +634,31 @@ assert.deepEqual(
     error: "The curator could not finish: 1 personal part: it ran out of time",
   },
 );
+const done = planned.entries.map((entry) => ({ ...entry, kind: "task" }));
+// The core's id of a person's piece (`nocturne_core::piece_id`).
+const pieceId = (...named) =>
+  createHash("sha256").update(JSON.stringify(named)).digest("hex").slice(0, 16);
+const idle = [
+  {
+    path: "AGENTS.md",
+    section: { id: "abc123", tokens: 400, opens: "# Release notes" },
+    loaded: 8,
+    used: 0,
+    idle_in: people.map(([person]) => pieceId(person, `s-${person}`)),
+  },
+];
+const [unused] = JSON.parse(
+  nocturne.loadInsights(
+    JSON.stringify({ org: "org-1", repo: REPO, idle, entries: done }),
+    2,
+  ),
+);
+assert.equal(unused.kind, "load");
+const amended = nocturne.policyWithRules(
+  "[policy]\nversion = 2\n",
+  JSON.stringify({ rules: '[[policy.tool]]\nname = "Bash"\n', risk: "", allowed: "" }),
+);
+assert.match(amended, /version = 2[\s\S]*name = "Bash"/);
 assert.throws(() => nocturne.scoreAsk("{}"), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 assert.throws(
   () =>

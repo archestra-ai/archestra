@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+toml = "1.1"
 indexmap = { version = "2", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde = { version = "1", features = ["derive"] }

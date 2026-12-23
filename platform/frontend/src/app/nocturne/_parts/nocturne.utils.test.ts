@@ -21,11 +21,28 @@ import {
   serializeOwnerFilter,
   budgetLabel,
   changeLabel,
+  handoffPrompt,
   discoveryProgress,
   serializeRunFilter,
   sizeLabel,
   withTokenBudget,
 } from "./nocturne.utils";
+
+describe("handoffPrompt", () => {
+  it("carries the policy rules, their traces and where the policy is kept", () => {
+    const { handoff } = handoffProposal().body;
+    if (!handoff) throw new Error("a handoff has a brief");
+    const policy = {
+      rules: "[[policy.tool]]",
+      risk: "mcp/mail/send {}",
+      allowed: "mcp/mail/read {}",
+      repository: "acme/policy",
+    };
+    const prompt = handoffPrompt({ ...handoff, policy });
+    for (const part of Object.values(policy)) expect(prompt).toContain(part);
+    expect(handoffPrompt(handoff)).not.toContain("policy");
+  });
+});
 
 describe("proposalDiff", () => {
   it("shows a skill edit's edits in order", () => {

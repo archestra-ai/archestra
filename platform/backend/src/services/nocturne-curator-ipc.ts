@@ -8,6 +8,7 @@ import {
   type NocturneCuratorTurnPurpose,
   NocturneGroundingSchema,
   NocturneHandoffSchema,
+  NocturnePolicyDraftSchema,
   NocturneProposalEditSchema,
   NocturneSkillReferenceSchema,
 } from "@archestra/shared/nocturne";
@@ -151,6 +152,12 @@ export const SubmitProposalArgsSchema: z.ZodType<Wire.SubmitProposalArgs> =
       .strictObject({
         ...NocturneHandoffSchema.shape,
         done_condition: z.string(),
+        // Where the policy is kept is the host's to say.
+        policy: z
+          .strictObject(
+            NocturnePolicyDraftSchema.omit({ repository: true }).shape,
+          )
+          .optional(),
       })
       .nullable()
       .optional(),

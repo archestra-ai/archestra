@@ -37,6 +37,7 @@ use crate::fit::{
 use crate::guidance::RuleLoads;
 use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
+use crate::policy::PolicyDraft;
 use crate::repo::{CanonicalRepo, canonical_repo};
 use crate::text::variant_name;
 use crate::weight::{
@@ -374,6 +375,10 @@ pub struct HandoffBrief {
     pub recommended_action: String,
     /// What the recipient observes once the problem is gone.
     pub done_condition: String,
+    /// The rules to add to the APPA policy, when the fix is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub policy: Option<PolicyDraft>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -563,6 +568,11 @@ pub struct BatchContext {
     /// Per insight, its pieces that hold at least one of its `problem` entries. Required, so a
     /// host that does not know them fails at parse rather than passing every rule as unbacked.
     pub insight_problems: BTreeMap<InsightId, BTreeSet<PieceKey>>,
+    /// Those of kind `load`: a proposal for them alone answers to no failure, and must make the
+    /// setup cheaper to load.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub load_insights: BTreeSet<InsightId>,
     pub corpus: CorpusStats,
     /// The scope's eligible pieces that ran each skill (`ScopeStats::skill_pieces`). Required,
     /// so a host that does not count them fails at parse rather than reading every skill as
@@ -950,6 +960,18 @@ pub enum Rejected {
         "a rule, a skill edit or a person's own new skill rests on a failure: cite at least one piece with a problem entry of a named insight"
     )]
     NoProblemCited,
+    #[error(
+        "`policy` goes only with a repo_handoff of owner coding_agent: it opens the pull request to the team's policy, and people decide there"
+    )]
+    PolicyNeedsTeam,
+    #[error(
+        "a proposal for load insights alone must take load out of the setup: it adds {adds} tokens a session and takes out {frees}; name what goes in `removals`"
+    )]
+    LoadNotReduced { adds: i64, frees: i64 },
+    #[error(
+        "{file} gets {lost} tokens smaller, and `removals` names {named} of them: name each passage that goes, and leave the wording of the rest"
+    )]
+    UnnamedRemoval { file: String, lost: u32, named: u32 },
     #[error("insight {insight:?} is not one of this scope's")]
     UnknownInsight { insight: InsightId },
     #[error("piece {piece:?} is not evidence of a named insight")]
@@ -1760,6 +1782,20 @@ pub fn submit(
         ctx,
         |rejection| Rejected::Fit { rejection },
     )?;
+    if load_only(&insight_ids, ctx) {
+        let price = load_at(&fresh, ctx).map_or(0.0, |load| ctx.weight.price(load));
+        let adds = price * outcome.net_tokens as f64;
+        // `freed` holds no removal of the target's own text, and `removals` checked each.
+        if draft.removals.is_empty() || adds >= freed {
+            return Err(Rejected::LoadNotReduced {
+                adds: adds.round() as i64,
+                frees: freed.round() as i64,
+            });
+        }
+        if let Some(rejected) = removals::unexplained(draft, &fresh, &others, &after) {
+            return Err(rejected);
+        }
+    }
     let mut files = Vec::with_capacity(others.len());
     for (other, edits) in &others {
         let fit = fit_file(&mut scratch, other, edits, 0.0, ctx, |rejection| {
@@ -1902,6 +1938,11 @@ fn skill_proposed(fresh: &Resolved, ledger: &SinkLedger) -> bool {
         };
         !t.accepted.is_empty() && (t.destination == fresh.destination || same_name())
     })
+}
+
+/// Whether every insight named is a section to take out of the context.
+fn load_only(ids: &[InsightId], ctx: &BatchContext) -> bool {
+    !ids.is_empty() && ids.iter().all(|id| ctx.load_insights.contains(id))
 }
 
 fn always_on(role: TargetRole) -> bool {
@@ -2110,6 +2151,9 @@ fn check_insights(
         })
     };
     match (draft.change, ids.len()) {
+        // `submit` holds it to taking load out.
+        (ChangeKind::Rule | ChangeKind::SkillEdit | ChangeKind::NewSkill, _)
+            if load_only(&ids, ctx) => {}
         (ChangeKind::Rule, count) if count > 1 => {
             return Err(Rejected::RuleOfSeveralInsights { count });
         }
@@ -2842,6 +2886,7 @@ mod tests {
                 (InsightId("i-n".into()), keyset(&["a1", "n1"])),
             ]),
             insight_prompts: BTreeMap::new(),
+            load_insights: BTreeSet::new(),
             insight_problems: BTreeMap::from([
                 (InsightId("i-1".into()), keyset(&["a1", "a2", "b1"])),
                 (InsightId("i-o".into()), keyset(&["o1"])),
@@ -4934,6 +4979,91 @@ mod tests {
     }
 
     #[test]
+    fn a_proposal_for_a_load_insight_needs_no_failure_and_must_take_load_out() {
+        let (mut ctx, stale) = stale_ctx();
+        let paid = |body| paid_skill(body, &stale, dead(".agents/old/run.sh"));
+        ctx.load_insights = paid(10).insight_ids.into_iter().collect();
+        ctx.insight_problems.clear();
+        let go = |d: &ProposalDraft| route(d, &mut SinkLedger::default(), &ctx);
+        assert!(go(&paid(10)).is_ok());
+        let costlier = go(&paid(600));
+        assert!(
+            matches!(costlier, Err(Rejected::LoadNotReduced { adds, frees }) if adds >= frees),
+            "{costlier:?}"
+        );
+        // In the rule file itself: gone with a reason, never without one.
+        let cut = |removals| ProposalDraft {
+            additional_files: vec![],
+            removals,
+            edits: paid(10).additional_files.remove(0).edits,
+            ..draft(ChangeKind::Rule, repo_file("AGENTS.md"), vec![])
+        };
+        assert!(go(&cut(paid(10).removals)).is_ok());
+        assert!(matches!(
+            go(&cut(vec![])),
+            Err(Rejected::LoadNotReduced { .. })
+        ));
+        // Nor may more go than the reasons name.
+        let more = ProposalDraft {
+            edits: vec![Edit::Replace {
+                anchor: format!("{stale}\nThe end."),
+                with: String::new(),
+            }],
+            ..cut(paid(10).removals)
+        };
+        let half = stale[..stale.len() / 2].to_owned();
+        let named = Removal {
+            text: half,
+            because: dead(".agents/old/run.sh"),
+        };
+        assert!(matches!(
+            go(&ProposalDraft {
+                removals: vec![named],
+                ..more
+            }),
+            Err(Rejected::UnnamedRemoval { .. })
+        ));
+    }
+
+    #[test]
+    fn text_is_moved_or_a_duplicate_never_reworded_in_place() {
+        let mut ctx = ctx();
+        let (long, short) = (
+            "Deploys wait for the queue, and a ban holds until 2028.",
+            "Deploys wait.",
+        );
+        let sample = "```ts\nclass A {}\n```";
+        ctx.frozen[0] = frozen(
+            "AGENTS.md",
+            &format!("# Agents\n{long}\nUse a class.\n{sample}\n"),
+        );
+        let mut go = |old: &str, new: &str, quote: &str| {
+            let d = ProposalDraft {
+                edits: vec![Edit::Replace {
+                    anchor: old.into(),
+                    with: new.into(),
+                }],
+                removals: vec![Removal {
+                    text: old.into(),
+                    because: RemovalReason::Stated {
+                        file: "AGENTS.md".into(),
+                        quote: quote.into(),
+                    },
+                }],
+                ..draft(ChangeKind::Rule, repo_file("AGENTS.md"), vec![])
+            };
+            ctx.load_insights = d.insight_ids.iter().cloned().collect();
+            route(&d, &mut SinkLedger::default(), &ctx)
+        };
+        assert!(matches!(
+            go(long, short, short),
+            Err(Rejected::UnverifiedRemoval { .. })
+        ));
+        // The rule stays, its code sample may go.
+        assert!(go(sample, "Always.", "Use a class.").is_ok());
+    }
+
+    #[test]
     fn what_may_be_no_path_of_the_repository_is_not_dead() {
         let mut ctx = ctx();
         let line = "Open acme/demo as text/html, then `make old`.\n";
@@ -5170,6 +5300,7 @@ mod tests {
             problem: "PRs wait two days for a review.".into(),
             recommended_action: "Add a second release reviewer.".into(),
             done_condition: "A pull request gets its first review within a day.".into(),
+            policy: None,
         }
     }
 
@@ -5345,6 +5476,37 @@ mod tests {
             Err(Rejected::BlankHandoffField {
                 field: "done_condition".into()
             })
+        );
+    }
+
+    #[test]
+    fn policy_rules_go_to_a_coding_agent_and_rest_on_the_sessions_alone() {
+        let ctx = handoff_ctx();
+        let with = |owner, policy| {
+            let mut d = handoff(team(), owner, slow_review());
+            d.handoff.as_mut().unwrap().policy = policy;
+            route_handoff(&d, &ctx)
+        };
+        let rules = |rules: &str| {
+            Some(PolicyDraft {
+                rules: rules.into(),
+                risk: "expect deny".into(),
+                allowed: "expect allow".into(),
+                repository: None,
+            })
+        };
+        let first = with(HandoffOwner::CodingAgent, rules("a")).unwrap();
+        // Other rules for the same problem are another handoff of the same issue.
+        let second = with(HandoffOwner::CodingAgent, rules("b")).unwrap();
+        assert_eq!(first.intent_key, second.intent_key);
+        assert_ne!(first.fingerprint, second.fingerprint);
+        assert_eq!(
+            with(HandoffOwner::CodingAgent, None),
+            Err(Rejected::NoRepoGrounding)
+        );
+        assert_eq!(
+            with(HandoffOwner::Human, rules("a")),
+            Err(Rejected::PolicyNeedsTeam)
         );
     }
 

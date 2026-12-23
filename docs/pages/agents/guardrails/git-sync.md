@@ -27,6 +27,31 @@ Sync runs both ways between Archestra and your repository:
 - **GitHub App:** **Read & write** on Contents, Pull requests, Checks, and Workflows, installed on the policy repository only.
 - **GitLab token:** access token with the `api` scope ([Private Repositories](/docs/agents/skills/importing#private-repositories)), with push access to the target branch.
 
+## Custom Batteries
+
+[Your own batteries](/docs/agents/guardrails/policies#your-own-batteries) live in the `batteries/` folder of the policy repository, one folder for each battery:
+
+```text
+appa.toml
+batteries/
+  helpdesk/
+    appa-package.toml
+    appa.toml
+    who_can_read.py
+traces/
+```
+
+Open a pull request with the folder. Archestra checks the battery together with the rest of the policy, and says in the pull request what is wrong, if anything. Merge it, and the battery is active after the next sync. The merge is the approval, so protect the branch if a second person must review the scripts.
+
+`appa.toml` includes all the folders with one line. Archestra adds it when you connect a new repository. In a repository that you connected earlier, add it to the `include` list yourself:
+
+```toml
+include = [
+  # The entries you have stay here.
+  "batteries/*/appa.toml",
+]
+```
+
 ## MCP Guardrails Self-Service
 
 Self-service lets MCP server editors manage rules for their own servers through APPA Keeper chat without access to the rest of the policy or GitHub even. Each server gets a rules file under `mcp/` by default, included via `mcp/*.toml` in `appa.toml`.

@@ -36,9 +36,19 @@ A [battery](https://www.openappa.com/batteries) is a ready-made set of rules for
 
 Ask the APPA Keeper, for example "Cover my GitHub server with a battery". It proposes the batteries that fit your MCP servers, and you approve the change.
 
+The change also adds a [validation](#validating-the-policy) for each server: a short scenario that shows what the battery decides there. It runs every time the policy changes, and goes away when you detach the battery.
+
 Some batteries call an API to decide, for example to check if a repository is public. Such a battery needs a token: the APPA Keeper asks you to set one up in the chat. You can also add it on the **Batteries** tab: open the battery and set its token under **Credentials**.
 
 ![The Batteries tab listing the batteries that ship with Archestra, with their status and servers](/docs/automated_screenshots/platform-openappa_batteries.webp)
+
+### Your Own Batteries
+
+No battery ships for the MCP server your team built. You could write its rules in the policy, but some decisions need more than a rule: who may read this ticket, is this refund small enough to skip a review. A custom battery holds the rules and the scripts that answer such questions, and every agent that uses the server gets them.
+
+You don't have to write it by hand. Install the [`appa-battery` skill](https://www.openappa.com/write-a-battery) in your coding agent, open the repository of the MCP server, and ask "Create a battery for this MCP server". The agent does not need a connection to Archestra.
+
+To use the battery, keep your policy in a [Git repository](/docs/agents/guardrails/git-sync#custom-batteries) and add the battery's folder there.
 
 <a id="validations"></a>
 

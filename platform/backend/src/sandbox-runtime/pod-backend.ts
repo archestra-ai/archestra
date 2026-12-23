@@ -1049,9 +1049,10 @@ export class PodSandboxBackend {
         enableServiceLinks: false,
         activeDeadlineSeconds: MAX_POD_LIFETIME_SECONDS,
         terminationGracePeriodSeconds: 1,
-        // A new pod can lose its first packets while the cluster still sets up
-        // its network. The default waits 5 seconds before it repeats a lookup,
-        // longer than a battery's script has to answer.
+        // A cluster's network can lose packets while pods start and stop: kind's
+        // agent drops the ones it holds when it rebuilds its rules. The default
+        // waits 5 seconds before it repeats a lookup, longer than a battery's
+        // script has to answer.
         dnsConfig: {
           options: [
             { name: "timeout", value: "1" },

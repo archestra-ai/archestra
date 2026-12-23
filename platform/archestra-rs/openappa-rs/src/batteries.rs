@@ -4,7 +4,11 @@
 use crate::policy::{acts_for_principal, policy_entries, routed_annotators, variables};
 use appa_package::{BatteryTarget, Package, Role, bundled_batteries, validate_package};
 use appa_runtime_api::CanonicalTool;
-use std::{collections::BTreeSet, path::Component, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Component,
+    sync::OnceLock,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatteryFile {
@@ -22,8 +26,17 @@ pub(crate) struct HelperExternal {
     pub command: Vec<String>,
     pub token_env: Vec<String>,
     pub principal_token_env: Vec<String>,
+    /// The one of `token_env` that serves a person without a credential of their own.
+    pub principal_token_fallback: Option<String>,
     /// Whether the command acts for the session principal, with or without their credential.
     pub principal: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CredentialNote {
+    pub variable: String,
+    pub label: String,
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +54,8 @@ pub(crate) struct BatteryInfo {
     pub externals: Vec<HelperExternal>,
     pub benefit: Option<String>,
     pub setup: Option<String>,
+    /// What the battery calls the variables it reads, for the person who supplies them.
+    pub credential_notes: Vec<CredentialNote>,
     pub files: Vec<BatteryFile>,
     /// What a multi-user deployment composes, when the battery declares targets.
     pub multi_user: Option<BatteryTargetInfo>,
@@ -58,6 +73,9 @@ pub(crate) struct BatteryTargetInfo {
     pub optional_credentials: Vec<String>,
     /// The variables each person supplies their own value for, apart from `credentials`.
     pub principal_credentials: Vec<String>,
+    /// The `credentials` variable that serves a person who supplied no value of their own,
+    /// by the variable of `principal_credentials`.
+    pub principal_fallbacks: BTreeMap<String, String>,
     pub externals: Vec<HelperExternal>,
     pub annotators: Vec<String>,
     pub routed_annotators: Vec<String>,
@@ -182,12 +200,6 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
             package.name
         ));
     };
-    let workspace = package.name.as_str() == "google-workspace";
-    if workspace && origin == PackageOrigin::Uploaded {
-        return Err(
-            "Only the bundled Google Workspace battery can use personal Drive connections".into(),
-        );
-    }
     let policy = |path: &str| -> Result<(String, toml::Table), String> {
         let text = files
             .iter()
@@ -221,10 +233,11 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
             package.name
         ));
     }
-    // The manifest defaults a battery's namespace to its own name; one without an
-    // MCP tool rule in any policy it deploys governs no MCP server, so no server
-    // alias points it anywhere.
-    let governs_tools = governs_mcp_tools(std::iter::once(&document).chain(target_document));
+    // The manifest defaults a battery's namespace to its own name, and can name one
+    // only its single-user target rules. A namespace without a tool rule in the
+    // policies deployed here governs no MCP server, so no server alias points it
+    // anywhere.
+    let ruled = ruled_namespaces(std::iter::once(&document).chain(target_document));
     let externals = helper_externals(&document)?;
     // The host reads who acts for a person from the multi-user file. In the base, nobody would be
     // told that the script gets their key, and the limits below would not apply.
@@ -251,7 +264,7 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
                 package.name, external.name
             ));
         }
-        if !governs_tools && !personal.is_empty() {
+        if ruled.is_empty() && !personal.is_empty() {
             return Err(format!(
                 "battery {} asks for each person's own key but has no rule for an MCP server's tools, and the key comes from their connection to that server",
                 package.name
@@ -287,6 +300,14 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            principal_fallbacks: battery
+                .principal_credentials_for(BatteryTarget::MultiUser)
+                .into_iter()
+                .filter_map(|own| {
+                    let shared = battery.principal_fallback_for(BatteryTarget::MultiUser, own)?;
+                    Some((own.to_owned(), shared.to_owned()))
+                })
+                .collect(),
             setup: setup_text(battery.setup_steps(BatteryTarget::MultiUser)),
             policy,
         }),
@@ -294,14 +315,12 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
     Ok(BatteryInfo {
         name: package.name.to_string(),
         description: package.description.clone(),
-        namespaces: if workspace {
-            // The other namespace is the single-user Claude connector.
-            vec![package.name.to_string()]
-        } else if governs_tools {
-            battery.namespaces.iter().map(ToString::to_string).collect()
-        } else {
-            Vec::new()
-        },
+        namespaces: battery
+            .namespaces
+            .iter()
+            .map(ToString::to_string)
+            .filter(|namespace| ruled.contains(namespace))
+            .collect(),
         annotators: annotator_names(&document),
         routed_annotators: routed_annotators(&document),
         externals,
@@ -310,6 +329,15 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
         credentials: battery.credentials.clone(),
         benefit: battery.benefit.clone(),
         setup: setup_text(&battery.setup),
+        credential_notes: battery
+            .credential_notes
+            .iter()
+            .map(|(variable, note)| CredentialNote {
+                variable: variable.clone(),
+                label: note.label.clone(),
+                description: note.description.clone(),
+            })
+            .collect(),
         files: files.to_vec(),
         multi_user,
     })
@@ -341,6 +369,16 @@ fn serves_this_host(
     rebound
         || governs_mcp_tools(documents())
         || (!has_rules && documents().any(|document| !annotator_names(document).is_empty()))
+}
+
+/// The MCP namespaces the documents' tool rules name.
+fn ruled_namespaces<'a>(documents: impl Iterator<Item = &'a toml::Table>) -> BTreeSet<String> {
+    documents
+        .flat_map(|document| policy_entries(document, "tool"))
+        .filter_map(|rule| rule.get("name")?.as_str()?.strip_prefix("mcp/"))
+        .filter_map(|tool| tool.split('/').next())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether any of `documents` has a tool rule naming an MCP tool.
@@ -399,6 +437,9 @@ fn helper_externals(document: &toml::Table) -> Result<Vec<HelperExternal>, Strin
                 .collect(),
             token_env: variables(entry, "token_env"),
             principal_token_env: variables(entry, "principal_token_env"),
+            principal_token_fallback: variables(entry, "principal_token_fallback")
+                .into_iter()
+                .next(),
             principal: acts_for_principal(entry),
         });
     }
@@ -546,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_rebinds_only_the_bundled_drive_mcp_target() {
+    fn workspace_serves_only_the_namespace_it_rules_here() {
         let battery = bundled()
             .unwrap()
             .iter()
@@ -559,7 +600,21 @@ mod tests {
             target.credentials,
             ["APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"]
         );
-        assert!(uploaded(&battery.files).is_err());
+        assert_eq!(
+            target.optional_credentials,
+            ["APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"]
+        );
+        assert_eq!(
+            target.principal_credentials,
+            ["APPA_PROVIDER_GOOGLE_WORKSPACE_TOKEN"]
+        );
+        assert_eq!(
+            target.principal_fallbacks,
+            BTreeMap::from([(
+                "APPA_PROVIDER_GOOGLE_WORKSPACE_TOKEN".to_owned(),
+                "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY".to_owned()
+            )])
+        );
     }
 
     fn uploaded(files: &[BatteryFile]) -> Result<BatteryInfo, String> {

@@ -87,6 +87,7 @@ export function servedRecord(params: {
         target: owner?.target ?? null,
         installId: owner?.id ?? null,
         credentialBindings: owner?.credentialBindings ?? {},
+        catalogIds: governedCatalogs(params.installs, battery.name),
       };
     }),
   };
@@ -221,6 +222,8 @@ export function servedHelperSource(
   packageHash: string | null;
   target: "multi-user" | null;
   credentialBindings: Record<string, string>;
+  /** The one server the battery governs, null for none or several; unset in a record that does not say. */
+  catalogId?: string | null;
 } | null {
   if (row.lastError === null || !anchored(row)) return null;
   if (row.served.kind !== "composition") return null;
@@ -235,13 +238,70 @@ export function servedHelperSource(
         packageHash: battery.packageHash,
         target: battery.target,
         credentialBindings: battery.credentialBindings,
+        ...(battery.catalogIds && {
+          catalogId:
+            battery.catalogIds.length === 1 ? battery.catalogIds[0] : null,
+        }),
       }
     : null;
+}
+
+/**
+ * The batteries the runtime enforces for one MCP server. While a refusal holds,
+ * the install rows describe the refused plan, so the enforced composition's
+ * record answers. A record that does not say which servers a battery governs
+ * leaves that to the battery's rows, and to every server once it has none: a
+ * check that depends on it must not switch off.
+ */
+export function enforcedOn(params: {
+  stored:
+    | (Pick<EffectivePolicy, "contentHash" | "lastError"> & {
+        served: ServedComposition | null;
+      })
+    | null;
+  installs: readonly BatteryInstall[];
+  catalogId: string;
+}): Array<{
+  name: string;
+  status: BatteryInstallStatus;
+  packageHash: string | null;
+  target: "multi-user" | null;
+  credentialBindings: Record<string, string>;
+}> {
+  const { stored, installs, catalogId } = params;
+  if (stored && stored.lastError !== null && anchored(stored)) {
+    const { served } = stored;
+    // Only the root text is enforced, so no battery is.
+    if (served.kind === "root_only") return [];
+    if (served.batteries)
+      return served.batteries.filter(({ name, catalogIds }) => {
+        if (catalogIds) return catalogIds.includes(catalogId);
+        const rows = installs.filter((install) => install.batteryName === name);
+        return (
+          rows.length === 0 ||
+          rows.some((install) => install.catalogId === catalogId)
+        );
+      });
+  }
+  return installs
+    .filter((install) => install.catalogId === catalogId)
+    .map(({ batteryName, ...install }) => ({ name: batteryName, ...install }));
 }
 
 // =============================================================================
 // Internal helpers
 // =============================================================================
+
+function governedCatalogs(
+  installs: readonly BatteryInstall[],
+  name: string,
+): string[] {
+  return installs.flatMap((install) =>
+    install.batteryName === name && install.catalogId
+      ? [install.catalogId]
+      : [],
+  );
+}
 
 function anchored<
   T extends { contentHash: string; served: ServedComposition | null },
@@ -271,6 +331,7 @@ function servedFromRows(
         target: owner.target,
         installId: owner.id,
         credentialBindings: owner.credentialBindings,
+        catalogIds: governedCatalogs(installs, name),
       },
     ];
   });

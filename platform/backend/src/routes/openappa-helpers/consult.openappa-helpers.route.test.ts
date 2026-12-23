@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { ADMIN_ROLE_NAME, ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
 import { vi } from "vitest";
 import config from "@/config";
@@ -366,12 +367,76 @@ describe("battery helper bridge", () => {
     expect(params?.secretEnv).toEqual([
       { name: "APPA_PROVIDER_GITHUB_TOKEN", value: CREDENTIAL_VALUE },
     ]);
-    expect(params?.timeoutSeconds).toBe(4);
-    expect(params?.command).toMatch(/^APPA_CONSULT_TIMEOUT_MS=4000 /);
+    expect(params?.timeoutSeconds).toBe(10);
+    expect(params?.command).toMatch(/^APPA_CONSULT_TIMEOUT_MS=10000 /);
     // Everything the run carries besides the secret channel: the mounted
     // battery files, the command, the envelope on stdin.
     const { secretEnv: _secret, ...rest } = params ?? {};
     expect(JSON.stringify(rest)).not.toContain(CREDENTIAL_VALUE);
+  });
+
+  test("a helper over its limit is a timeout here before the runtime stops waiting", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const install = await installBoundGithub(makeInternalMcpCatalog);
+    const run = stubSandbox({ exitCode: 0, stdout: "{}", stderr: "" });
+    const ended = {
+      exitCode: 124,
+      stdout: "",
+      stderr: "",
+      durationMs: 1,
+      timedOut: true,
+      truncated: false,
+    };
+    const ask = () =>
+      consult({ installId: install.id, authorization: bridgeBearer() });
+
+    // The sandbox ends the script at its own limit.
+    run.mockResolvedValueOnce(ended);
+    expect((await ask()).statusCode).toBe(504);
+    const scriptMs = (run.mock.calls[0]?.[0]?.timeoutSeconds ?? 0) * 1000;
+
+    // The sandbox itself does not come back.
+    let end!: (value: typeof ended) => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    run.mockImplementationOnce(() => {
+      started();
+      return new Promise<typeof ended>((resolve) => {
+        end = resolve;
+      });
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let settled = false;
+      const response = ask().finally(() => {
+        settled = true;
+      });
+      await entered;
+      await vi.advanceTimersByTimeAsync(scriptMs);
+      expect(settled).toBe(false);
+      const source = readFileSync(
+        new URL(
+          "../../../../archestra-rs/openappa-rs/src/policy.rs",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      const runtimeMs = Number(
+        source
+          .match(
+            /CONSULT_TIMEOUT: Duration = Duration::from_millis\(([\d_]+)\)/,
+          )?.[1]
+          .replaceAll("_", ""),
+      );
+      await vi.advanceTimersByTimeAsync(runtimeMs - scriptMs - 1);
+      expect((await response).statusCode).toBe(504);
+    } finally {
+      vi.useRealTimers();
+      end(ended);
+    }
   });
 
   test("a draft battery's helper answers with the credential its draft binds, only while the replay that registered it runs", async ({
@@ -426,7 +491,7 @@ describe("battery helper bridge", () => {
       stderr: "",
     };
 
-    const uploadAcme = async () => {
+    const uploadAcme = async (sharedServesAll: boolean) => {
       const annotators = ["acme.own", "acme.address", "acme.everyone"];
       const declared = annotators
         .map(
@@ -449,7 +514,7 @@ describe("battery helper bridge", () => {
           { path: "look.py", text: "print('{}')\n" },
           {
             path: "multi-user.toml",
-            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n`,
+            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n`,
           },
         ],
       });
@@ -484,13 +549,14 @@ describe("battery helper bridge", () => {
       credentialBindings: Record<string, string> = {
         [URL_VARIABLE]: "acme-url",
       },
+      sharedServesAll = false,
     ) => {
       await shareKey("acme-url", "https://acme.example");
       return attach({
         organizationId,
         batteryName: "acme",
         catalogId,
-        packageHash: await uploadAcme(),
+        packageHash: await uploadAcme(sharedServesAll),
         credentialBindings,
       });
     };
@@ -618,6 +684,120 @@ describe("battery helper bridge", () => {
       );
     });
 
+    test("runs on the shared key for a person without their own, where the battery says it may", async ({
+      makeInternalMcpCatalog,
+      makeSecret,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
+      const email = (await UserModel.getById(userId))?.email;
+      const run = stubSandbox(answered);
+      const ask = async (principal?: string) =>
+        (
+          await consult({
+            installId: install.id,
+            externalName: "acme.own",
+            authorization: bridgeBearer(),
+            principal,
+          })
+        ).json();
+      const keysOf = (call: number) =>
+        run.mock.calls[call]?.[0]?.secretEnv?.map(({ name }) => name);
+
+      expect(await ask(email)).toEqual({ version: 1, answer: {} });
+      expect(keysOf(0)).toContain(SHARED);
+      expect(keysOf(0)).not.toContain(OWN);
+      expect(run.mock.calls[0]?.[0]?.command).toContain(
+        `APPA_PRINCIPAL='${email}' `,
+      );
+
+      // The shared key speaks for members only.
+      expect(await ask((await makeUser()).email)).toEqual({
+        version: 1,
+        refusal: { principal: "unknown" },
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+
+      // Once they connect, their own key is passed too.
+      await makeMcpServer({
+        catalogId,
+        ownerId: userId,
+        scope: "personal",
+        secretId: (
+          await makeSecret({ secret: { raw_access_token: "own-key" } })
+        ).id,
+      });
+      expect(await ask(email)).toEqual({ version: 1, answer: {} });
+      expect(keysOf(1)).toEqual(expect.arrayContaining([OWN, SHARED]));
+    });
+
+    test("does not run for them while no shared key is chosen", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const install = await installAcme(
+        (await makeInternalMcpCatalog({ organizationId })).id,
+        undefined,
+        true,
+      );
+      const run = stubSandbox(answered);
+      const response = await consult({
+        installId: install.id,
+        externalName: "acme.own",
+        authorization: bridgeBearer(),
+        principal: (await UserModel.getById(userId))?.email,
+      });
+      expect(response.json()).toEqual({
+        version: 1,
+        refusal: { principal: { credential_missing: OWN } },
+      });
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    test("does not run for them on a shared key without a value", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        (await makeInternalMcpCatalog({ organizationId })).id,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
+      const run = stubSandbox(answered);
+      const principal = (await UserModel.getById(userId))?.email;
+      const ask = () =>
+        consult({
+          installId: install.id,
+          externalName: "acme.own",
+          authorization: bridgeBearer(),
+          principal,
+        });
+
+      const store = vi
+        .spyOn(RuntimeCredentialDefinitionModel, "find")
+        .mockRejectedValue(new Error("secret store unavailable"));
+      // The runtime asks again after a 502.
+      expect((await ask()).statusCode).toBe(502);
+      store.mockRestore();
+
+      await RuntimeCredentialConnectionModel.delete({
+        organizationId,
+        scope: "organization",
+        credentialId: "acme-shared",
+      });
+      expect((await ask()).json()).toEqual({
+        version: 1,
+        refusal: { principal: { credential_missing: OWN } },
+      });
+      expect(run).not.toHaveBeenCalled();
+    });
+
     test("gives each script what its own binding asks for", async ({
       makeInternalMcpCatalog,
     }) => {
@@ -652,7 +832,13 @@ describe("battery helper bridge", () => {
       makeMcpServer,
     }) => {
       const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      const install = await installAcme(catalogId);
+      // The person has their own key, so the shared one must not answer for them.
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
       await makeMcpServer({
         catalogId,
         ownerId: userId,
@@ -737,7 +923,13 @@ describe("battery helper bridge", () => {
       makeMcpServer,
     }) => {
       const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      const install = await installAcme(catalogId);
+      // A shared key serves people without a connection, not one who has lost theirs.
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
       const connection = await makeMcpServer({
         catalogId,
         ownerId: userId,
@@ -833,7 +1025,7 @@ describe("battery helper bridge", () => {
       makeInternalMcpCatalog,
       makeTool,
     }) => {
-      const packageHash = await uploadAcme();
+      const packageHash = await uploadAcme(false);
       const attachTo = async (name: string) => {
         const catalogId = (
           await makeInternalMcpCatalog({ organizationId, name })
@@ -1204,7 +1396,7 @@ describe("battery helper bridge", () => {
           token_sha256: createHash("sha256")
             .update("acme-secret-value")
             .digest("hex"),
-          budget_ms: "4000",
+          budget_ms: "10000",
         },
       });
     },

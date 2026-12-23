@@ -1,17 +1,15 @@
 ---
 title: Webhook Triggers
 description: Run an agent when another app sends a signed event
-order: 8
+order: 0
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-When an error tracker records a new issue, or a monitoring alert fires, you often want an agent to look at it right away. The usual way to wire that up is to give the tool an API token and point it at the agent. But most apps that send webhooks can't send a bearer token of your choosing. What they can do is sign each request with a secret you share with them. Without a place that checks that signature, teams end up running a small relay of their own just to verify requests and pass them on.
+Start an agent when something happens in another app, such as a new error or alert. A webhook trigger gives the agent a URL for that app to call. Archestra checks the app's signature on each event, then runs the agent with your instructions and only the values you pick from the event.
 
-A webhook trigger is that place, built in. It gives an agent a URL. The sender signs each event with a secret only it and Archestra know. Archestra checks the signature, copies the few values you name out of the payload, and starts a run of the agent with your instructions. Nothing unsigned gets through, and the agent never sees the whole payload.
-
-Webhook triggers are an Enterprise feature.
+Webhook triggers are an [Enterprise feature](/docs/admin/deployment/configuration#ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED). To call an agent from your own code and read its reply, use the [A2A API](/docs/agents/triggers-and-channels/webhook-a2a).
 
 ## Signature Formats
 
@@ -66,7 +64,3 @@ Each event that starts a run, or fails to start one, is written to the audit log
 ## Exposing the URL
 
 The URL is `/api/webhooks/triggers/<id>` on your Archestra host. The sender must reach it from the internet. See [Public Webhook Endpoints](/docs/admin/deployment/networking#public-webhook-endpoints) for ways to expose only the webhook paths.
-
-## Terraform
-
-Use the `archestra_webhook_trigger` resource. Its secret is write-only: pass it as `secret_wo`, and bump `secret_wo_version` to rotate it.

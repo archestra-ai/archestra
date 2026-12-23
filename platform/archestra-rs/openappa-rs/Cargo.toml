@@ -115,14 +115,16 @@ crate-type = ["cdylib"]
 # arguments that its approval releases (#1156). Rules for the webhook trigger
 # tools (#1151). A battery's scripts act with each person's own key, and shared
 # keys that a battery works without (#1161).
-appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "82e1e2e2d5afe03faee3f203477272f8ffe9dfd1", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "82e1e2e2d5afe03faee3f203477272f8ffe9dfd1" }
+# The Google Workspace battery covers the Docs, Sheets and Slides servers, and
+# reads from Google keep the session's trust (#1166).
+appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "c022f595933eea5187b3a5bc74ddd69b5be2fd5d", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "c022f595933eea5187b3a5bc74ddd69b5be2fd5d" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "82e1e2e2d5afe03faee3f203477272f8ffe9dfd1" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "82e1e2e2d5afe03faee3f203477272f8ffe9dfd1" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "82e1e2e2d5afe03faee3f203477272f8ffe9dfd1", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "82e1e2e2d5afe03faee3f203477272f8ffe9dfd1" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "c022f595933eea5187b3a5bc74ddd69b5be2fd5d" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "c022f595933eea5187b3a5bc74ddd69b5be2fd5d" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "c022f595933eea5187b3a5bc74ddd69b5be2fd5d", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "c022f595933eea5187b3a5bc74ddd69b5be2fd5d" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

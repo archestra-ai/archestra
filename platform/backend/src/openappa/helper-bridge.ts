@@ -350,7 +350,7 @@ class OpenAppaHelperBridge {
     packageHash: string | null;
     target: "multi-user" | null;
     credentialBindings: Record<string, string>;
-    /** Set for a draft alone: a stored install's rows name its server. */
+    /** Unset where the install's rows name its server. */
     catalogId?: string | null;
   } | null> {
     const draft = draftHelperSource(installId);
@@ -377,7 +377,7 @@ class OpenAppaHelperBridge {
    * Who a helper acts for and their own key, when its binding asks for either.
    * A person the host does not know, or who has not connected the battery's
    * server, is told so by the runtime and the helper does not run, unless the
-   * binding names a shared key that serves such people and one is bound.
+   * binding names a shared key that serves such people and it has a value.
    */
   private async resolvePerson(input: {
     params: HelperRequest;
@@ -423,18 +423,11 @@ class OpenAppaHelperBridge {
       this.personalCatalog(install),
     ]);
     if (member?.email !== principal) return refuse("unknown");
-    const fallback = external.principalTokenFallback;
-    const byShared =
-      fallback && install.credentialBindings[fallback]
-        ? { principal, secretEnv: [] }
-        : null;
+    // Whether they have a key of their own is unknown, so no shared key stands in.
     if (!catalogId)
-      return (
-        byShared ??
-        failed(
-          "credential",
-          "the battery is not attached to exactly one MCP server, so no connection is each person's own",
-        )
+      return failed(
+        "credential",
+        "the battery is not attached to exactly one MCP server, so no connection is each person's own",
       );
     let own: PersonalCredential;
     try {
@@ -457,8 +450,21 @@ class OpenAppaHelperBridge {
     switch (own.kind) {
       case "key":
         return { principal, secretEnv: [{ name: variable, value: own.key }] };
-      case "not_connected":
-        return byShared ?? refuse({ credential_missing: variable });
+      case "not_connected": {
+        const fallback = external.principalTokenFallback;
+        if (!fallback) return refuse({ credential_missing: variable });
+        const shared = await this.resolveCredential({
+          install,
+          credential: fallback,
+        });
+        if (!("failure" in shared)) return { principal, secretEnv: [] };
+        return shared.failure === "unresolvable"
+          ? failed(
+              "credential_unresolvable",
+              `credential ${fallback} ${CREDENTIAL_FAILURES.unresolvable}`,
+            )
+          : refuse({ credential_missing: variable });
+      }
       case "expired":
         return refuse({ credential_missing: variable });
       case "unusable":
@@ -471,9 +477,10 @@ class OpenAppaHelperBridge {
   }
 
   /**
-   * The one MCP server the battery is attached to. While a refusal holds, the
-   * rows describe the refused plan, so a row other than the enforced one names
-   * no server.
+   * The one MCP server the battery is attached to. A draft and the record of an
+   * enforced composition say it themselves. The rows answer otherwise; while a
+   * refusal holds they describe the refused plan, so a row other than the
+   * enforced one names no server.
    */
   private async personalCatalog(install: {
     id: string;

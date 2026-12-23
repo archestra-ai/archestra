@@ -170,6 +170,25 @@ describe("servedHelperSource", () => {
       credentialBindings: { APPA_PROVIDER_ACME_KEY: "acme-key" },
     });
     expect(servedHelperSource(refused, "install-b")).toBeNull();
+    const governing = (catalogIds: string[]) => {
+      const served = composition({});
+      if (served.kind !== "composition" || !served.batteries) throw new Error();
+      return servedHelperSource(
+        row({
+          lastError: "policy refused: x",
+          served: {
+            ...served,
+            batteries: served.batteries.map((battery) => ({
+              ...battery,
+              catalogIds,
+            })),
+          },
+        }),
+        "install-a",
+      )?.catalogId;
+    };
+    expect(governing(["catalog-a"])).toBe("catalog-a");
+    expect(governing(["catalog-a", "catalog-b"])).toBeNull();
     expect(
       servedHelperSource(row({ served: composition({}) }), "install-a"),
     ).toBeNull();

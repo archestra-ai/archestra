@@ -760,6 +760,44 @@ describe("battery helper bridge", () => {
       expect(run).not.toHaveBeenCalled();
     });
 
+    test("does not run for them on a shared key without a value", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        (await makeInternalMcpCatalog({ organizationId })).id,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
+      const run = stubSandbox(answered);
+      const principal = (await UserModel.getById(userId))?.email;
+      const ask = () =>
+        consult({
+          installId: install.id,
+          externalName: "acme.own",
+          authorization: bridgeBearer(),
+          principal,
+        });
+
+      const store = vi
+        .spyOn(RuntimeCredentialDefinitionModel, "find")
+        .mockRejectedValue(new Error("secret store unavailable"));
+      // The runtime asks again after a 502.
+      expect((await ask()).statusCode).toBe(502);
+      store.mockRestore();
+
+      await RuntimeCredentialConnectionModel.delete({
+        organizationId,
+        scope: "organization",
+        credentialId: "acme-shared",
+      });
+      expect((await ask()).json()).toEqual({
+        version: 1,
+        refusal: { principal: { credential_missing: OWN } },
+      });
+      expect(run).not.toHaveBeenCalled();
+    });
+
     test("gives each script what its own binding asks for", async ({
       makeInternalMcpCatalog,
     }) => {
@@ -794,7 +832,13 @@ describe("battery helper bridge", () => {
       makeMcpServer,
     }) => {
       const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      const install = await installAcme(catalogId);
+      // The person has their own key, so the shared one must not answer for them.
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
       await makeMcpServer({
         catalogId,
         ownerId: userId,
@@ -1352,7 +1396,7 @@ describe("battery helper bridge", () => {
           token_sha256: createHash("sha256")
             .update("acme-secret-value")
             .digest("hex"),
-          budget_ms: "4000",
+          budget_ms: "10000",
         },
       });
     },

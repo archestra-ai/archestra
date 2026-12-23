@@ -42,6 +42,7 @@ import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { policyDiff } from "@/services/guardrails-policy-proposal";
 import {
   attachValidationPath,
+  requireAttachValidations,
   validationsForChange,
 } from "@/services/openappa-attach-validations";
 import {
@@ -365,7 +366,8 @@ export async function proposeServerBatteryChange(
   const change = await checkedBatteryChange(params);
   if (!change.view.valid)
     throw new ApiError(400, change.view.errors.join("\n"));
-  const { added = [], removed = [] } = change.validations ?? {};
+  const { added = [], removed = [], needed = [] } = change.validations ?? {};
+  requireAttachValidations(needed);
   const pathList = (paths: string[]) =>
     listedNames(paths.map((path) => `\`${path}\``));
   const requester = await UserModel.getById(params.userId);

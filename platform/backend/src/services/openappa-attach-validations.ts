@@ -139,6 +139,18 @@ export function attachValidationPath(params: {
 }
 
 /**
+ * Refuse a change that attaches a battery which no validation checks on that
+ * server. Its preview asks for the same ones and gives the rules to check.
+ */
+export function requireAttachValidations(needed: NeededValidation[]): void {
+  if (needed.length === 0) return;
+  throw new ApiError(
+    400,
+    `No validation checks ${needed.map(({ battery, server, path }) => `the ${battery} battery on ${server} (save one as ${path})`).join(", or ")}. Preview the change again to read the rules each must check, then send the validations with it.`,
+  );
+}
+
+/**
  * Publish a policy change with the validations it adds and removes: one pull
  * request under Git sync, else the policy's revision and then the validations,
  * which run at once. A policy saved locally stays saved when its validations
@@ -168,6 +180,7 @@ export async function publishPolicyWithValidations(
           added: () => validationFiles,
         })
       : null;
+  requireAttachValidations(validations?.needed ?? []);
   if (
     !validations ||
     (validationFiles.length === 0 && validations.removed.length === 0)

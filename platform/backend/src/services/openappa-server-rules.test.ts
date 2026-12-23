@@ -134,6 +134,11 @@ function serveRepository(state: {
     http.get(`${REPO}/commits/:ref`, () =>
       HttpResponse.json({ sha: state.head }),
     ),
+    http.get(`${REPO}/git/commits/:sha`, ({ params }) =>
+      state.files[String(params.sha)]
+        ? HttpResponse.json({ sha: params.sha })
+        : new Response(null, { status: 404 }),
+    ),
     http.get(`${REPO}/contents`, ({ request }) =>
       HttpResponse.json(
         Object.entries(at(request) ?? {})
@@ -1858,6 +1863,12 @@ appa/do_something {
 }
 expect deny
 `;
+  await expect(
+    proposeServerBatteryChange({ ...change, summary: "Without one" }),
+  ).rejects.toMatchObject({
+    statusCode: 400,
+    message: expect.stringContaining(path),
+  });
   const written = await previewServerBatteryChange({ ...change, validation });
   expect(written).not.toHaveProperty("needsValidation");
   expect(written).toMatchObject({

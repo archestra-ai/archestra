@@ -158,6 +158,13 @@ describe("validations of attached batteries", () => {
       ],
       instruction: expect.stringContaining("do not ask for approval yet"),
     });
+    // Published anyway, it is refused by name and nothing is saved.
+    const refused = refusal(await publish(attached()));
+    expect(refused).toContain("the microsoft-learn battery on docs");
+    expect(refused).toContain(PATH);
+    expect(await guardrailsPolicyService.get(organizationId)).toMatchObject({
+      revision: 1,
+    });
 
     const written = shown(
       await preview(attached(), { validationFiles: [VALIDATION] }),

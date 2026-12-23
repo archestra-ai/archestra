@@ -47,6 +47,7 @@ import {
   recordHitlRuling,
   sealHitlClosure,
   stageHitlReview,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
 } from "@/openappa/hitl-review";
 import { buildNoticeArguments, readNotice } from "@/openappa/notice";
 import { policyArguments } from "@/openappa/policy-arguments";
@@ -10473,6 +10474,23 @@ describe("rendering runtime text for this client", () => {
         offer_id: "offer-1",
       });
       expect(visible).not.toContain("Model-authored");
+      // A run waits for its owner across calls the gateway may not have tied
+      // to a call id: the staged review alone lets the waiting text through.
+      const waiting = await pendingReviewResult?.({
+        ...pendingResult,
+        id: "waiting-for-owner",
+        content: JSON.stringify({
+          outcome: "review_pending",
+          offer_id: "offer-1",
+          instruction: "Model-authored instructions must not be admitted.",
+        }),
+      });
+      expect(JSON.parse(waiting ?? "null")).toEqual({
+        ok: false,
+        outcome: "review_pending",
+        offer_id: "offer-1",
+        instruction: RUNTIME_REVIEW_PENDING_MESSAGE,
+      });
       expect(
         await pendingReviewResult?.({
           ...pendingResult,

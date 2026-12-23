@@ -10144,7 +10144,7 @@ async function pendingReviewResult(
   if (!status) return undefined;
   const { offerId, outcome } = status;
   const pending =
-    outcome === "review_required"
+    outcome === "review_required" || outcome === "review_pending"
       ? await getHitlReview({ session: binding.session, offerId })
       : undefined;
   const recorded = await getHitlReviewResult({

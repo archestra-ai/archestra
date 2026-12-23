@@ -39,10 +39,10 @@ export function AgentRunOpenappaReview({ taskId }: { taskId: string }) {
     );
   if (!review) return null;
   return (
-    // The terminal keeps most of the page: a long call scrolls in its own box.
+    // The terminal keeps part of the page: a long call scrolls in its own box.
     <section
       aria-label="Approval needed"
-      className="max-h-[50%] shrink-0 overflow-y-auto"
+      className="max-h-[70%] shrink-0 overflow-y-auto"
     >
       <OpenappaReviewToolCard
         // A new review never inherits the previous one's opened arguments.

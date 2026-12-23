@@ -178,7 +178,7 @@ test("a run waits, shows its review, and spends the owner's approval once", asyn
       digest: shown?.digest ?? "",
       decision: "approve",
     }),
-  ).toBe("recorded");
+  ).toEqual({ status: "recorded", awaited: true });
   expect(await waiting).toBe("decided");
   expect(await readRuntimeHitlReview(workspace)).toBeUndefined();
   expect((await AgentRunModel.findByTaskId(taskId))?.attentionState).toBeNull();
@@ -213,7 +213,7 @@ test("an approval counts only for the call it was shown for", async ({
       digest: shown?.digest ?? "",
       decision: "approve",
     }),
-  ).toBe("not_pending");
+  ).toEqual({ status: "not_pending" });
   expect(await peekHitlDecision({ session, offerId: OFFER })).toBeUndefined();
 });
 

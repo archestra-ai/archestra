@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { afterEach, vi } from "vitest";
 import db, { schema } from "@/database";
+import { agentRuntimeManager } from "@/k8s/agent-runtime";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import { peekHitlDecision, stageHitlReview } from "@/openappa/hitl-review";
@@ -102,6 +103,64 @@ describe("agent run guardrail review", () => {
         after: { openappaReview: { offerId: OFFER, decision: "approve" } },
       }),
     );
+  });
+
+  test("a run that stopped waiting is told the answer, and a waiting call is not", async ({
+    makeAgent,
+  }) => {
+    const steer = vi.spyOn(agentRuntimeManager, "steer").mockResolvedValue();
+    const agent = await makeAgent({
+      organizationId: ctx.organizationId,
+      runtime: {
+        image: "example.com/coding-agent:latest",
+        command: null,
+        inferenceProtocol: "anthropic",
+        backend: "kubernetes",
+        steerMode: "tmux_keys",
+        privileged: false,
+        environment: null,
+        credentials: null,
+        ttlHours: null,
+        idleTimeoutMinutes: null,
+      },
+    });
+    const run = await pendingRun({ userId: ctx.user.id, agentId: agent.id });
+    const { digest } = (await read(run.url)).json();
+    const response = await answer(run.url, {
+      offerId: OFFER,
+      digest,
+      decision: "deny",
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(steer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        steerMode: "tmux_keys",
+        message: expect.stringContaining("denied"),
+      }),
+    );
+
+    steer.mockClear();
+    const waiting = await pendingRun({
+      userId: ctx.user.id,
+      agentId: agent.id,
+    });
+    const pending = awaitRuntimeHitlReview({
+      workspace: waiting.workspace,
+      session: waiting.session,
+      offerId: OFFER,
+      waitMs: 20_000,
+    });
+    await vi.waitFor(async () =>
+      expect((await read(waiting.url)).json()).not.toBeNull(),
+    );
+    const again = await answer(waiting.url, {
+      offerId: OFFER,
+      digest: (await read(waiting.url)).json().digest,
+      decision: "approve",
+    });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(await pending).toBe("decided");
+    expect(steer).not.toHaveBeenCalled();
   });
 
   test("an API key cannot approve, even the owner's", async ({ makeAgent }) => {

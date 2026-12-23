@@ -1248,9 +1248,12 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             digest,
             decision,
           })
-        : "not_pending";
-      if (outcome === "not_pending")
+        : ({ status: "not_pending" } as const);
+      if (outcome.status === "not_pending")
         throw new ApiError(409, "This approval is no longer pending");
+      // A run that stopped waiting learns of the answer only from a message.
+      if (!outcome.awaited)
+        await steerDecidedReview({ run, offerId, decision });
       request.auditResourceId = { value: run.taskId };
       request.auditBefore = { openappaReview: { offerId, decision: null } };
       request.auditAfter = { openappaReview: { offerId, decision } };
@@ -1827,6 +1830,40 @@ async function requireReviewableRun(request: OwnedRunRequest) {
     run,
     workspace: await AgentWorkspaceModel.findByWorkloadName(run.workloadName),
   };
+}
+
+/**
+ * Tells a run that is no longer waiting what its owner decided. The message
+ * grants nothing: the call runs only on the ruling recorded for the offer.
+ */
+async function steerDecidedReview(params: {
+  run: AgentRunSession;
+  offerId: string;
+  decision: "approve" | "deny";
+}): Promise<void> {
+  const { offerId } = params;
+  const run = await AgentRunModel.findByTaskId(params.run.taskId);
+  if (!run || run.endedAt) return;
+  const agent = await AgentModel.findById(run.agentId);
+  const runtime = agent ? resolveAgentRuntime(agent) : null;
+  if (!runtime) return;
+  const message =
+    params.decision === "approve"
+      ? `The run's owner approved OpenAPPA offer ${offerId} on the run's page. Call execute_remedy_plan again with offer_id ${offerId} and the same plan. Do not ask the user.`
+      : `The run's owner denied OpenAPPA offer ${offerId} on the run's page. The call stays blocked. Do not call execute_remedy_plan for it again.`;
+  try {
+    await resolveAgentRuntimeBackendDriver(run.backend).steer({
+      session: run,
+      steerMode: runtime.steerMode,
+      message,
+    });
+  } catch (err) {
+    // The ruling stands; the agent reads it when it calls again.
+    logger.warn(
+      { err, taskId: run.taskId },
+      "Could not tell a run its review was answered",
+    );
+  }
 }
 
 /**

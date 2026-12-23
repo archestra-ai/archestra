@@ -72,7 +72,35 @@ export async function awaitRuntimeHitlReview(params: {
   const { workspace, session, offerId, signal } = params;
   const expiresAt = await publishReview({ workspace, session, offerId });
   await showAttention(workspace, true);
-  const waitUntil = Date.now() + (params.waitMs ?? RUNTIME_HITL_WAIT_MS);
+  const waitMs = params.waitMs ?? RUNTIME_HITL_WAIT_MS;
+  const waitUntil = Date.now() + waitMs;
+  // While a call waits here it picks the answer up itself; without one, the
+  // answer has to wake the run.
+  const waiter = waiterKey(workspace, offerId);
+  await cacheManager.set(waiter, true, waitMs + 5 * TimeInMs.Second);
+  try {
+    return await waitForRuling({
+      workspace,
+      session,
+      offerId,
+      expiresAt,
+      waitUntil,
+      signal,
+    });
+  } finally {
+    await cacheManager.delete(waiter);
+  }
+}
+
+async function waitForRuling(params: {
+  workspace: AgentWorkspace;
+  session: OpenAppaSession;
+  offerId: string;
+  expiresAt: number;
+  waitUntil: number;
+  signal?: AbortSignal;
+}): Promise<"decided" | "pending"> {
+  const { workspace, session, offerId, expiresAt, waitUntil, signal } = params;
   while (!signal?.aborted) {
     if (await peekHitlDecision({ session, offerId })) {
       await settleAttention(workspace);
@@ -121,12 +149,14 @@ export async function decideRuntimeHitlReview(params: {
   offerId: string;
   digest: string;
   decision: "approve" | "deny";
-}): Promise<"recorded" | "not_pending"> {
+}): Promise<
+  { status: "recorded"; awaited: boolean } | { status: "not_pending" }
+> {
   const { workspace, offerId } = params;
   const entry = (await publishedReviews(workspace)).find(
     (each) => each.offerId === offerId,
   );
-  if (!entry || !(await pendingReview(entry))) return "not_pending";
+  if (!entry || !(await pendingReview(entry))) return { status: "not_pending" };
   const recorded = await recordHitlRuling({
     session: entry.session,
     offerId,
@@ -134,9 +164,12 @@ export async function decideRuntimeHitlReview(params: {
     answeredBy: "person",
     digest: params.digest,
   });
-  if (!recorded) return "not_pending";
+  if (!recorded) return { status: "not_pending" };
   await settleAttention(workspace);
-  return "recorded";
+  return {
+    status: "recorded",
+    awaited: Boolean(await cacheManager.get(waiterKey(workspace, offerId))),
+  };
 }
 
 async function publishReview(params: {
@@ -209,6 +242,13 @@ async function showAttention(
       "Could not update the attention state of a run with a pending review",
     );
   }
+}
+
+function waiterKey(
+  workspace: Pick<AgentWorkspace, "id" | "organizationId">,
+  offerId: string,
+): AllowedCacheKey {
+  return `${indexKey(workspace)}-${createHash("sha256").update(offerId).digest("base64url")}`;
 }
 
 function indexKey(

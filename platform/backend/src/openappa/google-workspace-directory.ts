@@ -6,6 +6,7 @@ import { z } from "zod";
 import { LRUCacheManager } from "@/in-memory-lru-cache";
 import { resolveCredentialValue } from "@/services/credentials";
 import type { BatteryInstall } from "@/types/openappa-batteries";
+import { mapWithConcurrency } from "@/utils/concurrency";
 import { WORKSPACE_BATTERY, WORKSPACE_DIRECTORY } from "./battery-target";
 
 /** The delegated account can read Directory only. Drive always uses the member's grant. */
@@ -39,49 +40,59 @@ export async function verifyDriveAccount(params: {
   };
 }
 
-/** Who belongs to the Workspace. An address the Directory does not know does not. */
+/**
+ * Who belongs to the Workspace. An address the Directory does not know does
+ * not. Guardrails waits only seconds for a check, so one check asks about each
+ * address once.
+ */
 export async function workspaceDirectory(install: BatteryInstall) {
   const { customerId, token } = await directory(install);
+  const userOf = once(async (email) => {
+    const user = await lookupUser(token, email).catch(outsider);
+    return user?.customerId === customerId ? user : null;
+  });
   /** The primary address of an active user, whichever of their addresses is given. */
   const activeUser = async (email: string) => {
-    const user = await lookupUser(token, email).catch(outsider);
-    return user &&
-      user.customerId === customerId &&
-      !user.suspended &&
-      !user.archived
-      ? user.primaryEmail
-      : null;
+    const user = await userOf(email.toLowerCase());
+    return user && !user.suspended && !user.archived ? user.primaryEmail : null;
   };
-  let everyone: Promise<string[]> | undefined;
+  let roster: Promise<string[]> | undefined;
+  const everyone = () => (roster ??= activeUsers(token, customerId));
+  let grouped = 0;
   return {
     activeUser,
-    everyone: () => (everyone ??= activeUsers(token, customerId)),
+    everyone,
+    /** True for an account of the Workspace, also after its user left. */
+    isAccount: async (email: string) => !!(await userOf(email.toLowerCase())),
     /** Null for a group with outside members, or one the Directory will not list. */
-    async activeMembers(group: string): Promise<string[] | null> {
+    activeMembers: once(async (group): Promise<string[] | null> => {
+      const addresses = await groupAddresses(token, group).catch(outsider);
+      if (!addresses) return null;
+      grouped += addresses.size;
+      const listed = new Set(grouped > MOST_LOOKUPS ? await everyone() : []);
+      let outside = false;
       const members = new Set<string>();
-      // Set iteration visits newly added groups once, even for a cycle.
-      const groups = new Set([group]);
-      try {
-        for (const address of groups) {
-          const path = `groups/${encodeURIComponent(address)}/members`;
-          for await (const page of pages(token, path, { maxResults: "200" })) {
-            for (const member of AnyMembers.parse(page).members ?? []) {
-              if (member.type === "GROUP" && member.email)
-                groups.add(member.email);
-              else if (member.type !== "USER" || !member.email) return null;
-              else if (member.status !== "SUSPENDED") {
-                const user = await activeUser(member.email);
-                if (!user) return null;
-                members.add(user);
-              }
-            }
-          }
-        }
-      } catch (error) {
-        return outsider(error);
+      for (const user of await allOf([...addresses], async (address) => {
+        if (outside || listed.has(address)) return address;
+        const active = await activeUser(address);
+        outside ||= !active;
+        return active;
+      })) {
+        if (!user) return null;
+        members.add(user);
       }
       return [...members];
-    },
+    }),
+  };
+}
+
+/** One answer for each key, also while it is in flight. */
+export function once<Value>(look: (key: string) => Promise<Value>) {
+  const known = new Map<string, Promise<Value>>();
+  return (key: string) => {
+    const value = known.get(key) ?? look(key);
+    known.set(key, value);
+    return value;
   };
 }
 
@@ -129,6 +140,10 @@ export async function workspaceAudience(
 
 const ROOT = "https://admin.googleapis.com/admin/directory/v1";
 const TIMEOUT_MS = 4000;
+/** Requests in flight for the members of one group. */
+const LOOKUPS = 20;
+/** For more people than this, one list of the Workspace costs less. */
+const MOST_LOOKUPS = 100;
 const MEMBER_PREFIX = `${WORKSPACE_BATTERY}:`;
 const FILE_PREFIX = "file/";
 const AudienceRequest = z.object({
@@ -257,6 +272,46 @@ async function activeUsers(token: string, customerId: string) {
   return [...members];
 }
 
+/** The users in a group and the groups inside it, or null where a member is neither. */
+async function groupAddresses(token: string, group: string) {
+  const users = new Set<string>();
+  // A group is listed once, even for a cycle.
+  const groups = new Set([group]);
+  let next = [group];
+  while (next.length) {
+    const lists = await allOf(next, async (address) => {
+      const members = [];
+      const path = `groups/${encodeURIComponent(address)}/members`;
+      for await (const page of pages(token, path, { maxResults: "200" }))
+        members.push(...(AnyMembers.parse(page).members ?? []));
+      return members;
+    });
+    next = [];
+    for (const { type, email, status } of lists.flat()) {
+      if (!email || (type !== "GROUP" && type !== "USER")) return null;
+      if (type === "USER") {
+        if (status !== "SUSPENDED") users.add(email);
+      } else if (!groups.has(email)) {
+        groups.add(email);
+        next.push(email);
+      }
+    }
+  }
+  return users;
+}
+
+/** Looks all of them up, a few at a time. One failure fails them all. */
+async function allOf<Value>(
+  keys: string[],
+  look: (key: string) => Promise<Value>,
+) {
+  const results = await mapWithConcurrency(keys, LOOKUPS, look);
+  return results.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
 async function lookupUser(token: string, email: string) {
   const url = `${ROOT}/users/${encodeURIComponent(email)}?fields=id,primaryEmail,customerId,suspended,archived`;
   const body = await getGoogleJson(url, token, { missingUser: true });
@@ -282,19 +337,23 @@ async function* pages(
   }
 }
 
-export class GoogleStatusError extends Error {
+class GoogleStatusError extends Error {
   constructor(readonly status: number) {
     super(`Google returned ${status}`);
   }
 }
 
-/** The Directory answers 403 or 404 for an address outside the Workspace. */
-function outsider(error: unknown) {
-  if (
+/** True where Google says that the caller cannot see what it asked for. */
+export function isClosed(error: unknown) {
+  return (
     error instanceof GoogleStatusError &&
     (error.status === 403 || error.status === 404)
-  )
-    return null;
+  );
+}
+
+/** The Directory answers 403 or 404 for an address outside the Workspace. */
+function outsider(error: unknown) {
+  if (isClosed(error)) return null;
   throw error;
 }
 
@@ -309,6 +368,20 @@ export async function getGoogleJson(
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (response.status === 404 && options?.missingUser) return undefined;
-  if (!response.ok) throw new GoogleStatusError(response.status);
+  if (!response.ok) throw new GoogleStatusError(await statusOf(response));
   return response.json();
 }
+
+/** Google also answers 403 for a used-up quota, which says nothing about access. */
+async function statusOf(response: Response) {
+  if (response.status !== 403) return response.status;
+  const refusal = Refusal.safeParse(await response.json().catch(() => null));
+  const reasons = refusal.data?.error.errors ?? [];
+  return reasons.some(({ reason }) => /(quota|limit)Exceeded$/i.test(reason))
+    ? 429
+    : 403;
+}
+
+const Refusal = z.object({
+  error: z.object({ errors: z.array(z.object({ reason: z.string() })) }),
+});

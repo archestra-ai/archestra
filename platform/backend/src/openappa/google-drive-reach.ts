@@ -13,8 +13,9 @@ import {
 } from "./google-drive-labels";
 import { type NameLookup, nameLookup } from "./google-drive-lookup";
 import {
-  GoogleStatusError,
   getGoogleJson,
+  isClosed,
+  once,
   workspaceDirectory,
 } from "./google-workspace-directory";
 
@@ -382,11 +383,7 @@ async function openDrive({
     try {
       return await getGoogleJson(`${DRIVE_API}/${path}?${search}`, accessToken);
     } catch (error) {
-      if (
-        error instanceof GoogleStatusError &&
-        (error.status === 403 || error.status === 404)
-      )
-        return undefined;
+      if (isClosed(error)) return undefined;
       throw error;
     }
   };
@@ -456,7 +453,7 @@ async function openDrive({
         async ({ emailAddress: address }) =>
           !!address &&
           !address.toLowerCase().endsWith(`@${domain}`) &&
-          !(await directory.activeUser(address)),
+          !(await directory.isAccount(address)),
       ),
     );
     return outside.length > 0 && outside.every(Boolean);
@@ -542,14 +539,14 @@ async function openDrive({
       fileId: string,
       seen: { comments?: boolean; suggestions?: boolean },
     ): Promise<Audience> {
-      const [file, listed, level] = await Promise.all([
+      const [file, level] = await Promise.all([
         fileOf(fileId),
-        permissionsOf(fileId),
         this.contentReaders(fileId, seen),
       ]);
-      const some =
-        file && listed?.some(({ role }) => unseenBy(file, seen).includes(role));
-      return some ? level : ((await this.namedReaders(fileId)) ?? level);
+      // The list by name also counts viewers who are added later, and they do
+      // not see all that this read returns.
+      if (!file || unseenBy(file, seen).length) return level;
+      return (await this.namedReaders(fileId)) ?? level;
     },
     /** The narrowest level that holds everyone who can read it. */
     async readers(fileId: string, { beyondView = false } = {}): Promise<Level> {
@@ -649,16 +646,6 @@ function unseenBy(
   return comments || (suggestions && file.mimeType === DOCUMENT)
     ? ["reader"]
     : [];
-}
-
-/** One lookup for each file, also while it is in flight. */
-function once<Value>(look: (fileId: string) => Promise<Value>) {
-  const known = new Map<string, Promise<Value>>();
-  return (fileId: string) => {
-    const value = known.get(fileId) ?? look(fileId);
-    known.set(fileId, value);
-    return value;
-  };
 }
 
 function widest(levels: Level[]) {

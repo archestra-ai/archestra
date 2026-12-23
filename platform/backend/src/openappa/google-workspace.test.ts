@@ -123,6 +123,14 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
   let revoked = false;
   let suspended = false;
   let staffed = true;
+  let hired = false;
+  // The Directory's answer once the organization has used up its quota.
+  let limited = false;
+  // Google can save a new file and still answer with an error.
+  let failing = false;
+  const crew = Array.from({ length: 40 }, (_, at) => `crew-${at}@corp.example`);
+  const crowd = Array.from({ length: 150 }, (_, at) => `c${at}@corp.example`);
+  const lookups: string[] = [];
   let permission = "alice-permission";
   const subjects: unknown[] = [];
   const created: unknown[] = [];
@@ -160,6 +168,14 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     ],
     outside: [reader(alice.email), reader("guest@outside.example")],
     partner: [reader(alice.email), reader("guest@outside.example")],
+    // Nobody can only view this one, yet.
+    editors: [reader(alice.email, "writer"), reader(bob.email, "writer")],
+    crew: [
+      { type: "group", role: "reader", emailAddress: "crew@corp.example" },
+    ],
+    crowd: [
+      { type: "group", role: "reader", emailAddress: "crowd@corp.example" },
+    ],
     "other-company": [
       { type: "domain", role: "reader", domain: "outside.example" },
     ],
@@ -190,9 +206,13 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     merger: ["Restricted", "Secret"],
     unlabelled: null,
     supplier: null,
+    leaver: null,
   };
   for (const file of Object.keys(labels)) sharing[file] = [domain()];
-  const owners: Record<string, string> = { supplier: "x@outside.example" };
+  const owners: Record<string, string> = {
+    supplier: "x@outside.example",
+    leaver: "leaver@sub.example",
+  };
   server.use(
     http.get(`${issuer}/.well-known/oauth-authorization-server`, () =>
       HttpResponse.json({
@@ -246,6 +266,13 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
               nextPageToken: "next",
               users: [
                 { ...active, id: "1", primaryEmail: alice.email },
+                ...(hired
+                  ? crowd.map((primaryEmail) => ({
+                      ...active,
+                      id: primaryEmail,
+                      primaryEmail,
+                    }))
+                  : []),
                 {
                   ...active,
                   id: "3",
@@ -259,8 +286,22 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     http.get(`${directory}/users/:address`, ({ params, request }) => {
       if (request.headers.get("authorization") !== "Bearer directory")
         return new HttpResponse(null, { status: 403 });
+      if (limited && params.address !== alice.email)
+        return HttpResponse.json(
+          { error: { code: 403, errors: [{ reason: "quotaExceeded" }] } },
+          { status: 403 },
+        );
+      // This colleague left. The company's second domain is still the company.
+      if (params.address === "leaver@sub.example")
+        return HttpResponse.json({
+          primaryEmail: params.address,
+          customerId: "C123",
+          id: "leaver",
+          suspended: true,
+        });
       if (!String(params.address).endsWith("@corp.example"))
         return new HttpResponse(null, { status: 403 });
+      lookups.push(String(params.address));
       const email =
         params.address === "alias@corp.example" ? alice.email : params.address;
       return HttpResponse.json({
@@ -273,8 +314,11 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     http.get(`${directory}/groups/:address/members`, ({ params }) =>
       HttpResponse.json({
         kind: "admin#directory#members",
-        members:
-          params.address === "staff@corp.example"
+        members: /^crew|^crowd/.test(String(params.address))
+          ? (params.address === "crew@corp.example" ? crew : crowd).map(
+              (email) => ({ type: "USER", email }),
+            )
+          : params.address === "staff@corp.example"
             ? [
                 { type: "USER", email: alice.email },
                 { type: "USER", email: bob.email },
@@ -374,6 +418,11 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
           privately: searchParams.get("ignoreDefaultVisibility"),
           body: await request.text(),
         });
+        if (failing)
+          return HttpResponse.json(
+            { error: { code: 503, message: "Backend Error" } },
+            { status: 503 },
+          );
         return HttpResponse.json({
           id: "new",
           webViewLink: "https://drive.example/new",
@@ -619,10 +668,11 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         "copy_file",
         "update_file",
         "upload_file_revision",
+        "download_file_content",
         "search_files",
       ].includes(t.rawName ?? ""),
     );
-    if (!read || !write || checked.length !== 5)
+    if (!read || !write || checked.length !== 6)
       throw new Error("Incomplete Drive catalog");
     for (const tool of [read, write, ...checked])
       await AgentToolModel.create(agent.id, tool.id);
@@ -846,6 +896,36 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       expect(
         (await reading(tool, { fileId: "coworker", ...args })).delta,
       ).toEqual({ audience: ["self"] });
+    // A viewer who is added later can open the file, but not these parts of it.
+    for (const [tool, args, audience] of [
+      ["read_file_content", {}, [file("editors")]],
+      ["read_file_content", { includeComments: true }, ["self"]],
+      ["download_file_content", { exportMimeType: "text/markdown" }, ["self"]],
+    ] as const)
+      expect(
+        (await reading(tool, { fileId: "editors", ...args })).delta,
+      ).toEqual({ audience });
+    // Guardrails waits a few seconds for an answer, so a check asks the
+    // Directory once about each person, and lists the company for a big group.
+    for (const [fileId, members, most] of [
+      ["crew", crew, crew.length],
+      ["crowd", crowd, 1],
+    ] as const) {
+      hired = fileId === "crowd";
+      const before = lookups.length;
+      expect(
+        (await reading("read_file_content", { fileId })).delta,
+        fileId,
+      ).toEqual({ audience: [file(fileId)] });
+      const asked = lookups
+        .slice(before)
+        .filter((address) => address !== alice.email);
+      expect(asked.length, fileId).toBeLessThanOrEqual(most);
+      expect(await people(fileId, alice.email)).toEqual(
+        [alice.email, ...members].sort(),
+      );
+    }
+    hired = false;
     // A search that only looks up a name shows nothing that Drive holds.
     const named = {
       query: "title = 'Partner update'",
@@ -894,6 +974,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       // Alice's own company could have put any label on this one.
       ["unlabelled", ["self"], ["blocked"]],
       ["supplier", ["self"], []],
+      ["leaver", ["self"], ["blocked"]],
       ["outside", [file("outside")], []],
     ] as const)
       expect(
@@ -904,6 +985,12 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         requires: { history: [], attention },
         emits: [],
       });
+    // A Directory that refuses to answer does not make anyone an outsider.
+    limited = true;
+    await expect(
+      reading("read_file_content", { fileId: "supplier" }, rules),
+    ).rejects.toThrow("could not verify");
+    limited = false;
     // A label follows its file into every tool that names it.
     expect(
       (await reading("get_file_metadata", { fileId: "merger" }, rules)).requires
@@ -1085,6 +1172,13 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     expect(created[0]).toMatchObject({
       body: expect.stringContaining(Buffer.from("héllo").toString("base64")),
     });
+    // After Google's own error nobody knows whether the file exists.
+    failing = true;
+    const lost = await released("copy_file", { fileId: "link", title: "Copy" });
+    expect(lost.isError).toBe(true);
+    expect(textOf(lost)).toContain("it may exist");
+    failing = false;
+    created.pop();
     const rename = { fileId: "mine", title: "New" };
     await readers("update_file", rename);
     expect(await released("update_file", rename)).toMatchObject({
@@ -1128,6 +1222,11 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     expect(textOf(outdated)).toContain(
       "Nothing was written. This Google Drive file changed after",
     );
+    // An older version does not show the session what the guest changed.
+    const old = { fileId: "partner", revisionId: "saved-v1" };
+    await reading("download_file_content", old);
+    await released("download_file_content", old);
+    expect((await save()).isError).toBe(true);
     await readPartner();
     expect((await save()).isError).toBe(false);
     // Drive MCP asks the member first, who can take minutes to answer.
@@ -1351,6 +1450,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       "read_file_content(partner): Bearer alice-refreshed",
       "upload_file_revision(partner): Bearer alice-refreshed",
       "upload_file_revision(partner): Bearer alice-refreshed",
+      "download_file_content(partner): Bearer alice-refreshed",
       "read_file_content(partner): Bearer alice-refreshed",
       "upload_file_revision(partner): Bearer alice-refreshed",
       "read_file_content(partner): Bearer alice-refreshed",

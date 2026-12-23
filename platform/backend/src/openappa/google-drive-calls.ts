@@ -9,7 +9,7 @@ import {
   driveCacheKey,
   type DriveRequest,
 } from "./google-drive-reach";
-import { GoogleStatusError, getGoogleJson } from "./google-workspace-directory";
+import { getGoogleJson, isClosed } from "./google-workspace-directory";
 
 // === Calls the host makes through the Drive API, in place of Drive MCP ===
 
@@ -40,10 +40,15 @@ type SessionRequest = Omit<DriveRequest, "labels"> & { sessionId: string };
  */
 export async function noteVersionRead(request: SessionRequest) {
   if (!CONTENT_READS.has(request.tool)) return;
+  const { revisionId } = Read.parse(request.args);
+  if (revisionId) {
+    // An older version does not show what changed since the last read.
+    if (!(await seenVersion(request))) await noteVersion(request, revisionId);
+    return;
+  }
   const version = await latestVersion(request).catch((error) => {
     // Drive MCP says better what is wrong with a file that the member cannot open.
-    if (error instanceof GoogleStatusError && error.status < 500)
-      return undefined;
+    if (isClosed(error)) return undefined;
     throw error;
   });
   await noteVersion(request, version);
@@ -55,9 +60,7 @@ export async function noteVersionRead(request: SessionRequest) {
  */
 export async function requireVersionSeen(request: SessionRequest) {
   if (request.tool !== NEW_TEXT) return;
-  const seen = await cacheManager.get<string>(versionKey(request), {
-    throwOnError: true,
-  });
+  const seen = await seenVersion(request);
   if (seen && seen !== (await latestVersion(request)))
     throw new ApiError(
       409,
@@ -112,6 +115,9 @@ export async function createPrivately(
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const body: unknown = await response.json();
+    // After its own error, Google can have saved the file.
+    if (response.status >= 500 || response.status === 408)
+      throw new Error(`Drive answered ${response.status}`);
     if (!response.ok) {
       const refusal = Refusal.safeParse(body);
       return failure(
@@ -209,7 +215,10 @@ const Matches = z.object({
   incompleteSearch: z.boolean().optional(),
 });
 const READ_TIMEOUT_MS = 30_000;
-const Read = z.object({ fileId: z.string().min(1) });
+const Read = z.object({
+  fileId: z.string().min(1),
+  revisionId: z.string().optional(),
+});
 const Named = z.object({
   name: z.string(),
   webViewLink: z.string().optional(),
@@ -256,6 +265,10 @@ async function latestVersion({ args, accessToken }: SessionRequest) {
     accessToken,
   );
   return Version.parse(file).headRevisionId;
+}
+
+function seenVersion(request: SessionRequest) {
+  return cacheManager.get<string>(versionKey(request), { throwOnError: true });
 }
 
 async function noteVersion(

@@ -11,8 +11,9 @@ use crate::{
         RulingInput, validate,
     },
     operations::{
-        OperationState, UNRELEASED_CALL_CODE, UnreleasedCall, canonical_tool, encrypted_receipts,
-        read_operation_state, routing_owner, spelled_tool, validate_trajectory,
+        BLOCKED_CALL, CallPresentation, OperationState, UNRELEASED_CALL_CODE, UnreleasedCall,
+        canonical_tool, encrypted_receipts, read_operation_state, routing_owner, spelled_tool,
+        validate_trajectory,
     },
     retained_refusal, run, sealed,
     session::session_actor,
@@ -24,7 +25,7 @@ use appa_eventlog::{
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
-use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision};
+use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision, WireReview};
 use futures_util::FutureExt;
 use napi_derive::napi;
 use serde::Serialize;
@@ -225,14 +226,14 @@ pub async fn load_offer_review(
             // carries; it is not sized for unbounded per-decision reviews.
             // The reviewed call is the one this receipt admitted or blocked:
             // its host context, or the semantic input of a receipt that
-            // predates context.
+            // predates context. A remedy's receipt names the call in its answer.
             let row = client.query_opt(
                 &format!(
                     "SELECT entry->>'text' AS text, \
                      (entry->'scope')::text AS scope, \
                      entry->>'hint' AS hint, \
-                     COALESCE(o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
-                     COALESCE(o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
+                     COALESCE(o.decision->'{BLOCKED_CALL}'->>'tool', o.input->'context'->>'tool', o.input->'semantic'->>'tool') AS tool, \
+                     COALESCE(o.decision->'{BLOCKED_CALL}'->'arguments', o.input->'context'->'arguments', o.input->'semantic'->'arguments')::text AS arguments \
                      FROM openappa_operations o \
                      CROSS JOIN LATERAL jsonb_array_elements(o.decision->'review') AS entry \
                      WHERE o.organization_id=$1 AND o.session_id=$2 AND o.status='complete' \
@@ -450,8 +451,9 @@ fn review_in(
             .as_array()?
             .iter()
             .find(|entry| entry["offer_id"].as_str() == Some(offer_id))?;
-        let source = input
-            .get("context")
+        let source = decision
+            .get(BLOCKED_CALL)
+            .or_else(|| input.get("context"))
             .or_else(|| input.get("semantic"))
             .unwrap_or(&input);
         Some(OfferReviewOutput {
@@ -650,6 +652,39 @@ pub(crate) fn with_presentation_offers(
     Ok(response)
 }
 
+/// Records on a remedy's answer what the call is offered next: the offers, the reviews that a
+/// person can be asked, and the call itself. The next remedy finds its review here, as the first
+/// one finds it on the block of the call.
+pub(crate) fn with_next_offers(
+    response: Value,
+    presentation: &RemedyPresentation,
+    blocked: &CallPresentation,
+) -> napi::Result<Value> {
+    let mut response = with_presentation_offers(response, Some(presentation))?;
+    if presentation.offers.is_empty() {
+        return Ok(response);
+    }
+    let object = response
+        .as_object_mut()
+        .ok_or_else(|| invariant("decision is not an object"))?;
+    let reviews: Vec<WireReview> = presentation
+        .review
+        .iter()
+        .map(|review| WireReview {
+            offer_id: review.offer.clone(),
+            text: review.text.clone(),
+            authority: review.authority.clone(),
+            hint: review.hint.clone(),
+            scope: review.scope.clone(),
+        })
+        .collect();
+    if !reviews.is_empty() {
+        object.insert("review".to_owned(), json!(reviews));
+    }
+    object.insert(BLOCKED_CALL.to_owned(), blocked.context());
+    Ok(response)
+}
+
 fn presentation_offer_ids(presentation: Option<&RemedyPresentation>) -> Vec<OfferId> {
     presentation
         .map(|presentation| {
@@ -689,7 +724,9 @@ pub(crate) fn render_remedy_outcome(
             OutputSource::Runtime,
             None,
             false,
-            render_human_denial(&presentation, act).unwrap_or(presentation.feedback),
+            render_human_denial(&presentation, act)
+                .or_else(|| render_check_denial(&presentation, act))
+                .unwrap_or(presentation.feedback),
         ),
         // The offer stands and the feedback tells the model what to do next:
         // an answer for it, not a runtime failure that ends the turn. It is an
@@ -778,6 +815,22 @@ fn render_human_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Op
         text.push_str(block);
     }
     Some(text)
+}
+
+/// Renders the denial of an authority that is no person, such as a battery's script, while the
+/// policy still offers the call another plan. A script answers for the calls it knows and leaves
+/// the rest to the next authority, and a model reads its denial as final unless told so.
+fn render_check_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Option<String> {
+    let another = act.ruling.is_none()
+        && !presentation.offers.is_empty()
+        && denied_block(&presentation.feedback) != presentation.feedback;
+    another.then(|| {
+        format!(
+            "{}\n\nAn automatic check gave this answer, not a person. The policy still offers the plans above. \
+             Apply one that fits now: when it needs a person's approval, that call asks for it itself.",
+            presentation.feedback
+        )
+    })
 }
 
 /// The call's block in a denial's feedback, past the line the runtime leads it with to name
@@ -1721,6 +1774,23 @@ mod remedy_tests {
     }
 
     #[test]
+    fn a_scripts_denial_sends_the_model_to_the_plan_that_is_left() {
+        let denied =
+            format!("[appa] authority desk.refund-limit denied this plan.\n{DENIED_BLOCK}");
+        let remaining =
+            format!("{denied}\n\nContinue:\n  - execute_remedy_plan(offer_id: \"{OTHER}\")");
+        let response = render(declined(&remaining, &[OTHER]), &owner(None), None);
+        let denial = text(&response);
+        assert!(denial.starts_with(&remaining), "{denial}");
+        assert!(denial.contains("not a person"), "{denial}");
+
+        let last = render(declined(&denied, &[]), &owner(None), None);
+        assert_eq!(text(&last), denied);
+        let unanswered = render(declined(DENIED_BLOCK, &[OTHER]), &owner(None), None);
+        assert_eq!(text(&unanswered), DENIED_BLOCK);
+    }
+
+    #[test]
     fn a_human_denial_names_the_canonical_tool_without_a_client_spelling() {
         let response = render(
             declined(DENIED_BLOCK, &[]),
@@ -1826,8 +1896,54 @@ mod stored_approved_output_tests {
 
 #[cfg(test)]
 mod review_tests {
-    use super::review_in;
+    use super::{review_in, with_next_offers};
+    use crate::operations::presentation_in;
+    use appa_runtime::api::{OfferedRemedy, RemedyPresentation};
+    use appa_runtime_api::Review;
     use serde_json::json;
+
+    /// A script refused the first offer, and the policy offers a person next. The remedy that
+    /// asks that person finds the review, and the call it is about, on the refused one's answer.
+    #[test]
+    fn a_review_offered_after_a_refusal_names_the_blocked_call() {
+        let call = json!({ "tool": "mcp/desk/refund", "spelling": "desk__refund",
+            "dispatch": "run_tool", "arguments": { "amount": 500 } });
+        let block = (
+            json!({ "context": call }),
+            json!({ "offers": [{ "offer_id": "script" }] }),
+        );
+        let blocked = presentation_in([block.clone()], "script").unwrap();
+        let presentation = RemedyPresentation {
+            feedback: String::new(),
+            outcomes: None,
+            offers: vec![OfferedRemedy {
+                id: "person".to_owned(),
+                input_sanitizer: None,
+                returns: None,
+            }],
+            review: vec![Review {
+                offer: "person".to_owned(),
+                text: "approve?".to_owned(),
+                authority: Some("human-approval".to_owned()),
+                hint: Some("Check the order.".to_owned()),
+                scope: Some(Vec::new()),
+            }],
+            display: Vec::new(),
+        };
+        let refused = (
+            json!({ "event": "remedy", "arguments": { "offer_id": "script" } }),
+            with_next_offers(json!({}), &presentation, &blocked).unwrap(),
+        );
+
+        let review = review_in([refused.clone(), block.clone()], "person", "s").unwrap();
+        assert_eq!(review.tool.as_deref(), Some("mcp/desk/refund"));
+        assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
+        assert_eq!(review.hint.as_deref(), Some("Check the order."));
+        assert_eq!(review.scope.as_deref(), Some("[]"));
+        // The retry after the approval still uses the client's own names for the call.
+        let next = presentation_in([refused, block], "person").unwrap();
+        assert_eq!(next.context(), call);
+    }
 
     #[test]
     fn a_review_stored_before_typed_scope_leaves_it_unknown() {

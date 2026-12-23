@@ -1553,9 +1553,9 @@ describe("GeminiStreamAdapter", () => {
   });
 
   describe("formatEndSSE", () => {
-    test("returns correct end marker", () => {
+    test("adds no event that Gemini itself does not send", () => {
       const adapter = geminiAdapterFactory.createStreamAdapter();
-      expect(adapter.formatEndSSE()).toBe("data: [DONE]\n\n");
+      expect(adapter.formatEndSSE()).toBe("");
     });
   });
 

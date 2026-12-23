@@ -1002,8 +1002,12 @@ class GeminiStreamAdapter implements LLMStreamAdapter<
     return [`data: ${JSON.stringify(chunk)}\n\n`];
   }
 
+  /**
+   * Nothing: Gemini's stream ends with the connection. OpenAI's `[DONE]` is
+   * not JSON, and a client that parses each event fails on it (Antigravity).
+   */
   formatEndSSE(): string {
-    return "data: [DONE]\n\n";
+    return "";
   }
 
   toProviderResponse(): GeminiResponse {

@@ -730,7 +730,9 @@ for (const provider of [
           ? "message_stop"
           : provider === "responses"
             ? "response.completed"
-            : "[DONE]",
+            : provider === "gemini"
+              ? '"finishReason":"STOP"'
+              : "[DONE]",
       );
       controller.abort();
       expect(completed).toBe(true);

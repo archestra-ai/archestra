@@ -214,7 +214,7 @@ export const ConfigResponseSchema = z.strictObject({
     }),
     /** Internal UI feedback overlay; on only where its Slack channel is set. */
     devFeedbackEnabled: z.boolean(),
-    /** Enterprise webhook triggers: the flag is on and the license active. */
+    /** Enterprise webhook triggers: the license is active. */
     webhookTriggersEnabled: z.boolean(),
   }),
   providerBaseUrls: z.record(SupportedProvidersSchema, z.string().nullable()),

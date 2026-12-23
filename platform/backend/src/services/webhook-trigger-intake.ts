@@ -124,7 +124,6 @@ async function receive(
     agentId: trigger.agentId,
     message: buildWebhookMessage({
       instructions: trigger.instructions,
-      scheme: trigger.signatureScheme,
       reference: extracted.reference,
     }),
   });

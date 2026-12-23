@@ -1,38 +1,40 @@
 ---
 title: Webhook Triggers
-description: Run an agent when Sentry, PostHog, Grafana, or GitHub sends a signed event
+description: Run an agent when another app sends a signed event
 order: 2
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-When a new error lands in Sentry, or a Grafana alert fires, you often want an agent to look at it right away. The usual way to wire that up is to give the tool an API token and point it at the agent. But Sentry, PostHog, and Grafana can't send a bearer token of your choosing. What they can do is sign each request with a secret you share with them. Without a place that checks that signature, teams end up running a small relay of their own just to verify requests and pass them on.
+When an error tracker records a new issue, or a monitoring alert fires, you often want an agent to look at it right away. The usual way to wire that up is to give the tool an API token and point it at the agent. But most apps that send webhooks can't send a bearer token of your choosing. What they can do is sign each request with a secret you share with them. Without a place that checks that signature, teams end up running a small relay of their own just to verify requests and pass them on.
 
 A webhook trigger is that place, built in. It gives an agent a URL. The sender signs each event with a secret only it and Archestra know. Archestra checks the signature, copies the few values you name out of the payload, and starts a run of the agent with your instructions. Nothing unsigned gets through, and the agent never sees the whole payload.
 
-Webhook triggers are an Enterprise feature. Turn them on with [`ARCHESTRA_WEBHOOK_TRIGGERS_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_WEBHOOK_TRIGGERS_ENABLED).
+Webhook triggers are an Enterprise feature.
 
-## Supported Senders
+## Signature Formats
 
-| Sender | Signature it checks | Retries recognized by |
+Pick the format the sending app uses. Its webhook settings or docs name the header it signs with.
+
+| Signature format | What is signed | Retries recognized by |
 | --- | --- | --- |
-| Standard Webhooks (PostHog, Svix, and others) | `webhook-signature` over the id, timestamp, and body | `webhook-id` |
-| Sentry | `Sentry-Hook-Signature` over the body | `Request-ID`, or the same body |
-| Grafana alerting | `X-Grafana-Alerting-Signature` over the timestamp and body | Field values, within the repeat window |
-| GitHub | `X-Hub-Signature-256` over the body | `X-GitHub-Delivery`, or the same body |
+| [Standard Webhooks](https://www.standardwebhooks.com) | `webhook-signature` over the id, timestamp, and body | `webhook-id` |
+| HMAC-SHA256 in `X-Hub-Signature-256` | The body | `X-GitHub-Delivery`, or the same body |
+| HMAC-SHA256 in `Sentry-Hook-Signature` | The body | `Request-ID`, or the same body |
+| HMAC-SHA256 of timestamp and body in `X-Grafana-Alerting-Signature` | The timestamp from `X-Grafana-Alerting-Timestamp`, and the body | Field values, within the repeat window |
 
 A signed timestamp older or newer than five minutes is refused. A request carrying exactly what an earlier delivery signed is a repeat, whatever delivery id it carries, so a copied request cannot start a second run while that delivery is kept.
 
-In Grafana, turn on HMAC signing in the webhook contact point and set its **Timestamp header** to `X-Grafana-Alerting-Timestamp`. Without a signed timestamp, every delivery is refused.
+With the timestamp-and-body format, the sender must send `X-Grafana-Alerting-Timestamp`. Without a signed timestamp, every delivery is refused.
 
 ## Add a Trigger
 
 1. Open the agent and find **Webhook triggers**.
 2. Click **Add webhook trigger**.
-3. Pick the **Sender**, and paste the **Signing secret** it gave you.
+3. Pick the **Signature format**, and paste the **Signing secret** the sending app uses.
 4. Write the **Instructions**: what the agent should do with each event.
-5. Under **Fields**, name the payload values the agent needs, one `name = /json/pointer` per line. For a Sentry issue, `issueId = /data/issue/id`.
+5. Under **Fields**, name the payload values the agent needs, one `name = /json/pointer` per line. For example, `issueId = /data/issue/id`.
 6. Save, then copy the trigger's URL into the sender.
 
 Each run's message is your instructions, followed by the field values as JSON. The values are marked as untrusted data from the sender, since anyone who can create an issue or alert decides what they say.
@@ -43,19 +45,19 @@ To run the trigger as a service account instead of yourself, pick it under **Run
 
 These are under **Advanced**.
 
-- **Filters:** only events where every line matches start a run. `/action = created, unresolved` lets through only those two Sentry actions. Other events get a `200` and are dropped.
+- **Filters:** only events where every line matches start a run. `/action = created, unresolved` lets through only events whose `action` is one of those two. Other events get a `200` and are dropped.
 - **Cooldown:** after a run starts, events of the same group are recorded but start nothing for this many seconds. **Cooldown per field** names the fields that make a group, such as an agent id, so one noisy source doesn't silence the others.
-- **Ignore repeats within:** for senders without a delivery id, such as Grafana, an event whose field values match a recent one is ignored.
+- **Ignore repeats within:** for formats without a delivery id, an event whose field values match a recent one is ignored.
 
 A retry of an event already accepted is answered `200` and starts nothing.
 
 ## Rotate the Secret
 
-Edit the trigger and paste the new secret. To switch the sender over without dropping events, set **Keep the old secret working for** a few minutes. Both secrets verify events until then.
+Edit the trigger and paste the new secret. To switch the sending app over without dropping events, set **Keep the old secret working for** a few minutes. Both secrets verify events until then.
 
 ## See What Arrived
 
-**Recent deliveries** in the trigger's menu lists the last events: their field values, and whether each started a run, was held by the cooldown, or failed. Deliveries are kept for 30 days.
+Each event that starts a run, or fails to start one, is written to the audit log as **Webhook trigger delivered**, with its field values and the run or error. **View in logs** in the trigger's menu opens [Logs](/docs/insights/logs) narrowed to that trigger, with its changes alongside; it needs permission to see the whole audit log. Events dropped by a filter, a cooldown, or as a repeat are not logged.
 
 ## Exposing the URL
 

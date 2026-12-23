@@ -4572,12 +4572,6 @@ const config = {
     // it ngrok assigns an ephemeral domain that rotates on each restart.
     domain: process.env.ARCHESTRA_NGROK_DOMAIN || "",
   },
-  webhookTriggers: {
-    // Enterprise: signed endpoints that start agent runs. Off by default;
-    // ARCHESTRA_WEBHOOK_TRIGGERS_ENABLED=true turns on the management API,
-    // the built-in tools, the UI and the public receiving endpoint.
-    enabled: process.env.ARCHESTRA_WEBHOOK_TRIGGERS_ENABLED === "true",
-  },
   chatops: {
     // Provider-to-server delivery can use a public listener while the UI and
     // browser OAuth callback stay on the frontend origin.

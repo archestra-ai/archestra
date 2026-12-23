@@ -169,7 +169,7 @@ export function WebhookTriggerDialog({
         if (!submitting.current) onOpenChange(next);
       }}
       title={isEditing ? "Edit webhook trigger" : "New webhook trigger"}
-      description="Each signed event the sender posts starts a run of this agent."
+      description="Each signed event posted to its URL starts a run of this agent."
       preventCloseOnEscape={isPending}
       preventCloseOnInteractOutside={isPending}
       size="medium"
@@ -204,13 +204,13 @@ export function WebhookTriggerDialog({
           data-1p-ignore="true"
           value={form.name}
           onChange={(e) => patch({ name: e.target.value })}
-          placeholder="Sentry issues"
+          placeholder="Production errors"
           maxLength={200}
         />
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="webhook-trigger-scheme">Sender</Label>
+        <Label htmlFor="webhook-trigger-scheme">Signature format</Label>
         <Select
           value={form.signatureScheme}
           onValueChange={(value) =>
@@ -240,7 +240,7 @@ export function WebhookTriggerDialog({
           {isEditing && !schemeChanged ? (
             <span>Leave empty to keep the current one.</span>
           ) : schemeChanged ? (
-            <span>A new sender needs its own secret.</span>
+            <span>A new format needs its own secret.</span>
           ) : (
             <span>Without one, the trigger stays disabled.</span>
           )}
@@ -256,7 +256,7 @@ export function WebhookTriggerDialog({
         />
       </div>
 
-      {/* A replaced secret cannot outlive a scheme change: its sender signs the old way. */}
+      {/* A replaced secret cannot outlive a format change: the sender signed the old way. */}
       {isEditing &&
         form.secret.trim() &&
         trigger.hasSecret &&
@@ -369,8 +369,8 @@ export function WebhookTriggerDialog({
             id="webhook-trigger-dedup-description"
             className="text-xs text-muted-foreground"
           >
-            For senders without a delivery id, such as Grafana: an event whose
-            field values match a recent one is ignored.
+            For formats without a delivery id: an event whose field values match
+            a recent one is ignored.
           </p>
           <Input
             id="webhook-trigger-dedup"

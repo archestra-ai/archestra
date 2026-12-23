@@ -12,13 +12,10 @@ const {
   deleteWebhookTrigger,
   enableWebhookTrigger,
   disableWebhookTrigger,
-  getWebhookTriggerDeliveries,
 } = archestraApiSdk;
 
 export type WebhookTrigger =
   archestraApiTypes.GetWebhookTriggersResponses["200"][number];
-export type WebhookTriggerDelivery =
-  archestraApiTypes.GetWebhookTriggerDeliveriesResponses["200"][number];
 export type CreateWebhookTriggerBody =
   archestraApiTypes.CreateWebhookTriggerData["body"];
 export type UpdateWebhookTriggerBody =
@@ -29,8 +26,6 @@ const webhookTriggerKeys = {
   all: ["webhook-triggers"] as const,
   forAgent: (agentId: string) =>
     [...webhookTriggerKeys.all, "agent", agentId] as const,
-  deliveries: (id: string) =>
-    [...webhookTriggerKeys.all, "deliveries", id] as const,
 };
 
 export function useAgentWebhookTriggers(agentId: string | null) {
@@ -40,21 +35,6 @@ export function useAgentWebhookTriggers(agentId: string | null) {
     queryFn: async () => {
       const { data, error } = await getWebhookTriggers({
         query: { agentId: agentId ?? "" },
-      });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
-  });
-}
-
-export function useWebhookTriggerDeliveries(id: string | null) {
-  return useQuery({
-    queryKey: webhookTriggerKeys.deliveries(id ?? ""),
-    enabled: !!id,
-    queryFn: async () => {
-      const { data, error } = await getWebhookTriggerDeliveries({
-        path: { id: id ?? "" },
-        query: { limit: 50 },
       });
       throwOnApiError(error, { toastOnError: false });
       return data ?? [];

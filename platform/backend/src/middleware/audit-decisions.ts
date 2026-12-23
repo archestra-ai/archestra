@@ -1464,7 +1464,7 @@ export const AUDIT_DECISIONS = {
   webhookTriggerDeliveriesTable: {
     audited: false,
     reason:
-      "delivery log written by senders' signed requests and the worker; the trigger's own changes are audited",
+      "delivery log written by senders' signed requests and the worker; the worker audits each delivery that starts a run or fails to (webhookTrigger.delivered)",
   },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 

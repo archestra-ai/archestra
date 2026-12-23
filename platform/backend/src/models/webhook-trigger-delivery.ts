@@ -182,6 +182,8 @@ class WebhookTriggerDeliveryModel {
     | {
         claimed: false;
         status: WebhookTriggerDeliveryStatus | "missing";
+        /** Set when this call marked the delivery uncertain. */
+        uncertain?: WebhookTriggerDelivery;
       }
   > {
     const [claimed] = await db
@@ -196,8 +198,14 @@ class WebhookTriggerDeliveryModel {
       .update(table)
       .set({ status: "uncertain", error: STOPPED_WORKER_ERROR })
       .where(and(eq(table.id, id), staleClaim()))
-      .returning({ id: table.id });
-    if (uncertain) return { claimed: false, status: "uncertain" };
+      .returning();
+    if (uncertain) {
+      return {
+        claimed: false,
+        status: "uncertain",
+        uncertain: uncertain as WebhookTriggerDelivery,
+      };
+    }
     const [row] = await db
       .select({ status: table.status })
       .from(table)
@@ -206,13 +214,13 @@ class WebhookTriggerDeliveryModel {
   }
 
   /** Marks every delivery left dispatching past the lease uncertain. */
-  static async markStaleClaimsUncertain(): Promise<number> {
+  static async markStaleClaimsUncertain(): Promise<WebhookTriggerDelivery[]> {
     const marked = await db
       .update(table)
       .set({ status: "uncertain", error: STOPPED_WORKER_ERROR })
       .where(staleClaim())
-      .returning({ id: table.id });
-    return marked.length;
+      .returning();
+    return marked as WebhookTriggerDelivery[];
   }
 
   /**

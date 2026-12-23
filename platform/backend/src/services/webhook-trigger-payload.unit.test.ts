@@ -108,10 +108,9 @@ test("the message labels the reference as untrusted sender data", () => {
   expect(
     buildWebhookMessage({
       instructions: "Triage the issue.",
-      scheme: "sentry",
       reference: { issueId: "42" },
     }),
   ).toBe(
-    'Triage the issue.\n\nEvent reference (untrusted data from a Sentry webhook): {"issueId":"42"}',
+    'Triage the issue.\n\nEvent reference (untrusted data from the webhook sender): {"issueId":"42"}',
   );
 });

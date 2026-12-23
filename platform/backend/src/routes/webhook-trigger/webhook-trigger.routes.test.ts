@@ -9,7 +9,6 @@ import {
   handleWebhookTriggerDeliveryCleanup,
 } from "@/agents/webhook-trigger-delivery";
 import { auth as betterAuth } from "@/auth/better-auth";
-import config from "@/config";
 import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -57,7 +56,6 @@ describe("webhook trigger routes", () => {
   let agentId: string;
 
   beforeEach(async ({ makeAgent, makeMember, makeOrganization, makeUser }) => {
-    config.webhookTriggers.enabled = true;
     vi.spyOn(enterpriseTier, "isCoreActive").mockReturnValue(true);
     vi.spyOn(betterAuth.api, "getSession").mockImplementation(
       async () => ({ user: { id: user.id } }) as never,
@@ -82,7 +80,6 @@ describe("webhook trigger routes", () => {
   });
 
   afterEach(async () => {
-    config.webhookTriggers.enabled = false;
     vi.restoreAllMocks();
     await app.close();
   });
@@ -129,13 +126,16 @@ describe("webhook trigger routes", () => {
     });
   }
 
-  test("is not found while the flag is off", async () => {
-    config.webhookTriggers.enabled = false;
+  test("without an enterprise license, management is refused and trigger URLs are not found", async () => {
+    const trigger = await createTrigger();
+    vi.mocked(enterpriseTier.isCoreActive).mockReturnValue(false);
     const list = await app.inject({
       method: "GET",
       url: `/api/webhook-triggers?agentId=${agentId}`,
     });
-    expect(list.statusCode).toBe(404);
+    expect(list.statusCode).toBe(403);
+    const response = await deliver(trigger.id, "{}", {});
+    expect(response.statusCode).toBe(404);
   });
 
   test("creating returns the URL and never the secret", async () => {
@@ -350,7 +350,7 @@ describe("webhook trigger routes", () => {
         // Field order is the stored field map's, which Postgres normalizes.
         message:
           "Investigate the failed workflow run.\n\n" +
-          'Event reference (untrusted data from a GitHub webhook): {"run":7,"repo":"acme/app","action":"completed"}',
+          'Event reference (untrusted data from the webhook sender): {"run":7,"repo":"acme/app","action":"completed"}',
       }),
     );
     const [completed] = await WebhookTriggerDeliveryModel.listForTrigger({
@@ -362,6 +362,30 @@ describe("webhook trigger routes", () => {
     // A second attempt never starts it again.
     await handleWebhookTriggerDelivery({ deliveryId });
     expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
+
+    // The run is in the audit log as the trigger's actor; the request itself is not.
+    const audited = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.resourceId, trigger.id));
+    expect(
+      audited.filter((row) => row.action === "webhookTrigger.delivered"),
+    ).toEqual([
+      expect.objectContaining({
+        organizationId,
+        actorId: user.id,
+        actorType: "user",
+        outcome: "success",
+        resourceType: "webhookTrigger",
+        resourceName: "CI failures",
+        after: expect.objectContaining({
+          result: "completed",
+          deliveryId,
+          agentId,
+          fields: { run: 7, repo: "acme/app", action: "completed" },
+        }),
+      }),
+    ]);
   });
 
   test("a claim is left to its worker; past its lease the delivery is uncertain, never re-run", async () => {

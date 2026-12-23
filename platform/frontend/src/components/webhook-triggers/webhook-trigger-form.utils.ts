@@ -9,24 +9,24 @@ export const SIGNATURE_SCHEMES: {
 }[] = [
   {
     value: "standard_webhooks",
-    label: "Standard Webhooks (PostHog, Svix, …)",
-    secretHint: "The whsec_… signing secret the sender shows.",
-  },
-  {
-    value: "sentry",
-    label: "Sentry",
-    secretHint: "The integration's client secret.",
-  },
-  {
-    value: "grafana",
-    label: "Grafana alerting",
-    secretHint:
-      "The HMAC secret set on the contact point. Set its timestamp header to X-Grafana-Alerting-Timestamp.",
+    label: "Standard Webhooks",
+    secretHint: "A whsec_… secret.",
   },
   {
     value: "github",
-    label: "GitHub",
-    secretHint: "The webhook's secret.",
+    label: "HMAC-SHA256 in X-Hub-Signature-256",
+    secretHint: "At least 16 characters.",
+  },
+  {
+    value: "sentry",
+    label: "HMAC-SHA256 in Sentry-Hook-Signature",
+    secretHint: "64 hexadecimal characters.",
+  },
+  {
+    value: "grafana",
+    label: "HMAC-SHA256 of timestamp and body in X-Grafana-Alerting-Signature",
+    secretHint:
+      "At least 16 characters. The sender puts the timestamp in X-Grafana-Alerting-Timestamp.",
   },
 ];
 

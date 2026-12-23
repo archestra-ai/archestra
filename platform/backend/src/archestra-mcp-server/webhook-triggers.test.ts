@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { getArchestraToolFullName } from "@archestra/shared";
 import { vi } from "vitest";
-import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { type ArchestraContext, executeArchestraTool } from ".";
@@ -21,7 +20,6 @@ describe("webhook trigger MCP tools", () => {
   let context: ArchestraContext;
 
   beforeEach(async ({ makeAgent, makeUser, makeOrganization, makeMember }) => {
-    config.webhookTriggers.enabled = true;
     vi.spyOn(enterpriseTier, "isCoreActive").mockReturnValue(true);
     const organizationId = (await makeOrganization()).id;
     const user = await makeUser();
@@ -36,7 +34,6 @@ describe("webhook trigger MCP tools", () => {
   });
 
   afterEach(() => {
-    config.webhookTriggers.enabled = false;
     vi.restoreAllMocks();
   });
 

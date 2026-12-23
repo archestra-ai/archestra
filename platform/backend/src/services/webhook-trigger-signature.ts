@@ -143,7 +143,7 @@ export function validateWebhookSecret(
     case "sentry":
       return /^[0-9a-f]{64}$/i.test(secret)
         ? null
-        : "A Sentry client secret is 64 hexadecimal characters.";
+        : "A Sentry-Hook-Signature secret is 64 hexadecimal characters.";
     case "grafana":
     case "github":
       return secret.length >= 16

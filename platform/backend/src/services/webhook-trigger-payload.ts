@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { createHash } from "node:crypto";
 import type {
-  WebhookSignatureScheme,
   WebhookTriggerFields,
   WebhookTriggerFilters,
   WebhookTriggerReference,
@@ -105,23 +104,15 @@ export function referenceHashOf(reference: WebhookTriggerReference): string {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-const SCHEME_LABELS: Record<WebhookSignatureScheme, string> = {
-  standard_webhooks: "Standard Webhooks",
-  sentry: "Sentry",
-  grafana: "Grafana",
-  github: "GitHub",
-};
-
 /**
  * The run's message: the trigger's instructions, then the field values as
  * data. The values come from the sender, so they are labelled untrusted.
  */
 export function buildWebhookMessage(params: {
   instructions: string;
-  scheme: WebhookSignatureScheme;
   reference: WebhookTriggerReference;
 }): string {
-  return `${params.instructions}\n\nEvent reference (untrusted data from a ${SCHEME_LABELS[params.scheme]} webhook): ${JSON.stringify(params.reference)}`;
+  return `${params.instructions}\n\nEvent reference (untrusted data from the webhook sender): ${JSON.stringify(params.reference)}`;
 }
 
 function isScalar(value: unknown): value is string | number | boolean {

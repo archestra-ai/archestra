@@ -133365,6 +133365,7 @@
                 "webhookTrigger.created",
                 "webhookTrigger.updated",
                 "webhookTrigger.deleted",
+                "webhookTrigger.delivered",
                 "serviceAccount.created",
                 "serviceAccount.updated",
                 "serviceAccount.deleted",
@@ -133727,6 +133728,7 @@
                                   "webhookTrigger.created",
                                   "webhookTrigger.updated",
                                   "webhookTrigger.deleted",
+                                  "webhookTrigger.delivered",
                                   "serviceAccount.created",
                                   "serviceAccount.updated",
                                   "serviceAccount.deleted",
@@ -134740,6 +134742,7 @@
                             "webhookTrigger.created",
                             "webhookTrigger.updated",
                             "webhookTrigger.deleted",
+                            "webhookTrigger.delivered",
                             "serviceAccount.created",
                             "serviceAccount.updated",
                             "serviceAccount.deleted",
@@ -658337,7 +658340,7 @@
                         "additionalProperties": {
                           "type": "string",
                           "maxLength": 256,
-                          "pattern": "^(\\/([^~/]|~[01])*)+$"
+                          "pattern": "^\\/([^~]|~[01])*$"
                         },
                         "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                       },
@@ -658700,7 +658703,7 @@
                     "additionalProperties": {
                       "type": "string",
                       "maxLength": 256,
-                      "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      "pattern": "^\\/([^~]|~[01])*$"
                     },
                     "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                   },
@@ -658835,7 +658838,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "maxLength": 256,
-                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                        "pattern": "^\\/([^~]|~[01])*$"
                       },
                       "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                     },
@@ -659239,7 +659242,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "maxLength": 256,
-                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                        "pattern": "^\\/([^~]|~[01])*$"
                       },
                       "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                     },
@@ -659600,7 +659603,7 @@
                     "additionalProperties": {
                       "type": "string",
                       "maxLength": 256,
-                      "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      "pattern": "^\\/([^~]|~[01])*$"
                     },
                     "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                   },
@@ -659739,7 +659742,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "maxLength": 256,
-                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                        "pattern": "^\\/([^~]|~[01])*$"
                       },
                       "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                     },
@@ -660420,7 +660423,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "maxLength": 256,
-                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                        "pattern": "^\\/([^~]|~[01])*$"
                       },
                       "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                     },
@@ -660824,7 +660827,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "maxLength": 256,
-                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                        "pattern": "^\\/([^~]|~[01])*$"
                       },
                       "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
                     },

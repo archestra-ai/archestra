@@ -8,6 +8,7 @@ import { useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import {
   useAgentWebhookTriggers,
@@ -26,7 +28,6 @@ import {
   useSetWebhookTriggerEnabled,
   type WebhookTrigger,
 } from "@/lib/webhook-trigger.query";
-import { WebhookTriggerDeliveriesDialog } from "./webhook-trigger-deliveries-dialog";
 import { WebhookTriggerDialog } from "./webhook-trigger-dialog";
 import { schemeLabel } from "./webhook-trigger-form.utils";
 
@@ -46,7 +47,6 @@ export function AgentWebhookTriggersSection({
   const triggers = useAgentWebhookTriggers(enabled ? agentId : null);
   // undefined: closed; null: creating; a trigger: editing it.
   const [editing, setEditing] = useState<WebhookTrigger | null | undefined>();
-  const [viewing, setViewing] = useState<WebhookTrigger | null>(null);
   const [deleting, setDeleting] = useState<WebhookTrigger | null>(null);
   const deleteTrigger = useDeleteWebhookTrigger();
   if (!enabled) return null;
@@ -88,8 +88,7 @@ export function AgentWebhookTriggersSection({
           <div className="space-y-2 py-4 text-center">
             <p className="text-sm font-medium">No webhook triggers yet</p>
             <p className="text-xs text-muted-foreground">
-              Run this agent when Sentry, PostHog, Grafana or GitHub sends a
-              signed event.{" "}
+              Run this agent when another app sends a signed event.{" "}
               <ExternalDocsLink
                 href={getDocsUrl(DocsPage.PlatformAgentTriggersWebhookTriggers)}
               >
@@ -115,7 +114,6 @@ export function AgentWebhookTriggersSection({
                 trigger={trigger}
                 canEdit={canEdit}
                 onEdit={() => setEditing(trigger)}
-                onViewDeliveries={() => setViewing(trigger)}
                 onDelete={() => setDeleting(trigger)}
               />
             ))}
@@ -133,12 +131,6 @@ export function AgentWebhookTriggersSection({
           }}
         />
       )}
-      <WebhookTriggerDeliveriesDialog
-        trigger={viewing}
-        onOpenChange={(open) => {
-          if (!open) setViewing(null);
-        }}
-      />
       <DeleteConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
@@ -166,16 +158,17 @@ function WebhookTriggerRow({
   trigger,
   canEdit,
   onEdit,
-  onViewDeliveries,
   onDelete,
 }: {
   trigger: WebhookTrigger;
   canEdit: boolean;
   onEdit: () => void;
-  onViewDeliveries: () => void;
   onDelete: () => void;
 }) {
   const setEnabled = useSetWebhookTriggerEnabled();
+  // Deliveries are audited as the trigger's service account, which only an
+  // audit admin sees in the logs.
+  const { data: canSeeDeliveries } = useHasPermissions({ auditLog: ["admin"] });
   const status = !trigger.hasSecret
     ? "No secret"
     : trigger.enabled
@@ -201,42 +194,56 @@ function WebhookTriggerRow({
           <CopyButton text={trigger.url} />
         </div>
       </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Actions for ${trigger.name}`}
-          >
-            <MoreHorizontal className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onViewDeliveries}>
-            Recent deliveries
-          </DropdownMenuItem>
-          {canEdit && (
-            <>
-              <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!trigger.hasSecret || setEnabled.isPending}
-                onSelect={() =>
-                  setEnabled.mutate({
-                    id: trigger.id,
-                    enabled: !trigger.enabled,
-                  })
-                }
-              >
-                {trigger.enabled ? "Disable" : "Enable"}
+      {(canSeeDeliveries || canEdit) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Actions for ${trigger.name}`}
+            >
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {canSeeDeliveries && (
+              <DropdownMenuItem asChild>
+                <Link href={deliveriesLogHref(trigger.name)}>View in logs</Link>
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-                Delete
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            )}
+            {canEdit && (
+              <>
+                <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!trigger.hasSecret || setEnabled.isPending}
+                  onSelect={() =>
+                    setEnabled.mutate({
+                      id: trigger.id,
+                      enabled: !trigger.enabled,
+                    })
+                  }
+                >
+                  {trigger.enabled ? "Disable" : "Enable"}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </li>
   );
+}
+
+/** The audit log, narrowed to this trigger: its deliveries and its changes. */
+function deliveriesLogHref(triggerName: string): string {
+  const params = new URLSearchParams({
+    type: "audit",
+    resourceType: "webhookTrigger",
+    resourceName: triggerName,
+  });
+  return `/logs?${params.toString()}`;
 }

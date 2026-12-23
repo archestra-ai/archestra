@@ -10,6 +10,7 @@ import {
 import { metrics } from "@/observability";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
+import { auditWebhookTriggerDelivery } from "@/services/webhook-trigger-audit";
 import { webhookTriggersAvailable } from "@/services/webhook-trigger-availability";
 import { dropExpiredPreviousSecrets } from "@/services/webhook-trigger-management";
 import { assertActorMayRun } from "@/task-queue/trigger-actor-check";
@@ -33,8 +34,11 @@ export async function handleWebhookTriggerDelivery(
   }
   const claim = await WebhookTriggerDeliveryModel.claim(deliveryId);
   if (!claim.claimed) {
-    if (claim.status === "uncertain") {
+    if (claim.uncertain) {
       metrics.webhookTrigger.reportWebhookTriggerDelivery("uncertain");
+      await auditWebhookTriggerDelivery(claim.uncertain, "uncertain", {
+        error: claim.uncertain.error,
+      });
     }
     logger.warn(
       { deliveryId, status: claim.status },
@@ -66,6 +70,9 @@ export async function handleWebhookTriggerDelivery(
       error: message,
     });
     metrics.webhookTrigger.reportWebhookTriggerDelivery("failed");
+    await auditWebhookTriggerDelivery(claim.delivery, "failed", {
+      error: message,
+    });
   }
 }
 
@@ -78,12 +85,20 @@ export async function handleWebhookTriggerDelivery(
 export async function handleWebhookTriggerDeliveryCleanup(): Promise<void> {
   const uncertain =
     await WebhookTriggerDeliveryModel.markStaleClaimsUncertain();
-  if (uncertain > 0) {
-    metrics.webhookTrigger.reportWebhookTriggerDelivery("uncertain", uncertain);
+  if (uncertain.length > 0) {
+    metrics.webhookTrigger.reportWebhookTriggerDelivery(
+      "uncertain",
+      uncertain.length,
+    );
     logger.warn(
-      { uncertain },
+      { uncertain: uncertain.length },
       "Webhook trigger deliveries left by a stopped worker marked uncertain",
     );
+    for (const delivery of uncertain) {
+      await auditWebhookTriggerDelivery(delivery, "uncertain", {
+        error: delivery.error,
+      });
+    }
   }
   const expired = await dropExpiredPreviousSecrets();
   if (expired > 0) {
@@ -163,6 +178,7 @@ async function startRun(delivery: WebhookTriggerDelivery): Promise<void> {
             taskId,
           });
           started = true;
+          await auditWebhookTriggerDelivery(delivery, "started", { taskId });
         },
       });
     } catch (error) {
@@ -193,4 +209,5 @@ async function startRun(delivery: WebhookTriggerDelivery): Promise<void> {
     status: "completed",
   });
   metrics.webhookTrigger.reportWebhookTriggerDelivery("completed");
+  await auditWebhookTriggerDelivery(delivery, "completed");
 }

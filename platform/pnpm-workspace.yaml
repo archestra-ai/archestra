@@ -16,9 +16,9 @@ catalog:
   ai: ^6.0.193
   # GHSA-965c-763c-88jm and GHSA-r4xp-prcw-77qf require Better Auth 1.7.7.
   # Keep core/OAuth contexts aligned; SSO retains its OAuth-only patch below.
-  better-auth: 1.7.7
-  "@better-auth/core": 1.7.7
-  "@better-auth/oauth-provider": 1.7.7
+  better-auth: 1.7.16
+  "@better-auth/core": 1.7.16
+  "@better-auth/oauth-provider": 1.7.16
   "@better-auth/sso": 1.6.22
   # tsrs, the Rust port of the TypeScript 7 compiler, runs `pnpm type-check`
   # (scripts/type-check.ts). Its version names the TypeScript release it ports.
@@ -29,9 +29,10 @@ catalog:
   zod: ^4.6.6
 overrides:
   # Keep the OAuth-only SSO compatibility patch on Better Auth 1.7's
-  # endpoint context. The older plugin's exact peer otherwise installs a
+  # endpoint context. The older plugin's exact peers otherwise install a
   # second, incompatible better-call/core context.
-  '@better-auth/sso@1.6.22>better-call': 1.4.0
+  '@better-auth/sso@1.6.22>better-call': 1.4.5
+  '@better-auth/sso@1.6.22>@better-auth/utils': 0.5.1
   # CVE-2023-54404: these stable SDK releases still require vulnerable Zod 3.
   # Run their validators on patched Zod 4; the package patches below adapt
   # their record/function/error APIs while preserving current SDK interfaces.
@@ -307,15 +308,6 @@ patchedDependencies:
   # Settle reconnect failures and cancellation; do not reopen after disconnect.
   # Remove after an upstream upgrade passes the real Socket Mode lifecycle tests.
   '@slack/socket-mode@2.0.5': patches/@slack__socket-mode@2.0.5.patch
-  # Better Auth 1.7 accepts a native client's custom-scheme redirect URI only
-  # in RFC 8252 reverse-domain form without an authority (`com.example.app:/cb`).
-  # Shipping MCP clients register authority-form URIs such as Cursor's
-  # `cursor://anysphere.cursor-mcp/oauth/callback`, which 1.6 accepted, so DCR
-  # keeps rejecting only the reserved schemes (javascript:, data:, file:, ...).
-  # Remove when those clients register reverse-domain redirect URIs, or the
-  # provider accepts authority-form custom schemes; re-run
-  # backend/src/routes/auth-oauth-provider.test.ts.
-  '@better-auth/oauth-provider@1.7.7': patches/@better-auth__oauth-provider@1.7.7.patch
   # Preserve v2 client URL, middleware and declaration contracts under Zod 4.
   confluence.js@2.1.1: patches/confluence.js@2.1.1.patch
   # Native Ollama /api/chat sends `"content": ""` on every thinking-phase chunk,

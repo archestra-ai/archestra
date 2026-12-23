@@ -5,7 +5,10 @@ import {
   OWNER_ROLE_NAME,
   type Permissions,
 } from "@archestra/shared";
-import { allAvailableActions } from "@archestra/shared/access-control";
+import {
+  allAvailableActions,
+  withDerivedPermissions,
+} from "@archestra/shared/access-control";
 import type { HookEndpointContext } from "@better-auth/core";
 import { APIError } from "better-auth";
 import { hashPassword, makeSignature } from "better-auth/crypto";
@@ -168,6 +171,72 @@ async function postAsSession(params: {
     }),
   );
 }
+
+/** Reads a better-auth endpoint over HTTP as the holder of `session`. */
+async function getAsSession(params: {
+  path: string;
+  session: { token: string };
+}) {
+  const secret = process.env.ARCHESTRA_AUTH_SECRET as string;
+  const signature = await makeSignature(params.session.token, secret);
+  return auth.handler(
+    new Request(`http://localhost:3000/api/auth${params.path}`, {
+      headers: {
+        cookie: `archestra.session_token=${encodeURIComponent(`${params.session.token}.${signature}`)}`,
+      },
+    }),
+  );
+}
+
+describe("organization invitations", () => {
+  test("team permissions allow reading invitations", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+    makeCustomRole,
+    makeInvitation,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "member" });
+    const role = await makeCustomRole(org.id, {
+      permission: withDerivedPermissions({ member: ["read", "create"] }),
+    });
+    const team = await TeamModel.create({
+      name: "User administrators",
+      organizationId: org.id,
+      createdBy: user.id,
+      roles: [role.role],
+    });
+    const session = await makeSession(user.id, {
+      activeOrganizationId: org.id,
+    });
+    const invitation = await makeInvitation(org.id, user.id);
+
+    const list = await getAsSession({
+      path: `/organization/list-invitations?organizationId=${org.id}`,
+      session,
+    });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject([{ id: invitation.id }]);
+    const details = await getAsSession({
+      path: "/organization/get-full-organization",
+      session,
+    });
+    expect(details.status).toBe(200);
+    expect(await details.json()).toMatchObject({
+      invitations: [{ id: invitation.id }],
+    });
+
+    await TeamModel.update(team.id, { roles: [] });
+    const afterRemoval = await getAsSession({
+      path: "/organization/list-invitations",
+      session,
+    });
+    expect(afterRemoval.status).toBe(403);
+  });
+});
 
 describe("handleBeforeHook", () => {
   // Reset mock to default before each test for proper isolation

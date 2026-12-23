@@ -908,6 +908,15 @@ impl Plan {
             .collect()
     }
 
+    /// The shared skills come in the plugin of the tools, as in the plan of
+    /// ChatGPT. They are no part of their own, so [`Self::without_parts`]
+    /// cannot leave them out: only a setup with none does.
+    pub fn tools_carry_the_skills(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step.part == Some(Part::Tools) && step.id == "chatgpt.skills")
+    }
+
     /// The plan without the steps of `off`: the parts the person turned
     /// off on this computer. With Tools off, the sign-in to the MCP gateway
     /// goes too. The ending keeps the lines of the parts that stay. The

@@ -389,6 +389,16 @@ fn run(
     // their approval starts from.
     let mut wanted: Vec<(String, Wanted)> = Vec::new();
     let mut stopped = false;
+    // A client that this run asked for by name fails when the deployment
+    // refuses it. One of a run over several stays as it was, and the others
+    // go on.
+    let refusal = |id: &str, reason: String| {
+        if whole || !ids.iter().any(|asked| asked == id) {
+            (AppState::Unchanged, Ended::Refused(reason))
+        } else {
+            (AppState::Failed, Ended::Failed(reason))
+        }
+    };
     // What the deployment connected again on its way in.
     for moved in made.on {
         let Some(row) = rows.iter().find(|row| row.app.id == moved.app.id) else {
@@ -408,6 +418,9 @@ fn run(
             Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
                 moving::say_needs_approval(&engine, &row.app.id, &row.app.label);
                 ended.push((row, Ended::NeedsApproval));
+            }
+            Reconnected::Refused(reason) => {
+                ended.push((row, refusal(&row.app.id, reason).1));
             }
             Reconnected::Failed(reason) => ended.push((row, Ended::Failed(reason))),
         }
@@ -452,6 +465,7 @@ fn run(
             spec,
             turn_on: args.parts.clone(),
             turn_off: parts_off.to_vec(),
+            as_it_was: false,
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -476,6 +490,11 @@ fn run(
             Reconnected::NeedsParts(parts) => {
                 wanted.push((row.app.id.clone(), parts));
                 first.push((*row, None));
+            }
+            Reconnected::Refused(reason) => {
+                let (state, end) = refusal(id, reason.clone());
+                progress.event(&Event::ended(id, state, Some(reason)));
+                ended.push((*row, end));
             }
             Reconnected::Failed(reason) => {
                 progress.event(&Event::ended(id, AppState::Failed, Some(reason.clone())));
@@ -522,17 +541,6 @@ fn run(
                 }
             }
         }
-        let requested: Vec<RequestedApp> = first
-            .iter()
-            .map(|(row, stale)| RequestedApp {
-                exclude: wanted
-                    .iter()
-                    .find(|(id, _)| *id == row.app.id)
-                    .filter(|_| manifest.takes_start_exclude())
-                    .map(|(_, parts)| parts.exclude.clone()),
-                ..row.requested(stale.as_deref())
-            })
-            .collect();
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -561,6 +569,24 @@ fn run(
                 (id.clone(), off)
             })
             .collect();
+        let requested: Vec<RequestedApp> = first
+            .iter()
+            .zip(&offs)
+            .map(|((row, stale), (_, off))| {
+                let new = stale.is_none() && !row.status.is_own() && page_run.is_none();
+                RequestedApp {
+                    exclude: wanted
+                        .iter()
+                        .find(|(id, _)| *id == row.app.id)
+                        .map(|(_, parts)| parts.exclude.clone())
+                        .or_else(|| {
+                            new.then(|| starts_without(&row.app.id, off, args.unattended, env))?
+                        })
+                        .filter(|_| manifest.takes_start_exclude()),
+                    ..row.requested(stale.as_deref())
+                }
+            })
+            .collect();
         // Signed in: no approval. A deployment that no longer has the sign-in
         // (or that is older than the route) asks for the approval.
         let prepared = if signed_in {
@@ -585,12 +611,13 @@ fn run(
                         .iter()
                         .find(|(row, _)| row.app.id == refused.client_id)
                     {
+                        let (state, end) = refusal(&row.app.id, refused.reason.clone());
                         progress.event(&Event::ended(
                             &row.app.id,
-                            AppState::Unchanged,
+                            state,
                             Some(refused.reason.clone()),
                         ));
-                        ended.push((*row, Ended::Refused(refused.reason.clone())));
+                        ended.push((*row, end));
                     }
                 }
                 let approved: Vec<String> = prepared
@@ -2118,7 +2145,7 @@ enum Ended {
     /// The person took the app off the approval.
     NotApproved,
     /// The deployment builds no setup of the app for this computer's
-    /// sign-in: why.
+    /// sign-in, or none without a part that is off: why.
     Refused(String),
     /// The deployment no longer gives the setup that this computer kept,
     /// and the run asks for no approval: the app is as it was.
@@ -2341,7 +2368,30 @@ enum Given<'g> {
 }
 
 /// A setup built for the grant that the deployment no longer gives.
-const SETUP_GONE: &str = "Archestra no longer has the setup. Run archestra connect again";
+pub(super) const SETUP_GONE: &str =
+    "Archestra no longer has the setup. Run archestra connect again";
+
+/// The parts that the deployment leaves out of a first setup of the app.
+/// `None`: none, because this program takes a part that is `off` out of the
+/// plan itself. It cannot for the shared skills of ChatGPT: they are in the
+/// plugin of its tools. Where no person asked for the run and the setup
+/// takes the place of Codex's, they stay out as well when Codex has none.
+fn starts_without(
+    id: &str,
+    off: &[Part],
+    unattended: bool,
+    env: &Environment,
+) -> Option<Vec<Part>> {
+    if id != "chatgpt" {
+        return None;
+    }
+    let codex_has_none = || {
+        apps::shares_settings_with(id, env)
+            .and_then(|codex| receipt::load(env.home(), codex.id).ok().flatten())
+            .is_some_and(|codex| !apps::has_part(&codex, Part::Skills))
+    };
+    (off.contains(&Part::Skills) || (unattended && codex_has_none())).then(|| vec![Part::Skills])
+}
 
 /// The sign-in of an app that was just set up: it runs, its end goes into
 /// the receipt, and the deployment gets a second report.
@@ -2363,7 +2413,8 @@ fn finish_sign_in(
         label: &row.app.label,
         sign_in: &sign_in,
         paths: &receipt.paths,
-        skip: args.no_sign_in,
+        // It opens a page in the browser, and no person asked for the run.
+        skip: args.no_sign_in || args.unattended,
     };
     let signed_in = signing_in::sign_in(&request, seams, terminal);
     let recorded = signing_in::recorded(&sign_in, &signed_in);

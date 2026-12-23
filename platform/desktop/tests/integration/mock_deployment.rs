@@ -38,6 +38,11 @@ struct Inner {
     /// The body of each request that started an approval, with no
     /// loopback fields (`loopbacks` has them).
     starts: Vec<Value>,
+    /// The body of each request for setups of a signed-in computer, with no
+    /// token.
+    prepares: Vec<Value>,
+    /// Why the deployment makes no setup for a signed-in computer.
+    prepare_refusal: Option<String>,
     /// The `redirectUri`, `codeChallenge` and `state` of each start.
     loopbacks: Vec<(String, String, String)>,
     /// How long the browser takes to come back with the decision.
@@ -88,6 +93,8 @@ struct Inner {
     /// app, and the id of the setup. A fresh plan gives a setup a new
     /// token, and the one before it is gone.
     kept: BTreeMap<String, (String, String)>,
+    /// The ids of the setups that were asked for without the skills.
+    without_skills: BTreeSet<String>,
     /// How many fresh plans were given: each new token ends with it.
     fresh_plans: u32,
     /// The body of each ask for a fresh plan, in order.
@@ -113,6 +120,8 @@ impl Default for Inner {
             manifest: None,
             before_the_program: false,
             starts: Vec::new(),
+            prepares: Vec::new(),
+            prepare_refusal: None,
             loopbacks: Vec::new(),
             decision_delay: std::time::Duration::ZERO,
             decision: "approved".to_owned(),
@@ -135,6 +144,7 @@ impl Default for Inner {
             given: BTreeSet::new(),
             no_runs: false,
             kept: BTreeMap::new(),
+            without_skills: BTreeSet::new(),
             fresh_plans: 0,
             refreshes: Vec::new(),
             refresh_answers: std::collections::VecDeque::new(),
@@ -172,6 +182,8 @@ impl MockDeployment {
             .route("/api/client-connections/refresh", post(refresh))
             .route("/api/client-connections/result", post(result))
             .route("/api/client-connections/grant", post(grant))
+            .route("/api/client-connections/setups", post(prepare))
+            .route("/api/auth/oauth2/token", post(connect_token))
             .route("/api/desktop-devices/grant", post(device_link))
             .route("/v1/health", get(health))
             .route("/v1/connection-instructions", get(instructions))
@@ -324,6 +336,24 @@ impl MockDeployment {
         self.lock().icon_requests.clone()
     }
 
+    /// The deployment makes no setup for a signed-in computer from now on.
+    #[cfg(target_os = "macos")]
+    pub fn refuse_prepares(&self, reason: &str) {
+        self.lock().prepare_refusal = Some(reason.to_owned());
+    }
+
+    /// The deployment still has the setup.
+    #[cfg(target_os = "macos")]
+    pub fn keeps_setup(&self, setup_id: &str) -> bool {
+        self.lock().kept.values().any(|(_, id)| id == setup_id)
+    }
+
+    /// The body of each request for setups of a signed-in computer.
+    #[cfg(target_os = "macos")]
+    pub fn prepares(&self) -> Vec<Value> {
+        self.lock().prepares.clone()
+    }
+
     /// The body of each request that started an approval.
     pub fn starts(&self) -> Vec<Value> {
         self.lock().starts.clone()
@@ -437,7 +467,8 @@ async fn revoke(State(inner): State<Shared>, Json(body): Json<Value>) -> Respons
     let token = body["token"].as_str().unwrap_or_default().to_owned();
     inner.revokes.push(token.clone());
     if inner.revoke_status.is_none() {
-        inner.kept.remove(&token);
+        let of_grant = body["setupId"].as_str().map(kept_for_the_grant);
+        inner.kept.remove(&of_grant.unwrap_or(token));
     }
     match inner.revoke_status {
         None => StatusCode::NO_CONTENT.into_response(),
@@ -711,7 +742,11 @@ async fn refresh(State(inner): State<Shared>, Json(body): Json<Value>) -> Respon
     if let Some((status, message)) = inner.refresh_answers.pop_front() {
         return error(status, &message);
     }
-    let token = body["token"].as_str().unwrap_or_default().to_owned();
+    // A setup of the sign-in is named by its id, and keeps it.
+    let of_grant = body["setupId"].as_str().map(kept_for_the_grant);
+    let token = of_grant
+        .clone()
+        .unwrap_or_else(|| body["token"].as_str().unwrap_or_default().to_owned());
     let Some((client_id, setup)) = inner.kept.remove(&token) else {
         return error(StatusCode::NOT_FOUND, "Unknown setup token");
     };
@@ -720,9 +755,17 @@ async fn refresh(State(inner): State<Shared>, Json(body): Json<Value>) -> Respon
         return error(StatusCode::CONFLICT, "No plan for this app");
     };
     inner.fresh_plans += 1;
-    let fresh = format!("archestra_cst_fresh_{}_{}", client_id, inner.fresh_plans);
+    let fresh = of_grant
+        .unwrap_or_else(|| format!("archestra_cst_fresh_{}_{}", client_id, inner.fresh_plans));
     plan["setupId"] = json!(setup);
     plan["revokeToken"] = json!(fresh);
+    // The skills in the plugin of ChatGPT's tools: the plan of a setup
+    // without them does not say that they come.
+    if inner.without_skills.contains(&setup)
+        && let Some(steps) = plan["steps"].as_array_mut()
+    {
+        steps.retain(|step| step["id"] != json!("chatgpt.skills"));
+    }
     inner.kept.insert(fresh, (client_id, setup));
     // A run that the deployment gives is the page's, which chose the parts:
     // the plan gives what it asked for.
@@ -771,6 +814,58 @@ async fn grant(State(inner): State<Shared>) -> Response {
         "account": { "email": "ada@example.com", "name": "Ada" },
     }))
     .into_response()
+}
+
+/// `POST /api/auth/oauth2/token`: a `connect` token of the CLI grant.
+async fn connect_token() -> Response {
+    Json(json!({
+        "access_token": "cli_at_connect",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "expires_at": 4_102_444_800_u64,
+        "refresh_token": "cli_rt_mock",
+        "scope": "connect",
+    }))
+    .into_response()
+}
+
+/// What the mock keeps a setup of the CLI grant under.
+fn kept_for_the_grant(setup_id: &str) -> String {
+    format!("setup of the grant: {setup_id}")
+}
+
+/// `POST /api/client-connections/setups`: the setups of a signed-in
+/// computer, with no approval. Each has the id that its plan names, and its
+/// plan comes from the refresh of its marker.
+async fn prepare(State(inner): State<Shared>, Json(mut body): Json<Value>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    let token = body.as_object_mut().and_then(|body| body.remove("token"));
+    if token != Some(json!("cli_at_connect")) {
+        return error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    inner.prepares.push(body.clone());
+    let (mut setups, mut refused) = (Vec::new(), Vec::new());
+    for client in body["clients"].as_array().into_iter().flatten() {
+        let id = client["clientId"].as_str().unwrap_or_default().to_owned();
+        if let Some(reason) = &inner.prepare_refusal {
+            refused.push(json!({ "clientId": id, "reason": reason }));
+            continue;
+        }
+        let left_out = |part: &str| {
+            client["exclude"]
+                .as_array()
+                .is_some_and(|parts| parts.contains(&json!(part)))
+        };
+        let setup = format!("{:08}-0000-4000-8000-000000000000", inner.prepares.len());
+        if left_out("skills") {
+            inner.without_skills.insert(setup.clone());
+        }
+        inner
+            .kept
+            .insert(kept_for_the_grant(&setup), (id.clone(), setup.clone()));
+        setups.push(json!({ "clientId": id, "setupId": setup }));
+    }
+    Json(json!({ "setups": setups, "refused": refused })).into_response()
 }
 
 /// `POST /api/desktop-devices/grant`: the device of the grant, with no key.

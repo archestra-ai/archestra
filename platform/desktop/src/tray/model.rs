@@ -234,6 +234,8 @@ pub struct AppLine {
     /// The client has no setup of its own, and one of another client on the
     /// same settings reaches it (Codex and ChatGPT).
     pub shared: Option<Shared>,
+    /// Why a client that connects on its own has not done so yet.
+    pub waits: Option<Waits>,
     /// The steps of the run of the app that is in work, as its status has
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
@@ -259,7 +261,24 @@ pub enum Shared {
     },
     /// The client is not connected: with the setup of `with` alone, the LLM
     /// proxy does not see each of its tool calls.
-    ToolCallsUnseen { with: &'static str },
+    /// `change`: why the client does not take the place of that setup on
+    /// its own.
+    ToolCallsUnseen {
+        with: &'static str,
+        change: Option<crate::connect::apps::CodexChange>,
+    },
+}
+
+/// Why a client that the tray icon connects on its own is not connected yet
+/// ([`super::actions::auto_connect`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waits {
+    /// Its setup needs the app closed, and the app runs.
+    Closed,
+    /// Its setup needs the person's sign-in to Claude, in the browser.
+    ClaudeSignIn,
+    /// The connect failed, as the run said it.
+    Failed(String),
 }
 
 /// A run that turns one part of an app's setup on or off.
@@ -1861,6 +1880,17 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
 /// state.
 fn app_help(app: &AppLine, words: &str) -> String {
     // Not while a run works on the client: the line says the run.
+    if let (Some(waits), AppStatus::NotConnected) = (&app.waits, &app.status) {
+        let why = match waits {
+            Waits::Closed => format!("Connects on its own after you quit {}", app.label),
+            Waits::ClaudeSignIn => format!(
+                "Needs your sign-in to Claude: run archestra connect {}",
+                app.id
+            ),
+            Waits::Failed(said) => said.clone(),
+        };
+        return format!("{words}\n{why}").trim_end().to_owned();
+    }
     match (&app.shared, &app.status) {
         (
             Some(Shared::Whole {
@@ -1879,12 +1909,24 @@ fn app_help(app: &AppLine, words: &str) -> String {
             return lines.join("\n");
         }
         (
-            Some(Shared::ToolCallsUnseen { with }),
+            Some(Shared::ToolCallsUnseen { with, change }),
             AppStatus::NotConnected | AppStatus::Remembered,
         ) => {
-            return format!(
+            let mut help = format!(
                 "{words}\nWith the setup of {with}, the LLM proxy does not see every tool call"
             );
+            // Why it waits for the person.
+            if let Some(change) = change {
+                help.push_str(&match change {
+                    crate::connect::apps::CodexChange::PluginsGo => {
+                        format!("\nConnecting it removes the plugins of {with}, so it waits for you")
+                    }
+                    crate::connect::apps::CodexChange::PartsComeBack => {
+                        format!("\nConnecting it turns on parts that are off in {with}, so it waits for you")
+                    }
+                });
+            }
+            return help;
         }
         _ => {}
     }
@@ -2432,6 +2474,7 @@ fn item(label: String, action: Action, mark: Mark) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connect::apps::CodexChange;
 
     fn context(name: &str, current: bool) -> ContextLine {
         ContextLine {
@@ -2450,6 +2493,7 @@ mod tests {
             status,
             setup: None,
             shared: None,
+            waits: None,
             run: Vec::new(),
             part_run: None,
             cancellable: true,
@@ -4238,6 +4282,39 @@ mod tests {
         );
     }
 
+    /// A client that connects on its own says what it waits for, while it is
+    /// not connected.
+    #[test]
+    fn a_client_that_waits_to_connect_says_for_what() {
+        let help = |status: AppStatus, words: &str, waits: Waits| {
+            app_help(
+                &AppLine {
+                    waits: Some(waits),
+                    ..app("claude-desktop", "Claude Desktop", status)
+                },
+                words,
+            )
+        };
+        let off = |waits| help(AppStatus::NotConnected, "Not connected", waits);
+        assert_eq!(
+            off(Waits::Closed),
+            "Not connected\nConnects on its own after you quit Claude Desktop"
+        );
+        assert_eq!(
+            off(Waits::ClaudeSignIn),
+            "Not connected\nNeeds your sign-in to Claude: run archestra connect claude-desktop"
+        );
+        assert_eq!(
+            off(Waits::Failed("The deployment said no.".to_owned())),
+            "Not connected\nThe deployment said no."
+        );
+        assert_eq!(off(Waits::Failed(String::new())), "Not connected");
+        assert_eq!(
+            help(AppStatus::Connecting, "Connecting", Waits::Closed),
+            "Connecting"
+        );
+    }
+
     /// Codex and ChatGPT read the same settings: a client that the setup of
     /// the other one connects is on, and its texts name the other one.
     #[test]
@@ -4293,12 +4370,36 @@ mod tests {
         );
         let unseen = shared(
             AppStatus::NotConnected,
-            Shared::ToolCallsUnseen { with: "Codex" },
+            Shared::ToolCallsUnseen {
+                with: "Codex",
+                change: None,
+            },
         );
-        assert_eq!(
-            app_help(&unseen, "Not connected"),
-            "Not connected\nWith the setup of Codex, the LLM proxy does not see every tool call"
-        );
+        const UNSEEN: &str =
+            "Not connected\nWith the setup of Codex, the LLM proxy does not see every tool call";
+        assert_eq!(app_help(&unseen, "Not connected"), UNSEEN);
+        for (change, why) in [
+            (
+                CodexChange::PluginsGo,
+                "Connecting it removes the plugins of Codex, so it waits for you",
+            ),
+            (
+                CodexChange::PartsComeBack,
+                "Connecting it turns on parts that are off in Codex, so it waits for you",
+            ),
+        ] {
+            let waits = shared(
+                AppStatus::NotConnected,
+                Shared::ToolCallsUnseen {
+                    with: "Codex",
+                    change: Some(change),
+                },
+            );
+            assert_eq!(
+                app_help(&waits, "Not connected"),
+                format!("{UNSEEN}\n{why}")
+            );
+        }
         // While a run works on it, the line says the run.
         let connecting = AppLine {
             status: AppStatus::Connecting,

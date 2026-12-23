@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use super::command::CommandRunner;
 use super::manifest::{self, ProbePath};
 use super::paths::Environment;
-use super::plan::AppSpec;
+use super::plan::{AppSpec, Part};
 use crate::connect::approval;
 
 /// One app that Archestra has a setup for.
@@ -270,8 +270,9 @@ pub fn find(id: &str) -> Option<&'static App> {
 /// the ChatGPT app runs Codex, and both read Codex's `config.toml` (the
 /// model provider, the gateway, the marketplace). Two setups there would
 /// each undo the other's keys, so one of the two is set up at a time: a
-/// connect of one takes the place of the other's setup, and nothing
-/// connects the second on its own. `None` too where the two read other
+/// connect of one takes the place of the other's setup. The tray icon does
+/// so on its own only where that setup does not do for both
+/// ([`shared_setup`]). `None` too where the two read other
 /// folders ([`settings_folder`]): a `CODEX_HOME` of the shell is Codex's,
 /// and never ChatGPT's.
 pub fn shares_settings_with(id: &str, env: &Environment) -> Option<&'static App> {
@@ -308,15 +309,50 @@ pub enum SharedSetup {
 /// Codex gets it too. Codex's does it in the launcher of the shell, which
 /// ChatGPT, started by the system, never runs.
 pub fn shared_setup(id: &str, receipt: &super::receipt::Receipt) -> SharedSetup {
-    let part = super::plan::Part::Proxy;
-    // A receipt of before keeps no parts: its steps say which it has.
-    let proxy = !receipt.off.contains(&part)
-        && (receipt.part_switches().contains(&(part, true))
-            || receipt.undo.iter().any(|entry| entry.part == Some(part)));
-    if id == "chatgpt" && proxy {
+    if id == "chatgpt" && has_part(receipt, Part::Proxy) {
         SharedSetup::ToolCallsUnseen
     } else {
         SharedSetup::Whole
+    }
+}
+
+/// Whether the setup of `receipt` has the part, and it is on. A receipt of
+/// before keeps no parts: its steps say which it has.
+pub fn has_part(receipt: &super::receipt::Receipt, part: Part) -> bool {
+    !receipt.off.contains(&part)
+        && (receipt.part_switches().contains(&(part, true))
+            || receipt.undo.iter().any(|entry| entry.part == Some(part)))
+}
+
+/// What Codex loses or gets back when ChatGPT's setup takes the place of
+/// its own. Only the person decides that: nothing connects ChatGPT on its
+/// own then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexChange {
+    /// The plugins that Codex got from Archestra go: a setup of ChatGPT has
+    /// only its own.
+    PluginsGo,
+    /// A part comes back that is off, or was left out, for Codex alone.
+    PartsComeBack,
+}
+
+/// How ChatGPT's setup changes Codex in the place of `codex`, its receipt.
+/// `off_for_all`: the parts off for every app, which stay off. Codex's
+/// skills are not looked at where it never had them: the setup of ChatGPT
+/// is then asked for with none (`connecting::starts_without`).
+pub fn change_for_codex(
+    codex: &super::receipt::Receipt,
+    off_for_all: &[Part],
+) -> Option<CodexChange> {
+    let stays_off = |part: &Part| off_for_all.contains(part);
+    if has_part(codex, Part::Plugins) {
+        Some(CodexChange::PluginsGo)
+    } else if codex.off.iter().any(|part| !stays_off(part))
+        || !(has_part(codex, Part::Tools) || stays_off(&Part::Tools))
+    {
+        Some(CodexChange::PartsComeBack)
+    } else {
+        None
     }
 }
 
@@ -339,10 +375,8 @@ pub fn too_old_for_the_tools(
     runner: &dyn CommandRunner,
 ) -> bool {
     // A gateway with no sign-in of its own is one with the helper.
-    let helper = receipt.sign_in.is_none()
-        && receipt
-            .part_switches()
-            .contains(&(super::plan::Part::Tools, true));
+    let helper =
+        receipt.sign_in.is_none() && receipt.part_switches().contains(&(Part::Tools, true));
     helper
         && version_of(id, env, runner)
             .is_some_and(|own| manifest::is_older(&own, CODEX_WITH_HEADERS_HELPER))
@@ -437,8 +471,8 @@ fn first_version(text: &str) -> Option<String> {
 impl App {
     /// The setup closes the app and starts it again, because the app reads
     /// its settings only at its start (Claude Desktop). The tray icon does
-    /// not do that on its own: the first setup waits for the person, and a
-    /// newer one for a moment when the app is closed.
+    /// not do that on its own: a setup that no person asked for, the first
+    /// one or a newer one, waits for a moment when the app is closed.
     pub fn closed_for_its_setup(&self) -> bool {
         self.id == super::desktop::CLIENT_ID
     }
@@ -888,7 +922,6 @@ mod tests {
     /// the LLM proxy.
     #[test]
     fn the_proxy_of_a_receipt_with_no_parts_is_in_its_undo_entries() {
-        use crate::connect::plan::Part;
         use crate::connect::receipt::Receipt;
 
         let receipt = |undo: serde_json::Value| -> Receipt {

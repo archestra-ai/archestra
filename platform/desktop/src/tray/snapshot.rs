@@ -965,6 +965,13 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
                 })
             });
             let operating = in_operation.is_some();
+            // Only what still holds: signed out, nothing connects on its own.
+            let waits = listed
+                .iter()
+                .find(|context| context.current)
+                .filter(|_| resting == AppStatus::NotConnected)
+                .filter(|current| has_credential(home, &current.base_url))
+                .and_then(|current| sources.runs.wait_of(&current.base_url, app.id));
             let connected_here = resting == AppStatus::Connected;
             let status = match sources.runs.app(app.id).or(in_operation) {
                 // A connect of no single app says "Connecting" of every
@@ -989,6 +996,7 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
                 connected_here,
                 setup,
                 shared,
+                waits,
                 run: run_steps(sources.env.home(), sources.runs, app.id),
                 part_run: sources.runs.part(app.id),
                 cancellable: sources.runs.can_cancel(app.id),
@@ -1032,7 +1040,13 @@ fn shared_with(one: &Found, found: &[Found], sources: &Sources<'_>) -> Option<Sh
                 asked.app == with.id && asked.receipt == asked_about(receipt) && asked.other_too_old
             }),
         },
-        SharedSetup::ToolCallsUnseen => Shared::ToolCallsUnseen { with: with.label },
+        SharedSetup::ToolCallsUnseen => Shared::ToolCallsUnseen {
+            with: with.label,
+            change: apps::change_for_codex(
+                receipt,
+                &crate::connect::choice::off(sources.env.home()),
+            ),
+        },
     })
 }
 
@@ -1422,6 +1436,7 @@ mod tests {
             connected_here: false,
             setup: None,
             shared: None,
+            waits: None,
             run: run_steps(Path::new("/nowhere"), &runs, id),
             part_run: None,
             cancellable: false,
@@ -1491,6 +1506,7 @@ mod tests {
             connected_here: false,
             setup: None,
             shared: None,
+            waits: None,
             run: Vec::new(),
             part_run: None,
             cancellable: false,
@@ -1650,6 +1666,38 @@ mod tests {
             .into_iter()
             .find(|app| app.id == id)
             .expect("the app")
+    }
+
+    /// A client that waits to connect on its own says why, at the deployment
+    /// it waits for and while this computer is signed in to it.
+    #[test]
+    fn a_client_that_waits_says_why_while_it_can_connect() {
+        use super::super::model::Waits;
+        let home = home();
+        let runs = Runs::default();
+        let waits_of = |home: &Path, runs: &Runs| {
+            read_with(home, RUNNING, None, runs)
+                .apps
+                .into_iter()
+                .find(|app| app.id == "codex")
+                .expect("the app")
+                .waits
+        };
+        let waits = |home: &Path| waits_of(home, &runs);
+        runs.note_wait("https://acme.example.com", "codex", Waits::Closed);
+        assert_eq!(waits(home.path()), None, "not signed in");
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        assert_eq!(waits(home.path()), Some(Waits::Closed));
+        write_receipt(home.path(), "codex", "https://acme.example.com");
+        assert_eq!(waits(home.path()), None, "connected");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("off");
+        let elsewhere = Runs::default();
+        elsewhere.note_wait("https://other.example.com", "codex", Waits::Closed);
+        assert_eq!(
+            waits_of(home.path(), &elsewhere),
+            None,
+            "another deployment"
+        );
     }
 
     /// ChatGPT's setup is in the settings that Codex reads: Codex is
@@ -1812,14 +1860,25 @@ mod tests {
             })
         );
 
+        // This setup has no tools: with ChatGPT's in its place, Codex would
+        // get them, which is for the person to say.
         with_proxy(home.path(), "codex", true);
         let chatgpt = line(home.path(), "chatgpt");
         assert_eq!(chatgpt.status, AppStatus::NotConnected);
         assert!(!chatgpt.connected_here);
+        let unseen = |change| {
+            Some(Shared::ToolCallsUnseen {
+                with: "Codex",
+                change,
+            })
+        };
         assert_eq!(
             chatgpt.shared,
-            Some(Shared::ToolCallsUnseen { with: "Codex" })
+            unseen(Some(apps::CodexChange::PartsComeBack))
         );
+        crate::connect::choice::set(home.path(), crate::connect::plan::Part::Tools, false)
+            .expect("chosen");
+        assert_eq!(line(home.path(), "chatgpt").shared, unseen(None));
     }
 
     /// Each server line opens the catalog item that the state file names.

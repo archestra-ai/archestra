@@ -307,6 +307,432 @@ fn with_no_fresh_plan_a_part_turned_off_comes_off_the_receipt() {
     );
 }
 
+/// ChatGPT, with the shared skills in the plugin of its tools, at a
+/// deployment that this computer is signed in to: no approval.
+#[cfg(target_os = "macos")]
+struct SignedInChatGpt(World);
+
+#[cfg(target_os = "macos")]
+impl SignedInChatGpt {
+    fn not_connected() -> Self {
+        let mock = MockDeployment::start();
+        let mut offered = manifest();
+        offered["cliGrant"] = json!(true);
+        offered["setupRefresh"] = json!(true);
+        offered["startFields"] = json!(["exclude"]);
+        let codex = json!([{ "kind": "command", "name": "codex" }]);
+        offered["apps"] = json!([app("chatgpt", "ChatGPT", true, true, codex)]);
+        mock.set_manifest(offered);
+        let plan = plan_json("chatgpt-grant-macos.json", &mock.base_url);
+        let computer = Computer::for_plan(
+            &Plan::from_value(plan.clone()).expect("the fixture plan"),
+            false,
+        );
+        mock.set_plan("chatgpt", plan);
+        with_chatgpt_app(&computer);
+        archestra_desktop::grant::sign_in_for_tests(
+            &computer.home(),
+            &mock.base_url,
+            "ada@example.com",
+        );
+        let before = computer.tree();
+        Self(World {
+            mock,
+            computer,
+            before,
+        })
+    }
+
+    fn connected() -> Self {
+        let this = Self::not_connected();
+        this.connect(Vec::new());
+        assert_eq!(this.0.mock.prepares().len(), 1);
+        assert_eq!(asked_of(&this.0.mock).get("exclude"), None);
+        this
+    }
+
+    fn connect(&self, parts: Vec<Part>) {
+        let (exit, person) = self.try_connect(parts);
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    }
+
+    fn receipt(&self) -> receipt::Receipt {
+        receipt::load(&self.0.computer.home(), "chatgpt")
+            .expect("a readable receipt")
+            .expect("ChatGPT is set up")
+    }
+
+    fn context(
+        &self,
+        command: &archestra_desktop::contexts::commands::ContextCommand,
+        options: Options,
+    ) -> (Exit, Person) {
+        let env = self.0.computer.env(false);
+        let progress = Recorder::default();
+        let mut person = Person::away();
+        let machine = Machine::default();
+        let mut host = Host {
+            env: &env,
+            runner: &SystemRunner,
+            progress: &progress,
+            terminal: &mut person,
+            system: &machine,
+            options,
+        };
+        let exit = archestra_desktop::contexts::commands::run(command, &mut host);
+        (exit, person)
+    }
+
+    fn context_done(&self, command: &archestra_desktop::contexts::commands::ContextCommand) {
+        let (exit, person) = self.context(command, Options::default());
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    }
+
+    fn try_connect(&self, parts: Vec<Part>) -> (Exit, Person) {
+        let mut person = Person::away();
+        let args = ConnectArgs {
+            app: Some("chatgpt".to_owned()),
+            url: Some(self.0.mock.base_url.clone()),
+            parts,
+            yes: true,
+            grant_only: true,
+            ..ConnectArgs::default()
+        };
+        let exit = self.0.connect(args, &mut person, &Machine::default());
+        (exit, person)
+    }
+
+    fn is_connected(&self) -> bool {
+        receipt::load(&self.0.computer.home(), "chatgpt")
+            .expect("a readable receipt")
+            .is_some()
+    }
+
+    /// The name of the context of the deployment.
+    fn context_name(&self) -> String {
+        contexts::load(&self.0.computer.home())
+            .ready()
+            .expect("contexts")
+            .by_address(&self.0.mock.base_url)
+            .expect("the context")
+            .name
+            .clone()
+    }
+}
+
+/// What the deployment was asked for last, with no approval.
+#[cfg(target_os = "macos")]
+fn asked_of(mock: &MockDeployment) -> Value {
+    mock.prepares().last().expect("a setup")["clients"][0].clone()
+}
+
+#[cfg(target_os = "macos")]
+fn left_out(mock: &MockDeployment, part: Part) -> bool {
+    asked_of(mock)["exclude"]
+        .as_array()
+        .is_some_and(|parts| parts.contains(&json!(part.name())))
+}
+
+/// The setup that this computer has is a new one with no skills, from the
+/// choices of `earlier`, which the deployment has no more.
+#[cfg(target_os = "macos")]
+fn assert_made_without_skills(chatgpt: &SignedInChatGpt, earlier: &str, case: &str) {
+    let mock = &chatgpt.0.mock;
+    let asked = asked_of(mock);
+    assert!(left_out(mock, Part::Skills), "{case}: {asked}");
+    for stays in [Part::Tools, Part::Proxy] {
+        assert!(!left_out(mock, stays), "{case}: {asked}");
+    }
+    assert_eq!(asked["mode"], json!("update"), "{case}");
+    assert_eq!(asked["previousSetupId"], json!(earlier), "{case}");
+    let receipt = chatgpt.receipt();
+    assert_ne!(receipt.setup_id, earlier, "{case}");
+    assert!(receipt.off.contains(&Part::Skills), "{case}");
+    assert!(mock.keeps_setup(&receipt.setup_id), "{case}");
+    assert!(!mock.keeps_setup(earlier), "{case}");
+}
+
+/// The shared skills of ChatGPT are in the plugin of its tools, which no
+/// run on this computer can take apart. Turned off, they go with a new setup
+/// that has none, and turned on again they come with another. A setup that
+/// is as it was asked for is not made anew.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_skills_in_the_plugin_of_chatgpt_go_and_come_with_a_new_setup() {
+    let chatgpt = SignedInChatGpt::connected();
+    let mock = &chatgpt.0.mock;
+    let off = || {
+        let (exit, person) = parts_off(&chatgpt.0, Part::Skills);
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    };
+    let first = chatgpt.receipt().setup_id;
+    off();
+    assert_eq!(mock.prepares().len(), 2);
+    assert_made_without_skills(&chatgpt, &first, "turned off");
+    off();
+    chatgpt.connect(Vec::new());
+    assert_eq!(mock.prepares().len(), 2, "it has none to take out");
+
+    let home = chatgpt.0.computer.home();
+    archestra_desktop::connect::choice::set(&home, Part::Skills, true).expect("chosen");
+    chatgpt.connect(vec![Part::Skills]);
+    assert_eq!(mock.prepares().len(), 3);
+    assert!(!left_out(mock, Part::Skills) && !left_out(mock, Part::Tools));
+    assert!(!chatgpt.receipt().off.contains(&Part::Skills));
+    chatgpt.connect(vec![Part::Skills]);
+    assert_eq!(mock.prepares().len(), 3, "it has them");
+    assert!(mock.starts().is_empty(), "no approval");
+}
+
+/// The new setup cannot be put in place: ChatGPT keeps the one it had, and
+/// the deployment hears that the new one is not used.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_setup_without_the_skills_that_fails_leaves_the_kept_one() {
+    let chatgpt = SignedInChatGpt::connected();
+    let mock = &chatgpt.0.mock;
+    let first = chatgpt.receipt().setup_id;
+    let mut broken = mock.plan("chatgpt").expect("a plan is served");
+    let plugin = broken["steps"]
+        .as_array_mut()
+        .expect("the steps")
+        .iter_mut()
+        .find(|step| step["id"] == json!("chatgpt.plugin"))
+        .expect("the plugin");
+    let missing = plugin
+        .to_string()
+        .replace("acme-extensions@acme-extensions", "missing@missing");
+    *plugin = serde_json::from_str(&missing).expect("JSON");
+    mock.set_plan("chatgpt", broken);
+
+    let (exit, person) = parts_off(&chatgpt.0, Part::Skills);
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        !person.text().contains("is off for every app"),
+        "{}",
+        person.text()
+    );
+    assert_eq!(mock.prepares().len(), 2);
+    assert_eq!(chatgpt.receipt().setup_id, first);
+    assert!(mock.keeps_setup(&first));
+    let failed: Vec<Value> = mock
+        .result_bodies()
+        .into_iter()
+        .filter(|body| body["outcome"] == json!("failed"))
+        .map(|body| body["setupId"].clone())
+        .collect();
+    assert_eq!(failed, [json!("00000002-0000-4000-8000-000000000000")]);
+}
+
+/// A ChatGPT that a deployment remembers comes back without the skills that
+/// were turned off meanwhile, by its name and with a switch of the
+/// deployment, and with the other choices of its setup.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_remembered_chatgpt_connects_without_the_skills_that_are_off() {
+    use archestra_desktop::contexts::commands::ContextCommand;
+
+    for switch in [false, true] {
+        let case = if switch { "a switch" } else { "by its name" };
+        let chatgpt = SignedInChatGpt::connected();
+        let first = chatgpt.receipt().setup_id;
+        let home = chatgpt.0.computer.home();
+        let name = chatgpt.context_name();
+        let other = super::contexts_of_the_computer::second_deployment();
+        if switch {
+            chatgpt.context_done(&ContextCommand::Add {
+                target: other.base_url.clone(),
+                name: Some("other".to_owned()),
+                use_it: true,
+            });
+        } else {
+            let mut person = Person::away();
+            let exit = chatgpt.0.disconnect(
+                DisconnectArgs {
+                    app: Some("chatgpt".to_owned()),
+                    yes: true,
+                    ..DisconnectArgs::default()
+                },
+                &mut person,
+            );
+            assert_eq!(exit, Exit::Done, "{}", person.text());
+        }
+        assert!(!chatgpt.is_connected(), "{case}");
+        archestra_desktop::connect::choice::set(&home, Part::Skills, false).expect("chosen");
+        if switch {
+            chatgpt.context_done(&ContextCommand::Use { name });
+        } else {
+            chatgpt.connect(Vec::new());
+        }
+        assert_eq!(chatgpt.0.mock.prepares().len(), 2, "{case}");
+        assert_made_without_skills(&chatgpt, &first, case);
+        let contexts = contexts::load(&home).ready().expect("contexts");
+        let context = contexts.connected().expect("the connected deployment");
+        assert!(
+            archestra_desktop::connect::remembered::load(&home, context, "chatgpt").is_none(),
+            "{case}"
+        );
+    }
+}
+
+/// A deployment that makes no setup without the skills keeps ChatGPT off,
+/// and says why. A connect of ChatGPT fails for it, and a switch to the
+/// deployment does not. The setup that ChatGPT had is kept.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_setup_without_the_skills_does_not_hold_a_switch() {
+    use archestra_desktop::contexts::commands::ContextCommand;
+
+    let chatgpt = SignedInChatGpt::connected();
+    let first = chatgpt.receipt().setup_id;
+    let home = chatgpt.0.computer.home();
+    let name = chatgpt.context_name();
+    let other = super::contexts_of_the_computer::second_deployment();
+    chatgpt.context_done(&ContextCommand::Add {
+        target: other.base_url.clone(),
+        name: Some("other".to_owned()),
+        use_it: true,
+    });
+    archestra_desktop::connect::choice::set(&home, Part::Skills, false).expect("chosen");
+    let why = "You may not make virtual keys.";
+    chatgpt.0.mock.refuse_prepares(why);
+
+    let (exit, person) = chatgpt.context(
+        &ContextCommand::Use { name: name.clone() },
+        Options::default(),
+    );
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(person.text().contains(why), "{}", person.text());
+    let contexts = contexts::load(&home).ready().expect("contexts");
+    let connected = contexts.connected().expect("the connected deployment");
+    assert_eq!(connected.name, name);
+
+    let (exit, person) = chatgpt.try_connect(Vec::new());
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(person.text().contains(why), "{}", person.text());
+
+    assert!(!chatgpt.is_connected());
+    let kept = archestra_desktop::connect::remembered::load(&home, connected, "chatgpt")
+        .expect("it is remembered");
+    assert_eq!(kept.setup_id, first);
+    assert!(chatgpt.0.mock.keeps_setup(&first));
+}
+
+/// The same for a ChatGPT that is connected: it stays connected, with the
+/// fresh plan of its setup. The address of the marketplace that it had ended
+/// with the ask for that plan.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_setup_without_the_skills_renews_the_connected_one() {
+    let chatgpt = SignedInChatGpt::connected();
+    let mock = &chatgpt.0.mock;
+    let first = chatgpt.receipt().setup_id;
+    let config = || {
+        std::fs::read_to_string(chatgpt.0.computer.home().join(".codex/config.toml"))
+            .expect("the settings of Codex")
+    };
+    assert!(config().contains("archestra_skl_token123"), "{}", config());
+    rotate_marketplace_credential(&chatgpt.0, "chatgpt");
+    chatgpt.0.computer.name_marketplace(
+        &format!(
+            "{}/skill-marketplace/archestra_skl_token456/repo.git",
+            mock.base_url
+        ),
+        "acme-extensions",
+    );
+    let why = "You may not make virtual keys.";
+    mock.refuse_prepares(why);
+
+    let (exit, person) = parts_off(&chatgpt.0, Part::Skills);
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        person.text().contains(&format!(
+            "its setup still has the shared skills, which are off: {why}"
+        )),
+        "{}",
+        person.text()
+    );
+    assert!(config().contains("archestra_skl_token456"), "{}", config());
+    assert!(!config().contains("archestra_skl_token123"), "{}", config());
+    let receipt = chatgpt.receipt();
+    assert_eq!(receipt.setup_id, first);
+    assert!(!receipt.off.contains(&Part::Skills), "they are still on");
+    assert!(mock.keeps_setup(&first));
+}
+
+/// A deployment can refuse the first setup of a client. A connect by its
+/// name fails with the reason, so that the tray icon waits before the next
+/// try and shows why. A connect of every client goes on without it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_first_setup_fails_the_connect_by_name() {
+    let chatgpt = SignedInChatGpt::not_connected();
+    let why = "Personal subscriptions are off.";
+    chatgpt.0.mock.refuse_prepares(why);
+
+    let (exit, person) = chatgpt.try_connect(Vec::new());
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        person.text().contains(&format!("failed: {why}")),
+        "{}",
+        person.text()
+    );
+
+    let mut person = Person::away();
+    let every = ConnectArgs {
+        all: true,
+        url: Some(chatgpt.0.mock.base_url.clone()),
+        yes: true,
+        grant_only: true,
+        ..ConnectArgs::default()
+    };
+    let exit = chatgpt.0.connect(every, &mut person, &Machine::default());
+    assert_eq!(exit, Exit::Done, "{}", person.text());
+    assert!(
+        person.text().contains(&format!("not changed: {why}")),
+        "{}",
+        person.text()
+    );
+    assert!(!chatgpt.is_connected());
+}
+
+/// A switch that the person cancels gives ChatGPT the setup that it had, and
+/// makes no new one, also when the skills in it are off since.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cancelled_switch_gives_chatgpt_the_setup_that_it_had() {
+    use archestra_desktop::connect::cancel::CancelRequest;
+    use archestra_desktop::contexts::commands::ContextCommand;
+
+    let chatgpt = SignedInChatGpt::connected();
+    let first = chatgpt.receipt().setup_id;
+    let home = chatgpt.0.computer.home();
+    let other = super::contexts_of_the_computer::second_deployment();
+    archestra_desktop::connect::choice::set(&home, Part::Skills, false).expect("chosen");
+    let cancel = CancelRequest::default();
+    let mut options = Options {
+        cancel: cancel.clone(),
+        ..Options::default()
+    };
+    options.hooks.before_journal_removal = Some(std::sync::Arc::new(move |_| cancel.request()));
+    let (exit, person) = chatgpt.context(
+        &ContextCommand::Add {
+            target: other.base_url.clone(),
+            name: Some("other".to_owned()),
+            use_it: true,
+        },
+        options,
+    );
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        person.text().contains("every client is as it was before"),
+        "{}",
+        person.text()
+    );
+    assert_eq!(chatgpt.receipt().setup_id, first);
+    assert_eq!(chatgpt.0.mock.prepares().len(), 1);
+}
+
 /// Claude Code connected to a deployment that keeps its setups, with the
 /// plan changed by `edit` first.
 fn kept_with(edit: impl Fn(&mut Value)) -> World {
@@ -322,15 +748,14 @@ fn kept_with(edit: impl Fn(&mut Value)) -> World {
 
 /// The deployment's next plans give the marketplace a new credential, as a
 /// fresh plan does.
-fn rotate_marketplace_credential(world: &World) {
-    let plan = world.mock.plan("claude-code").expect("a plan is served");
+fn rotate_marketplace_credential(world: &World, app: &str) {
+    let plan = world.mock.plan(app).expect("a plan is served");
     let text = serde_json::to_string(&plan)
         .expect("the plan as JSON")
         .replace("archestra_skl_token123", "archestra_skl_token456");
-    world.mock.set_plan(
-        "claude-code",
-        serde_json::from_str(&text).expect("the plan"),
-    );
+    world
+        .mock
+        .set_plan(app, serde_json::from_str(&text).expect("the plan"));
 }
 
 fn enabled_plugins(world: &World) -> Value {
@@ -360,7 +785,7 @@ fn an_earlier_marketplace_with_another_credential_goes_with_its_part() {
         .expect("enabled plugins")
         .remove("acme-skills@acme-skills");
     std::fs::write(&settings, document.to_string()).expect("settings are written");
-    rotate_marketplace_credential(&world);
+    rotate_marketplace_credential(&world, "claude-code");
 
     let (exit, person) = parts_off(&world, Part::Skills);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);

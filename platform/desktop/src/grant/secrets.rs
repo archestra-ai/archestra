@@ -747,9 +747,9 @@ mod tests {
     }
 
     /// The keychains that `security` lists for this process.
-    fn keychains(command: &str) -> Vec<String> {
+    fn keychains(args: &[&str]) -> Vec<String> {
         let output = Command::new("/usr/bin/security")
-            .arg(command)
+            .args(args)
             .output()
             .expect("security");
         String::from_utf8_lossy(&output.stdout)
@@ -762,9 +762,13 @@ mod tests {
         // A new item goes to the default keychain; a read and a delete look
         // in every keychain of the list.
         assert!(keychain.ends_with("/test.keychain-db"), "{keychain}");
-        assert_eq!(keychains("default-keychain"), [keychain]);
-        let mut searched = keychains("list-keychains");
-        searched.retain(|path| path != "/Library/Keychains/System.keychain");
+        assert_eq!(keychains(&["default-keychain"]), [keychain]);
+        // The list ends with those of the computer: the system's, and any that
+        // device management or a smart card adds.
+        let mut of_the_computer = keychains(&["list-keychains", "-d", "common"]);
+        of_the_computer.extend(keychains(&["list-keychains", "-d", "dynamic"]));
+        let mut searched = keychains(&["list-keychains"]);
+        searched.retain(|path| !of_the_computer.contains(path));
         assert_eq!(searched, [keychain]);
         // Never a dialog on the screen of the person who runs the tests.
         let _quiet = SecKeychain::disable_user_interaction().expect("no dialogs");

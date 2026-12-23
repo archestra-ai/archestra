@@ -497,7 +497,7 @@ requires = { audience = { contains = ["self"] } }
       // named like the battery's host keeps its own identity.
       "mcp-named-like-the-host": `mcp/claude-code/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\n`,
     };
-    // A replay takes at most 32 scenario files, so Cursor's run on their own.
+    // Cursor's scenarios run on their own.
     const cursorScenarios = {
       // Cursor's shell is Shell; the proxy and its hook copy \`command\` to \`cmd\`.
       "cursor-credentials": `host/archestra/Shell {\n  command: "cat ~/.aws/credentials"\n  cmd: "cat ~/.aws/credentials"\n}\nexpect allow\n${probe}`,

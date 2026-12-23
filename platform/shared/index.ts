@@ -61,6 +61,7 @@ export * from "./oauth";
 export * from "./openai-models";
 export * from "./openappa-battery-credentials";
 export * from "./openappa-battery-match";
+export * from "./openappa-validations";
 export * from "./opencode-family";
 export * from "./opencode-provider-routes";
 export * from "./organization-appearance";

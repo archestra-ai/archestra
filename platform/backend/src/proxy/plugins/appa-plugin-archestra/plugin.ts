@@ -9213,6 +9213,7 @@ const EXTERNAL_REMEDY_WORKFLOW_GUIDANCE = [
   "The organization's guardrails policy can block a tool call and offer remedy plans in its ruling.",
   "A remedy plan is the policy's own way to continue, and execute_remedy_plan applies the plan through the policy.",
   "A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next.",
+  "If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call.",
   "Apply a fitting plan with execute_remedy_plan.",
   "Use the offer_id and plan from the ruling.",
   "Multiple Continue bullets for the same blocked call are mutually exclusive alternatives: executing one invalidates the others, so call execute_remedy_plan at most once per blocked call with only the single offer_id that fits.",

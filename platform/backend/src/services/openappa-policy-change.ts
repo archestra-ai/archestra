@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { userHasPermission } from "@/auth";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
@@ -670,7 +671,7 @@ async function assertValidationSource(params: ChangeRequest) {
     );
   if (
     !PolicyTestFilesSchema.safeParse(changes.upsert).success ||
-    changes.delete.length > 32
+    changes.delete.length > OPENAPPA_VALIDATIONS_MAX
   )
     throw new ApiError(
       400,

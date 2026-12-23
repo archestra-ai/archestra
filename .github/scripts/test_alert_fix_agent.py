@@ -66,6 +66,18 @@ class AlertFixAgentTest(unittest.TestCase):
         self.assertEqual(output, f"run_url=https://frontend.archestra.dev/chat/runs/{RUN}\n")
         self.assertIn(f"https://frontend.archestra.dev/chat/runs/{RUN}", summary)
 
+    def test_leaves_mains_findings_to_release_fixer(self):
+        main_job = {"name": "Scan main agent-codex", "url": f"{JOBS}/1", "step": "Scan image"}
+        result, requests, _, _ = self.run_script(jobs=[main_job, *SCAN_JOBS], RELEASE_FIXER_OWNS_MAIN="true")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        message = self.message(requests)
+        self.assertNotIn("Scan main agent-codex", message)
+        self.assertIn("- `Scan release/1.4 p4-shim`", message)
+        self.assertIn("The Release Fixer agent has `main` tonight", message)
+        result, requests, _, _ = self.run_script(jobs=[main_job, *SCAN_JOBS], RELEASE_FIXER_OWNS_MAIN="false")
+        self.assertIn("Scan main agent-codex", self.message(requests))
+        self.assertNotIn("Release Fixer", self.message(requests))
+
     def test_a_run_started_by_hand_has_no_thread(self):
         result, requests, _, _ = self.run_script(KIND="nightly-e2e", SLACK_CHANNEL="", SLACK_THREAD_TS="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

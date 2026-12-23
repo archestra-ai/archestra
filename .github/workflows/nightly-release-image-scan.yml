@@ -128,26 +128,55 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
-      actions: read # List the failed scan jobs of this run.
+      actions: read # List the failed scan jobs of this run and tonight's release run.
+      contents: read # Check out the scripts.
       id-token: write # Workload Identity Federation to read the webhook or bot token from Secret Manager.
+      pull-requests: read # Read main's release PR and its queue state.
     outputs:
+      release-fixer-owns-main: ${{ steps.release-fixer.outputs.owned }}
       channel: ${{ steps.alert.outputs.channel }}
       ts: ${{ steps.alert.outputs.ts }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # When the Release Fixer agent takes main's release candidate later
+      # tonight (nightly-releases.yml), it fixes main's failures too.
+      - name: Ask whether Release Fixer takes main tonight
+        id: release-fixer
+        if: ${{ !inputs.test-alert }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
+          RELEASE_FIXER_ENABLED: ${{ vars.RELEASE_FIXER_GCP_SERVICE_ACCOUNT }}
+        run: python3 .github/scripts/release-fixer.py owns-main
+
       # One line per failed job: a failed "Scan image" step is a finding (or
       # a Scout outage that outlasted its retries); any other step is a build failure.
+      # Main's scans are left out when Release Fixer takes them; with nothing
+      # else failed, there is no alert.
       - name: List the failed jobs
         id: failures
         env:
           GH_TOKEN: ${{ github.token }}
           JOBS_URL: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+          OWNS_MAIN: ${{ steps.release-fixer.outputs.owned }}
         run: |
           set -euo pipefail
           failures="$(gh api --paginate "$JOBS_URL?per_page=100" --jq '
             .jobs[] | select(.conclusion == "failure") |
+            select(env.OWNS_MAIN != "true" or (.name | startswith("Scan main ") | not)) |
             ([.steps[] | select(.conclusion == "failure") | .name][0] // "setup") as $step |
             "• <\(.html_url)|\(.name)>: " + (if $step == "Scan image" then "fixable critical/high CVEs" else "failed at \($step)" end)')"
+          if [[ -z "$failures" && "$OWNS_MAIN" == "true" ]]; then
+            echo "Only main's images failed: the Release Fixer agent takes them tonight."
+            exit 0
+          fi
           {
+            echo "post=true"
             echo "details<<EOF_FAILURES"
             echo "${failures:-• No failed job was listed; check the run.}"
             echo "EOF_FAILURES"
@@ -158,6 +187,7 @@ jobs:
       # alerting secrets, so no repository secret holds it.
       - name: Post failures to #alerts
         id: alert
+        if: steps.failures.outputs.post == 'true'
         uses: $/.github/actions/post-failure-alert
         with:
           summary: 'Nightly release image scan found images a release would be held on. Fix them before cutting a release (see platform/dev/RELEASE.md, "Image CVE Gate").'
@@ -183,6 +213,7 @@ jobs:
     uses: $/.github/workflows/start-alert-fix-agent.yml
     with:
       kind: release-image-cves
+      release_fixer_owns_main: ${{ needs.notify.outputs.release-fixer-owns-main == 'true' }}
       source_run_id: ${{ github.run_id }}
       slack_channel: ${{ needs.notify.outputs.channel }}
       slack_thread_ts: ${{ needs.notify.outputs.ts }}

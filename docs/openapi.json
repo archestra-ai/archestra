@@ -131401,6 +131401,7 @@
                               "codex",
                               "chatgpt",
                               "claude-desktop",
+                              "antigravity",
                               "copilot-cli",
                               "opencode",
                               "kilo",
@@ -220199,6 +220200,7 @@
                           "codex",
                           "chatgpt",
                           "claude-desktop",
+                          "antigravity",
                           "copilot-cli",
                           "opencode",
                           "kilo",
@@ -220271,7 +220273,7 @@
                     "type": "object",
                     "properties": {
                       "clients": {
-                        "maxItems": 11,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -220284,6 +220286,7 @@
                                 "codex",
                                 "chatgpt",
                                 "claude-desktop",
+                                "antigravity",
                                 "copilot-cli",
                                 "opencode",
                                 "kilo",
@@ -220433,6 +220436,7 @@
                                   "codex",
                                   "chatgpt",
                                   "claude-desktop",
+                                  "antigravity",
                                   "copilot-cli",
                                   "opencode",
                                   "kilo",
@@ -220772,6 +220776,7 @@
                               "codex",
                               "chatgpt",
                               "claude-desktop",
+                              "antigravity",
                               "copilot-cli",
                               "opencode",
                               "kilo",
@@ -221752,6 +221757,7 @@
                             "codex",
                             "chatgpt",
                             "claude-desktop",
+                            "antigravity",
                             "copilot-cli",
                             "opencode",
                             "kilo",
@@ -223638,6 +223644,207 @@
                                   "type",
                                   "file",
                                   "at",
+                                  "name",
+                                  "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "localGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "antigravityPlugin"
+                                    ]
+                                  },
+                                  "folder": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "folder",
                                   "name",
                                   "cloneUrl"
                                 ],
@@ -224258,6 +224465,7 @@
                             "codex",
                             "chatgpt",
                             "claude-desktop",
+                            "antigravity",
                             "copilot-cli",
                             "opencode",
                             "kilo",
@@ -226198,6 +226406,207 @@
                                   "type": {
                                     "type": "string",
                                     "enum": [
+                                      "localGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "antigravityPlugin"
+                                    ]
+                                  },
+                                  "folder": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir",
+                                          "claudeDesktopStandardDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "folder",
+                                  "name",
+                                  "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "ifOn": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "ifOff": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tools",
+                                        "proxy",
+                                        "skills",
+                                        "plugins",
+                                        "launch"
+                                      ]
+                                    }
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
                                       "codexModelCatalog"
                                     ]
                                   },
@@ -226719,7 +227128,7 @@
                     "maxLength": 256
                   },
                   "clients": {
-                    "maxItems": 11,
+                    "maxItems": 12,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -226732,6 +227141,7 @@
                             "codex",
                             "chatgpt",
                             "claude-desktop",
+                            "antigravity",
                             "copilot-cli",
                             "opencode",
                             "kilo",
@@ -226822,6 +227232,7 @@
                               "codex",
                               "chatgpt",
                               "claude-desktop",
+                              "antigravity",
                               "copilot-cli",
                               "opencode",
                               "kilo",
@@ -226856,6 +227267,7 @@
                               "codex",
                               "chatgpt",
                               "claude-desktop",
+                              "antigravity",
                               "copilot-cli",
                               "opencode",
                               "kilo",
@@ -227151,6 +227563,7 @@
                       "codex",
                       "chatgpt",
                       "claude-desktop",
+                      "antigravity",
                       "copilot-cli",
                       "opencode",
                       "kilo",
@@ -228085,6 +228498,7 @@
                         "codex",
                         "chatgpt",
                         "claude-desktop",
+                        "antigravity",
                         "copilot-cli",
                         "opencode",
                         "kilo",
@@ -228151,6 +228565,7 @@
                               "codex",
                               "chatgpt",
                               "claude-desktop",
+                              "antigravity",
                               "copilot-cli",
                               "opencode",
                               "kilo",
@@ -228616,7 +229031,7 @@
                       },
                       "setups": {
                         "minItems": 1,
-                        "maxItems": 11,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -228629,6 +229044,7 @@
                                 "codex",
                                 "chatgpt",
                                 "claude-desktop",
+                                "antigravity",
                                 "copilot-cli",
                                 "opencode",
                                 "kilo",
@@ -228730,6 +229146,7 @@
                         "codex",
                         "chatgpt",
                         "claude-desktop",
+                        "antigravity",
                         "copilot-cli",
                         "opencode",
                         "kilo",
@@ -228756,6 +229173,7 @@
                           "codex",
                           "chatgpt",
                           "claude-desktop",
+                          "antigravity",
                           "copilot-cli",
                           "opencode",
                           "kilo",
@@ -232898,6 +233316,7 @@
                       "codex",
                       "chatgpt",
                       "claude-desktop",
+                      "antigravity",
                       "copilot-cli",
                       "opencode",
                       "kilo",
@@ -233106,6 +233525,7 @@
                               "codex",
                               "chatgpt",
                               "claude-desktop",
+                              "antigravity",
                               "copilot-cli",
                               "opencode",
                               "kilo",

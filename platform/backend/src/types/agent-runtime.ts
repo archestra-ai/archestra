@@ -586,6 +586,31 @@ export const GetAgentRunResponseSchema = AgentRunSessionResponseSchema.extend({
     .optional(),
 });
 
+/** A guardrail review a run waits on, as its page shows it. */
+export const AgentRunOpenappaReviewSchema = z.object({
+  offerId: z.string(),
+  digest: z
+    .string()
+    .describe("Names the review as shown; an answer must repeat it"),
+  text: z.string(),
+  tool: z.string().nullable(),
+  arguments: z.string().nullable().describe("The call's arguments as JSON"),
+  coverage: z
+    .array(z.string())
+    .nullable()
+    .describe("What approving also accepts; null when only `text` says it"),
+  expiresAt: z.date(),
+});
+
+export const DecideAgentRunOpenappaReviewSchema = z.object({
+  offerId: z.string().min(1),
+  digest: z.string().min(1),
+  decision: z.enum(["approve", "deny"]),
+});
+
+export const DecidedAgentRunOpenappaReviewSchema =
+  DecideAgentRunOpenappaReviewSchema.omit({ digest: true });
+
 export const UpdateAgentRunSchema = createUpdateSchema(schema.agentRunsTable)
   .pick({ title: true, pinnedAt: true, projectId: true })
   .extend({

@@ -84,8 +84,10 @@ import {
   peekHitlDecision,
   recordHitlAnswerNotRecorded,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
   renewHitlReview,
   resolveHitlInspectableAnswer,
+  runtimeWorkspaceOfReview,
   sealHitlClosure,
 } from "@/openappa/hitl-review";
 import {
@@ -1597,6 +1599,16 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         askedInForm =
           offerIds.length > 0 &&
           (await hitlReviewAskedInForm({ session: binding.session, offerIds }));
+        if (
+          offerIds.length > 0 &&
+          (await runtimeWorkspaceOfReview(binding.session))
+        ) {
+          // A run's review is answered on its run page, never through its
+          // client. The gateway tells the model so.
+          toolCalls.push(prepared);
+          changed ||= prepared !== call;
+          continue;
+        }
         const canonical = await canonicalizeHitlAskUserCall({
           binding,
           call: prepared,
@@ -10442,6 +10454,7 @@ function reviewStatusInstruction(
   const instructions = {
     review_required:
       "Ask the user with the declared ask_user tool and this offer ID in remedy_offer_ids. The platform shows the exact review with Approve and Deny choices. Call execute_remedy_plan again only after the user approves.",
+    review_pending: RUNTIME_REVIEW_PENDING_MESSAGE,
     review_declined:
       "The client declined the approval review. That is not a human denial. The protected call remains blocked; no ruling was granted. Do not reopen this review.",
     review_unanswered:

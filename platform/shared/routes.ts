@@ -739,6 +739,8 @@ export const RouteId = {
   StartAgentRun: "startAgentRun",
   GetMyAgentRuns: "getMyAgentRuns",
   GetMyAgentRun: "getMyAgentRun",
+  GetAgentRunOpenappaReview: "getAgentRunOpenappaReview",
+  DecideAgentRunOpenappaReview: "decideAgentRunOpenappaReview",
   UpdateAgentRun: "updateAgentRun",
   CancelAgentRun: "cancelAgentRun",
   ContinueAgentRun: "continueAgentRun",

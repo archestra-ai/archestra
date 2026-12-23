@@ -35,10 +35,12 @@ const {
   bulkDeleteAgentWorkspaces,
   cancelAgentRun,
   continueAgentRun,
+  decideAgentRunOpenappaReview,
   deleteAgentRun,
   deleteAgentWorkspace,
   getAgentRuntimePreflight,
   getAgentRuns,
+  getAgentRunOpenappaReview,
   getMyAgentRun,
   getMyAgentRuns,
   setAgentRuntimeCredential,
@@ -290,6 +292,40 @@ export function useContinueAgentRun() {
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["agent-runs"] }),
+  });
+}
+
+/** The approval a live run waits on, or null. */
+export function useAgentRunOpenappaReview(taskId: string) {
+  return useQuery({
+    queryKey: [...agentRunQueryKey(taskId), "openappa-review"],
+    queryFn: async () => {
+      const { data, error } = await getAgentRunOpenappaReview({
+        path: { taskId },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+    enabled: !!taskId,
+    refetchInterval: 2_000,
+  });
+}
+
+export function useDecideAgentRunOpenappaReview(taskId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      body: archestraApiTypes.DecideAgentRunOpenappaReviewData["body"],
+    ) => {
+      const { data, error } = await decideAgentRunOpenappaReview({
+        path: { taskId },
+        body,
+      });
+      if (error) throw reportApiError(error);
+      return data;
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: agentRunQueryKey(taskId) }),
   });
 }
 

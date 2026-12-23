@@ -36,6 +36,7 @@ import {
   AgentRunLogs,
   type AgentRunLogsHandle,
 } from "@/components/agent-run-logs";
+import { AgentRunOpenappaReview } from "@/components/agent-run-openappa-review";
 import { AgentRunSchedulePanel } from "@/components/agent-run-schedule-panel";
 import {
   AgentRunState,
@@ -676,6 +677,9 @@ export function AgentRunChatSession({
                 </>
               )}
             </InlineNotice>
+          )}
+          {run && live && canAttach && (
+            <AgentRunOpenappaReview taskId={run.taskId} />
           )}
           {showLiveTerminal ? (
             <AgentRunTerminal

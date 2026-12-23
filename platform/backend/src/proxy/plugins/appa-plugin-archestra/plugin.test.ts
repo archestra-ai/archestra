@@ -78,6 +78,7 @@ import { syncDriveCatalog } from "@/test/openappa-google-drive";
 import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { mockToolBatch } from "@/test/openappa-native-mock";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
+import { seedRuntimeRun } from "@/test/runtime-run";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
 import {
@@ -3859,6 +3860,65 @@ describe("asking through the client's own question tool", () => {
       }
     },
   );
+
+  test("a run's approval question is never turned into its client's own question", async ({
+    makeOrganization,
+    makeUser,
+    makeAgent,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { session } = await seedRuntimeRun({
+      organizationId,
+      userId: (await makeUser()).id,
+      agentId: (await makeAgent({ organizationId })).id,
+    });
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: session.session_id,
+      organizationId,
+      callerId: session.caller_id,
+    });
+    context.headers = { "user-agent": "claude-cli/2.1.196" };
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    trusted.request = {
+      tools: {
+        control: { name: "archestra__execute_remedy_plan" },
+        notice: { name: "archestra__get_remedy_plans" },
+        askUser: { name: "archestra__ask_user" },
+        platformToolNames: new Set(["archestra__ask_user"]),
+        namespaces: new Map(),
+      },
+      customTools: new Set(),
+      declaredTools: [{ name: "AskUserQuestion" }],
+      session: {},
+    };
+    await stageHitlReview({
+      session: trusted.session,
+      review: { offerId: "offer-run", text: "Canonical HITL review." },
+    });
+
+    await plugin.onSessionInit(context);
+    const prepared = await plugin.onPrepareToolCalls({
+      ...context,
+      toolCalls: [
+        {
+          id: "toolu_review",
+          name: "archestra__ask_user",
+          arguments: JSON.stringify({
+            question: "Approve?",
+            options: [{ label: "Approve" }, { label: "Deny" }],
+            remedy_offer_ids: ["offer-run"],
+          }),
+        },
+      ],
+    });
+    expect(prepared).toMatchObject({
+      decision: "allow",
+      toolCalls: [{ name: "archestra__ask_user" }],
+    });
+  });
 
   test.each([
     {

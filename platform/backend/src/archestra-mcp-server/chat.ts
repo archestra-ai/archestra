@@ -19,7 +19,9 @@ import {
   hitlRulingFromLabels,
   peekHitlDecision,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
   resolveHitlInspectableAnswer,
+  runtimeWorkspaceOfReview,
   reviewSessionFromTrajectory,
   sealHitlClosure,
 } from "@/openappa/hitl-review";
@@ -159,6 +161,8 @@ const registry = defineArchestraTools([
       const review = remedyReviewScope(args, context);
       const liveOffers = review?.ids ?? [];
       const session = review?.session;
+      if (session && (await runtimeWorkspaceOfReview(session)))
+        return errorResult(RUNTIME_REVIEW_PENDING_MESSAGE);
       const hitlArgs = session
         ? await getHitlAskUserArguments({
             session,

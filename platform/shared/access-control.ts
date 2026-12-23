@@ -630,6 +630,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetMyAgentRun]: {},
   [RouteId.UpdateAgentRun]: {},
   [RouteId.CancelAgentRun]: {},
+  [RouteId.GetAgentRunOpenappaReview]: {},
+  [RouteId.DecideAgentRunOpenappaReview]: {},
   [RouteId.ContinueAgentRun]: {},
   [RouteId.DeleteAgentWorkspace]: {},
   [RouteId.ReadAgentWorkspaceFile]: {},

@@ -15,7 +15,7 @@ use tokio::process::Command;
 
 use crate::ipc::{CuratorInput, CuratorOutput};
 use crate::mcp::{MCP_PATH, McpTools, router};
-use crate::relay::{StopReason, lock};
+use crate::relay::{HostLink, StopReason, lock};
 use crate::tools::FINISH_TOOL;
 use crate::{CuratorError, Prepared, prepare};
 
@@ -66,7 +66,7 @@ pub struct ClaudeAgent {
 }
 
 /// Runs one scope's curation with Claude Code. `input.model` is a Claude Code model name, such as
-/// `opus`; `input.max_turns` caps its turns and `input.timeout_secs` the whole run.
+/// `opus`; `input.max_turns` caps its turns and `input.timeout_secs` the time without a new decision.
 pub async fn run_with_claude(
     input: CuratorInput,
     agent: ClaudeAgent,
@@ -139,7 +139,7 @@ pub async fn run_with_claude(
 
     let started = Instant::now();
     let limit = Duration::from_secs(input.timeout_secs.get());
-    let ended = run(command, dir.path(), &message, limit, &finished).await;
+    let ended = run(command, dir.path(), &message, &link, limit, &finished).await;
     drop(serving);
     if let Some(stop) = link.stop_reason() {
         return Err(match stop {
@@ -160,7 +160,7 @@ pub async fn run_with_claude(
         return Ok(output);
     }
     match ended {
-        Ended::TimedOut => Err(CuratorError::TimedOut(input.timeout_secs.get())),
+        Ended::Stalled => Err(CuratorError::Stalled(input.timeout_secs.get())),
         Ended::Failed(e) => Err(CuratorError::Agent(eyre::eyre!(e))),
         Ended::Exited(output) => match report {
             Some(report) if report.is_error => Err(CuratorError::Agent(eyre::eyre!(
@@ -235,16 +235,17 @@ struct Output {
 
 enum Ended {
     Exited(Output),
-    TimedOut,
+    Stalled,
     Failed(String),
 }
 
-/// Runs Claude Code to its end, its whole time limit at most, and at most [`AFTER_FINISH`] past
+/// Runs Claude Code to its end, while it goes on deciding insights, and at most [`AFTER_FINISH`] past
 /// an accepted finish.
 async fn run(
     mut command: Command,
     dir: &Path,
     prompt: &str,
+    link: &HostLink,
     limit: Duration,
     finished: &tokio::sync::Notify,
 ) -> Ended {
@@ -269,19 +270,17 @@ async fn run(
     {
         return Ended::Failed(format!("cannot send Claude Code its brief: {e}"));
     }
-    let deadline = tokio::time::Instant::now() + limit;
     let waiting = child.wait_with_output();
     tokio::pin!(waiting);
     let exited = tokio::select! {
         exited = &mut waiting => Some(exited),
-        () = tokio::time::sleep_until(deadline) => None,
+        () = link.stalled(limit) => None,
         () = finished.notified() => {
-            let grace = (tokio::time::Instant::now() + AFTER_FINISH).min(deadline);
-            tokio::time::timeout_at(grace, &mut waiting).await.ok()
+            tokio::time::timeout(AFTER_FINISH, &mut waiting).await.ok()
         }
     };
     match exited {
-        None => Ended::TimedOut,
+        None => Ended::Stalled,
         Some(Err(e)) => Ended::Failed(format!("Claude Code failed: {e}")),
         Some(Ok(output)) => Ended::Exited(Output {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

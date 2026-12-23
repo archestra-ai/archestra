@@ -292,9 +292,9 @@ async function curateScope(params: ScopeParams): Promise<void> {
   }
 }
 
-// The agent explores as much as a scope needs; the wall clock allows 200 turns at ~12 s each.
+// The agent explores as much as a scope needs. The longest it went between two decisions was 3 min.
 const AGENT_MAX_TURNS = 200;
-const AGENT_TIMEOUT_SECS = 2400;
+const AGENT_TIMEOUT_SECS = 1200;
 
 type ScopeParams = {
   run: RunContext;

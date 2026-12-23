@@ -49,6 +49,7 @@ import {
   withHostToolRules,
 } from "./host-tool-rules";
 import { parsePolicyToml } from "./policy-text";
+import type { RepositoryBatteries } from "./repository-batteries";
 
 /** How each resolved entry deploys here, by its `include` spelling. */
 export type DeployedEntries = ReadonlyMap<string, DeployedBattery>;
@@ -103,6 +104,8 @@ type BoundPolicy = {
   included?: ExpandedRoot["included"];
   /** Why they could not be folded in; `content` then leaves them out. */
   foldErrors?: string[];
+  /** The policy repository's own batteries the root includes, by content hash. */
+  repositoryBatteries: RepositoryBatteries;
 };
 
 /**
@@ -149,8 +152,8 @@ export function packageContentHash(files: BatteryPackageFile[]): string {
  * Resolution is exact. A bundled spelling resolves to the bundled battery of that
  * name at the current pin and to nothing else; a hashed spelling resolves to the
  * organization's stored package with exactly that content hash, whose manifest must
- * name the same battery. There is no by-name fallback and an upload never shadows a
- * bundled battery.
+ * name the same battery, or to a battery of the policy repository's own the caller
+ * read. There is no by-name fallback and an upload never shadows a bundled battery.
  */
 class OpenAppaDeclarations {
   /** Presented by the runtime on every helper consult; minted at boot, never stored. */
@@ -207,7 +210,10 @@ class OpenAppaDeclarations {
   async resolve(params: {
     organizationId: string;
     content: string;
+    /** The policy repository's batteries `content` spells by their hash. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<PolicyResolution> {
+    const { repositoryBatteries } = params;
     const native = await loadNative();
     const declarations = await native.parseOpenappaDeclarations(params.content);
     const errors = [...declarations.errors];
@@ -227,6 +233,11 @@ class OpenAppaDeclarations {
         );
         continue;
       }
+      if (
+        spelling.packageHash !== null &&
+        repositoryBatteries?.has(spelling.packageHash)
+      )
+        spelling.source = "repository";
       declared.push({ entry: include.entry, line: include.line, spelling });
     }
     // Entries resolve against the bundle and the package store independently,
@@ -239,6 +250,7 @@ class OpenAppaDeclarations {
         this.resolveSpelling({
           organizationId: params.organizationId,
           ...spelling,
+          repositoryBatteries,
         }),
     );
     const batteries = settled.map((result) => {
@@ -255,7 +267,10 @@ class OpenAppaDeclarations {
     );
     return {
       entries,
-      aliases: declarations.serverAliases,
+      aliases: [
+        ...declarations.serverAliases,
+        ...ownServerAliases(entries, declarations.serverAliases),
+      ],
       credentials: Object.fromEntries(
         declarations.credentials.map(({ variable, key }) => [variable, key]),
       ),
@@ -307,6 +322,8 @@ class OpenAppaDeclarations {
   async resolveWithBindings(params: {
     organizationId: string;
     content: string;
+    /** Batteries read elsewhere than the accepted commit, for a text already expanded. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<BoundPolicy> {
     const { organizationId } = params;
     // The repository files the root includes are folded in first: everything
@@ -318,13 +335,20 @@ class OpenAppaDeclarations {
     const content = failed
       ? openappaRepositoryIncludes.withoutFiles(params.content)
       : expanded.content;
-    const included = failed
-      ? { foldErrors: expanded.errors }
-      : expanded.included.length > 0
-        ? { included: expanded.included }
-        : {};
+    const repositoryBatteries = new Map([
+      ...(params.repositoryBatteries ?? []),
+      ...expanded.batteries,
+    ]);
+    const included = {
+      repositoryBatteries,
+      ...(failed
+        ? { foldErrors: expanded.errors }
+        : expanded.included.length > 0
+          ? { included: expanded.included }
+          : {}),
+    };
     const [resolution, bindings] = await Promise.all([
-      this.resolve({ organizationId, content }),
+      this.resolve({ organizationId, content, repositoryBatteries }),
       OpenAppaCredentialBindingModel.list(organizationId),
     ]);
     const credentialSource: Record<string, CredentialSource> =
@@ -738,6 +762,7 @@ class OpenAppaDeclarations {
     name: string;
     source: BatterySource;
     packageHash: string | null;
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<NativeBatteryPackage | null> {
     const { organizationId, name, source, packageHash } = params;
     if (source === "bundled")
@@ -747,6 +772,10 @@ class OpenAppaDeclarations {
         ) ?? null
       );
     if (packageHash === null) return null;
+    if (source === "repository") {
+      const battery = params.repositoryBatteries?.get(packageHash);
+      return battery?.name === name ? battery : null;
+    }
     // Bytes under a hash never change, so an inspected package is reusable; the
     // files column is only read when nothing inspected them yet.
     const cached = this.inspected.get(packageHash);
@@ -858,6 +887,29 @@ function classify(entry: string): EntrySpelling | null {
   if (uploaded)
     return { name: uploaded[1], source: "upload", packageHash: uploaded[2] };
   return null;
+}
+
+/**
+ * The servers a repository battery governs without an alias: a tool's native
+ * name starts with its server's prefix, so a namespace the root binds to no
+ * server is the prefix itself.
+ */
+function ownServerAliases(
+  entries: readonly EntryResolution[],
+  bound: readonly AliasDeclaration[],
+): AliasDeclaration[] {
+  const named = new Set(bound.map((alias) => alias.namespace));
+  return entries
+    .filter((entry) => entry.source === "repository")
+    .flatMap((entry) =>
+      (entry.battery?.namespaces ?? [])
+        .filter((namespace) => !named.has(namespace))
+        .map((namespace) => ({
+          namespace,
+          servers: [namespace],
+          line: entry.line,
+        })),
+    );
 }
 
 /** What identifies a grant across revisions: the battery and the variable, not the key. */

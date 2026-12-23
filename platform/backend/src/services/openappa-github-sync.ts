@@ -5,6 +5,7 @@ import {
   getGithubWebOrigin,
   gitHostFromUrl,
   isBuiltInCatalogId,
+  OPENAPPA_VALIDATIONS_MAX,
   parseFullToolName,
   TimeInMs,
 } from "@archestra/shared";
@@ -41,6 +42,7 @@ import {
   openappaBatteriesService,
 } from "@/openappa/batteries";
 import { batteryRootChange } from "@/openappa/battery-root-change";
+import { prospectiveDeployment } from "@/openappa/battery-target";
 import {
   addedGrants,
   openappaDeclarations,
@@ -48,10 +50,12 @@ import {
 } from "@/openappa/declarations";
 import {
   asRecord,
+  includesRepositoryBatteries,
   isPolicyChangeBranch,
   isServerRulesBranch,
   isServerRulesFile,
   isServerRulesFolder,
+  REPOSITORY_BATTERIES_INCLUDE,
   repositoryIncludePaths,
   requesterOf,
   SELF_SERVICE_INCLUDE_BRANCH,
@@ -62,8 +66,15 @@ import {
   withoutRepositoryIncludes,
   withRequester,
 } from "@/openappa/policy-text";
+import {
+  REPOSITORY_BATTERIES_FOLDER,
+  type RepositoryBatteries,
+  strayBatteryFiles,
+} from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
+import { serverValidationsRefusal } from "@/openappa/validation-inspection";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
+import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import {
   checkGrantsAfterRefusal,
@@ -408,10 +419,11 @@ export async function createAppaGithubRepository(params: {
   const policy = await guardrailsPolicyService.get(params.organizationId);
   // A repository setup starts gets the servers' folder included from the
   // first commit, so no later pull request has to add the line.
-  const seed =
+  const seed = await withRepositoryBatteriesInclude(
     selfService && params.githubAppConfigId
       ? await withServerRulesInclude(policy.content, selfServiceDirectory)
-      : policy.content;
+      : policy.content,
+  );
   if (Buffer.byteLength(seed) > 1024 * 1024)
     throw new ApiError(
       400,
@@ -564,26 +576,29 @@ export async function createAppaGithubRepository(params: {
       // policy and what it reads beside it; identical bytes need no commit.
       // A copy that already holds files the policy's globs would read, and
       // that were never in the policy, loses them in the same commit.
+      const remove = await regularStrayFilesToRemove({
+        base,
+        token,
+        commit: parent,
+        content: seed,
+        policyPath: "appa.toml",
+        files,
+      });
+      const batteries = batteryFoldersOf("appa.toml", remove);
       const outcome = await commitSetupFiles({
         base,
         token,
         branch,
         parent,
         files,
-        remove: await regularStrayFilesToRemove({
-          base,
-          token,
-          commit: parent,
-          content: seed,
-          policyPath: "appa.toml",
-          files,
-        }),
+        remove,
         message: await setupMessage(params.userId),
         pull: {
           title: SETUP_TITLE,
-          body: setupPullBody(transfer, false, "github"),
+          body: setupPullBody(transfer, false, "github", batteries),
         },
-        direct: true,
+        // A battery holds an organization's own code: a person sees it go.
+        direct: batteries.length === 0,
       });
       setupPullRequestNumber = outcome.setupPullRequestNumber;
       setupCommit = outcome.setupCommit;
@@ -684,26 +699,33 @@ async function proposeSetupPullRequest(params: {
           )
         : []),
     ]);
+    // Files the repository holds that the policy's globs or its batteries
+    // include would read, and that were never in the policy, go in the same
+    // commit.
+    const remove = await regularStrayFilesToRemove({
+      base,
+      token,
+      commit: parent,
+      content: params.seed,
+      policyPath: path,
+      files,
+    });
     const outcome = await commitSetupFiles({
       base,
       token,
       branch,
       parent,
       files,
-      // Files the repository holds that the policy's globs would read, and
-      // that were never in the policy, go in the same commit.
-      remove: await regularStrayFilesToRemove({
-        base,
-        token,
-        commit: parent,
-        content: params.seed,
-        policyPath: path,
-        files,
-      }),
+      remove,
       message: await setupMessage(params.userId),
       pull: {
         title: SETUP_TITLE,
-        body: setupPullBody(params.transfer, true, "github"),
+        body: setupPullBody(
+          params.transfer,
+          true,
+          "github",
+          batteryFoldersOf(path, remove),
+        ),
       },
       direct: false,
     });
@@ -792,13 +814,14 @@ async function createAppaGitlabProject(params: {
     gitlabTokenId: params.gitlabTokenId,
   });
   const policy = await guardrailsPolicyService.get(params.organizationId);
-  if (Buffer.byteLength(policy.content) > 1024 * 1024)
+  const seed = await withRepositoryBatteriesInclude(policy.content);
+  if (Buffer.byteLength(seed) > 1024 * 1024)
     throw new ApiError(400, "The current policy exceeds the 1 MiB sync limit");
   const validationDirectory =
     params.validationDirectory ?? VALIDATION_DIRECTORY;
   const transfer = await collectSetupTransfer({
     organizationId: params.organizationId,
-    seed: policy.content,
+    seed,
     current: policy.content,
   });
   const repo = params.owner ? `${params.owner}/${params.name}` : params.name;
@@ -835,9 +858,9 @@ async function createAppaGitlabProject(params: {
         repo,
         ref: params.ref ?? null,
         policyPath: path,
-        content: policy.content,
+        content: seed,
         files: [
-          { path, content: policy.content },
+          { path, content: seed },
           ...transferredFiles(transfer, { path, validationDirectory }),
           ...(templateFilesApply({ path, validationDirectory })
             ? await driftedTemplateFiles(async (file) => {
@@ -852,7 +875,13 @@ async function createAppaGitlabProject(params: {
             : []),
         ],
         title: "Seed current OpenAPPA policy",
-        summary: setupPullBody(transfer, true, "gitlab"),
+        summary: (removed) =>
+          setupPullBody(
+            transfer,
+            true,
+            "gitlab",
+            batteryFoldersOf(path, removed),
+          ),
       });
       seeded = {
         repo,
@@ -868,7 +897,7 @@ async function createAppaGitlabProject(params: {
         ...(await openappaGitlab.seedExisting({
           access,
           repo,
-          policy: policy.content,
+          policy: seed,
           transferred: transferredFiles(transfer, {
             path: "appa.toml",
             validationDirectory,
@@ -880,7 +909,7 @@ async function createAppaGitlabProject(params: {
       access,
       namespace: params.owner || null,
       name: params.name,
-      policy: policy.content,
+      policy: seed,
       transferred: transferredFiles(transfer, {
         path: "appa.toml",
         validationDirectory,
@@ -1193,6 +1222,25 @@ async function withServerRulesInclude(
 ): Promise<string> {
   const entry = serverRulesInclude(directory);
   if (repositoryIncludePaths(content).includes(entry)) return content;
+  return withSetupInclude(content, entry);
+}
+
+/**
+ * The policy with the repository's battery folders included, so a battery
+ * pushed to `batteries/` loads without a policy change.
+ */
+async function withRepositoryBatteriesInclude(
+  content: string,
+): Promise<string> {
+  return includesRepositoryBatteries(content)
+    ? content
+    : withSetupInclude(content, REPOSITORY_BATTERIES_INCLUDE);
+}
+
+async function withSetupInclude(
+  content: string,
+  entry: string,
+): Promise<string> {
   try {
     return await withIncludeEntry(content, entry);
   } catch (error) {
@@ -1250,7 +1298,7 @@ export async function syncAppaGithubPolicy(organizationId: string) {
     }
     const { content } = read;
     const commit = { sha: read.commitSha };
-    const { local } = await checkCommitPolicy({
+    const { local, changed } = await checkCommitPolicy({
       organizationId,
       source: { ...row, repo },
       commitSha: commit.sha,
@@ -1272,8 +1320,8 @@ export async function syncAppaGithubPolicy(organizationId: string) {
       return;
     }
     await openappaBatteriesService.recompileOrganizations([organizationId]);
-    if (local.revision === 0 || local.contentHash !== contentHash)
-      await queuePolicyValidation(organizationId, contentHash);
+    if (local.revision === 0 || local.contentHash !== contentHash || changed)
+      await queuePolicyValidation(organizationId, contentHash, commit.sha);
     // The files beside the policy, from this version's template: what
     // differs at the accepted commit is proposed as a pull request. Never
     // fails the pull; the outcome shows in the Git sync settings.
@@ -1345,19 +1393,17 @@ async function checkCommitPolicy(params: {
   content: string;
 }): Promise<{
   local: Awaited<ReturnType<typeof guardrailsPolicyService.get>>;
+  /** Whether what the policy composes from moved: its text, a file or a battery it includes. */
+  changed: boolean;
 }> {
   const { organizationId, content } = params;
   const local = await guardrailsPolicyService.get(organizationId);
-  // The repository files the pulled policy includes are read at the same
-  // commit and checked folded in; the policy text is stored as written.
+  // The repository files and batteries the pulled policy includes are read at
+  // the same commit and checked folded in; the text is stored as written.
   const pulled = await openappaRepositoryIncludes.foldAt({
-    organizationId,
+    source: { ...params.source, organizationId },
+    commit: params.commitSha,
     content,
-    files: await openappaRepositoryIncludes.read({
-      source: params.source,
-      commit: params.commitSha,
-      paths: repositoryIncludePaths(content),
-    }),
   });
   if (pulled.errors.length > 0)
     throw new ApiError(400, pulled.errors.join("\n"));
@@ -1375,15 +1421,18 @@ async function checkCommitPolicy(params: {
   );
   if (credentialErrors.length > 0)
     throw new ApiError(400, credentialErrors.join("\n"));
+  const repositoryBatteries = new Map([...kept.batteries, ...pulled.batteries]);
   const resolved = await resolvePair({
     organizationId,
     local: previous,
     pulled: pulled.content,
+    repositoryBatteries,
   });
   const validation = await guardrailsPolicyService
     .validate(pulled.content, {
       organizationId,
       previous,
+      repositoryBatteries,
       resolved: { submitted: resolved.pulled, previous: resolved.local },
     })
     .catch((error) => {
@@ -1400,7 +1449,11 @@ async function checkCommitPolicy(params: {
   if (!validation.valid)
     throw new ApiError(
       400,
-      "APPA rejected this policy. Use a valid, self-contained TOML policy whose battery includes this deployment can answer.",
+      [
+        "APPA rejected this policy.",
+        ...validation.errors,
+        ...waitingForCredentials(resolved.pulled),
+      ].join("\n"),
     );
   const granted = uploadedGrants(resolved);
   if (granted.length > 0)
@@ -1415,17 +1468,39 @@ async function checkCommitPolicy(params: {
           ", and ",
         )}. A pull cannot give a credential to new code; remove the include, or unbind the variable.`,
     );
-  return { local };
+  return { local, changed: pulled.content !== previous };
+}
+
+/**
+ * A battery whose credentials are not all bound composes without the file that
+ * reads them. The policy is then refused for using what that file declares,
+ * and the refusal names the declaration, not what to do.
+ */
+function waitingForCredentials(resolution: PolicyResolution): string[] {
+  return resolution.entries.flatMap(({ name, battery }) => {
+    if (!battery) return [];
+    const missing = prospectiveDeployment(
+      battery,
+      sandboxRuntimeService.isEnabled,
+    ).credentials.filter((variable) => !resolution.credentials[variable]);
+    return missing.length > 0
+      ? [
+          `The ${name} battery waits for ${missing.join(" and ")}, and the policy cannot use everything it declares until then. Merge the battery first, connect its credentials on the Batteries page, then add the lines that use it.`,
+        ]
+      : [];
+  });
 }
 
 async function queuePolicyValidation(
   organizationId: string,
   policyHash: string,
+  sourceCommit: string,
 ) {
   try {
     await OpenAppaPolicyTestsModel.enqueuePolicyValidation(
       organizationId,
       policyHash,
+      sourceCommit,
     );
   } catch (error) {
     logger.warn(
@@ -2537,7 +2612,7 @@ function checkSummary(outcome: PullOutcome) {
   if (outcome.accepted && outcome.skipped)
     return {
       title: "No policy files changed",
-      summary: `This pull request changes nothing Git sync reads: not the policy file, no file it includes, no MCP server rules file and no validation. ${archestraMcpBranding.appName} checked nothing.`,
+      summary: `This pull request changes nothing Git sync reads: not the policy file, no file it includes, no battery, no MCP server rules file and no validation. ${archestraMcpBranding.appName} checked nothing.`,
     };
   return outcome.accepted
     ? {
@@ -2706,8 +2781,12 @@ async function judgeGithubPull(params: {
         reason: `${appName} checks who may change each file in a pull request of up to ${MAX_PULL_FILES} files. Split this one.`,
       },
     };
+  const suite = await OpenAppaPolicyTestsModel.find(source.organizationId);
+  const validationFolder =
+    suite?.directory || source.validationDirectory || VALIDATION_DIRECTORY;
   const governed = governedFiles(
     source,
+    validationFolder,
     changed.flatMap((file) =>
       [file.filename, file.previous_filename].filter(
         (path): path is string => typeof path === "string",
@@ -2804,11 +2883,15 @@ async function judgeGithubPull(params: {
     });
     if (!permissions.guardrailsPolicy?.includes("update")) {
       // A server's editor may change the policy file only to attach or
-      // detach a bundled battery for servers they may edit, from a server's
-      // branch, while self-service is in force.
+      // detach a bundled battery for servers they may edit, with validations
+      // of those servers alone, from a server's branch, while self-service is
+      // in force.
+      const validations = policyFiles.filter((path) => path !== source.path);
       const batteries =
-        policyFiles.length === 1 &&
-        policyFiles[0] === source.path &&
+        policyFiles.includes(source.path) &&
+        validations.every((path) =>
+          isValidationFile(source, validationFolder, path),
+        ) &&
         isServerRulesBranch(params.ref ?? "") &&
         selfServiceActive(
           await OpenAppaGithubSyncModel.find(source.organizationId),
@@ -2817,6 +2900,7 @@ async function judgeGithubPull(params: {
               ...params,
               userId,
               email,
+              validations,
               prefixes:
                 prefixes ?? (await catalogToolPrefixes(source.organizationId)),
             })
@@ -2847,8 +2931,9 @@ async function judgeGithubPull(params: {
 /**
  * Whether a member without the permission to update guardrails may make a
  * pull request's change to the policy file: false when it only attaches or
- * detaches bundled batteries for MCP servers they may edit, else the refusal
- * to post. Null for a read that failed for now.
+ * detaches bundled batteries for MCP servers they may edit, with validations
+ * that call those servers' tools alone, else the refusal to post. Null for a
+ * read that failed for now.
  */
 async function batteryChangeRefusal(params: {
   source: PolicySource;
@@ -2857,6 +2942,8 @@ async function batteryChangeRefusal(params: {
   branch: string;
   userId: string;
   email: string;
+  /** The validations the pull request changes with the policy file. */
+  validations: string[];
   prefixes: Awaited<ReturnType<typeof catalogToolPrefixes>>;
 }): Promise<PullOutcome | false | null> {
   const { source, base, prefixes } = params;
@@ -2891,11 +2978,22 @@ async function batteryChangeRefusal(params: {
   }
   let before: string | null;
   let after: string | null;
+  // Each validation as it was and as it becomes, whichever of the two exist.
+  let validations: { path: string; content: string }[];
+  const versionsOf = (path: string) =>
+    Promise.all(
+      [mergeBase, params.head].map((commit) =>
+        githubFileAt({ base, token, commit, path }),
+      ),
+    );
   try {
-    [before, after] = await Promise.all([
-      githubFileAt({ base, token, commit: mergeBase, path: source.path }),
-      githubFileAt({ base, token, commit: params.head, path: source.path }),
-    ]);
+    [before = null, after = null] = await versionsOf(source.path);
+    const files = await Promise.all(params.validations.map(versionsOf));
+    validations = params.validations.flatMap((path, index) =>
+      (files[index] ?? []).flatMap((content) =>
+        content === null ? [] : [{ path, content }],
+      ),
+    );
   } catch (err) {
     logger.warn(
       { organizationId: source.organizationId, repo: source.repo, err },
@@ -2973,32 +3071,28 @@ async function batteryChangeRefusal(params: {
         )} in the MCP registry`,
       );
   }
+  for (const file of validations) {
+    const refused = await serverValidationsRefusal([file], change.prefixes);
+    if (refused) return refuse(refused);
+  }
   return false;
 }
 
 /**
  * The changed files Git sync reads, with the tool prefix of each server
- * rules file: the policy file and any `.toml` beside or below it, and the
- * validations folder.
+ * rules file: the policy file and any `.toml` beside or below it, every file
+ * of the battery folders, and the validations folder.
  */
 function governedFiles(
   source: PolicySource,
+  validationFolder: string,
   paths: string[],
 ): Array<{ path: string; prefix: string | null }> {
   const folder = repositoryPath(source, "");
-  const validations = repositoryPath(
-    source,
-    source.validationDirectory || "traces",
-  );
   const within = (path: string, parent: string) =>
     parent === "" || path === parent || path.startsWith(`${parent}/`);
-  // Sync reads the `.appa` files directly in the validations folder and
-  // nothing else there: a README beside them is not the policy's.
-  const validation = (path: string) =>
-    path.startsWith(`${validations}/`) &&
-    path.endsWith(".appa") &&
-    !path.slice(validations.length + 1).includes("/");
   const servers = serverRulesFolderOf(source);
+  const batteries = repositoryPath(source, REPOSITORY_BATTERIES_FOLDER);
   const seen = new Set<string>();
   return paths.flatMap((path) => {
     if (seen.has(path)) return [];
@@ -3009,11 +3103,30 @@ function governedFiles(
     if (
       path === source.path ||
       (within(path, folder) && path.endsWith(".toml")) ||
-      validation(path)
+      within(path, batteries) ||
+      isValidationFile(source, validationFolder, path)
     )
       return [{ path, prefix: null }];
     return [];
   });
+}
+
+/**
+ * Whether a file is a validation: a `.appa` file directly in the validations
+ * folder, which sync reads from the repository's root, or in the folder of
+ * that name beside the policy file. A README beside them is not the policy's.
+ */
+function isValidationFile(
+  source: PolicySource,
+  validationFolder: string,
+  path: string,
+): boolean {
+  return [validationFolder, repositoryPath(source, validationFolder)].some(
+    (folder) =>
+      path.startsWith(`${folder}/`) &&
+      path.endsWith(".appa") &&
+      !path.slice(folder.length + 1).includes("/"),
+  );
 }
 
 /**
@@ -3200,9 +3313,10 @@ async function postGithubCheck(params: {
  * The stored bindings a pull would newly hand to an uploaded battery. The
  * pulled text names no credential (`credentialErrors` refuses it), so every
  * grant is a binding reaching an included battery. A bundled battery is code
- * this deployment ships and the binding was set for it; an uploaded package
- * reading a bound variable is code the repository chose, so the pull is
- * refused rather than left for someone to approve.
+ * this deployment ships and the binding was set for it, and the review of the
+ * pull request approved a repository battery's own code; an uploaded package
+ * reading a bound variable is code nobody reviewing the repository sees, so
+ * the pull is refused rather than left for someone to approve.
  */
 function uploadedGrants(params: {
   local: PolicyResolution;
@@ -3211,7 +3325,7 @@ function uploadedGrants(params: {
   const { local, pulled } = params;
   const uploaded = new Set(
     pulled.entries
-      .filter((entry) => entry.source !== "bundled")
+      .filter((entry) => entry.source === "upload")
       .map((entry) => entry.name),
   );
   return addedGrants(
@@ -3228,16 +3342,19 @@ async function resolvePair(params: {
   organizationId: string;
   local: string;
   pulled: string;
+  repositoryBatteries: RepositoryBatteries;
 }): Promise<{ local: PolicyResolution; pulled: PolicyResolution }> {
-  const { organizationId } = params;
+  const { organizationId, repositoryBatteries } = params;
   const [local, pulled] = await Promise.all([
     openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.local,
+      repositoryBatteries,
     }),
     openappaDeclarations.resolveWithBindings({
       organizationId,
       content: params.pulled,
+      repositoryBatteries,
     }),
   ]);
   return { local: local.resolution, pulled: pulled.resolution };
@@ -3602,7 +3719,7 @@ async function githubFileAt(params: {
  * validations are the ones kept locally.
  */
 type SetupTransfer = {
-  /** By include entry, as the policy names it. */
+  /** By include entry, or a battery file's path, as the policy reads it. */
   includes: Map<string, string>;
   /** By file name, each placed in the validation folder. */
   validations: SetupFile[];
@@ -3629,7 +3746,11 @@ async function collectSetupTransfer(params: {
       ? { ...current, repo: current.repo, sourceCommit: current.sourceCommit }
       : null;
   const includes = new Map<string, string>();
-  const missing = entries.find((entry) => required.has(entry));
+  const missing =
+    entries.find((entry) => required.has(entry)) ??
+    (includesRepositoryBatteries(params.current)
+      ? REPOSITORY_BATTERIES_INCLUDE
+      : undefined);
   if (!accepted && missing !== undefined)
     throw new ApiError(
       409,
@@ -3642,6 +3763,19 @@ async function collectSetupTransfer(params: {
       paths: entries,
     }))
       includes.set(path, text);
+  }
+  if (accepted && includesRepositoryBatteries(params.current)) {
+    const read = await openappaRepositoryIncludes.readBatteryFolders({
+      source: accepted,
+      commit: accepted.sourceCommit,
+    });
+    if ("errors" in read) throw new ApiError(400, read.errors.join("\n"));
+    for (const [name, files] of read.folders)
+      for (const file of files)
+        includes.set(
+          `${REPOSITORY_BATTERIES_FOLDER}/${name}/${file.path}`,
+          file.text,
+        );
   }
   const validations: SetupFile[] = [];
   if (accepted?.interval) {
@@ -3691,6 +3825,8 @@ function setupPullBody(
   transfer: SetupTransfer | SetupFile[],
   existing: boolean,
   host: "github" | "gitlab",
+  /** The battery folders of the repository it removes files from. */
+  removedFrom: string[] = [],
 ): string {
   const request = host === "gitlab" ? "merge request" : "pull request";
   const hostName = host === "gitlab" ? "GitLab" : "GitHub";
@@ -3701,9 +3837,30 @@ function setupPullBody(
     carried === 0
       ? ""
       : ` It also carries ${carried === 1 ? "the file" : `the ${carried} files`} the policy reads beside itself.`;
+  const removed =
+    removedFrom.length === 0
+      ? ""
+      : ` It removes files your current policy does not have but would start to read, from ${removedFrom.map((folder) => `\`${folder}/\``).join(", ")}. Restore them on this branch to keep those batteries.`;
   return existing
-    ? `This ${request} puts your current OpenAPPA policy in place of the one in this repository.${files} Merge it as it is, or change this branch first to combine the two. Your current policy stays active until this ${request} is merged.`
-    : `Review and merge this ${request} to finish ${hostName} policy sync setup.${files} Your current policy stays active until this ${request} is merged.`;
+    ? `This ${request} puts your current OpenAPPA policy in place of the one in this repository.${files}${removed} Merge it as it is, or change this branch first to combine the two. Your current policy stays active until this ${request} is merged.`
+    : `Review and merge this ${request} to finish ${hostName} policy sync setup.${files}${removed} Your current policy stays active until this ${request} is merged.`;
+}
+
+/** The battery folders `paths` are in, for a policy kept at `policyPath`. */
+function batteryFoldersOf(policyPath: string, paths: string[]): string[] {
+  const batteries = repositoryPath(
+    { path: policyPath },
+    REPOSITORY_BATTERIES_FOLDER,
+  );
+  return [
+    ...new Set(
+      paths.flatMap((path) =>
+        path.startsWith(`${batteries}/`)
+          ? [`${batteries}/${path.slice(batteries.length + 1).split("/")[0]}`]
+          : [],
+      ),
+    ),
+  ];
 }
 
 /** The commit a branch points at; `setup` waits for a repository GitHub is still creating. */
@@ -3732,17 +3889,19 @@ async function branchHead(params: {
 /** An entry of the repository's tree: a file, a link or a folder, with its mode. */
 type TreeEntry = { path: string; type: string; mode?: string; sha?: string };
 
-/** Everything the repository holds at `commit`, with each entry's mode. */
+/** Everything the repository holds at `commit`, or below a folder by its id, with each entry's mode. */
 async function treeEntries(params: {
   base: string;
   token: string;
   commit: string;
+  /** Only the entries directly there. */
+  shallow?: boolean;
 }): Promise<TreeEntry[]> {
   const tree = await githubJson<{
     truncated?: boolean;
-    tree?: Array<{ path?: string; type?: string; mode?: string }>;
+    tree?: Array<{ path?: string; type?: string; mode?: string; sha?: string }>;
   }>({
-    url: `${params.base}/git/trees/${params.commit}?recursive=1`,
+    url: `${params.base}/git/trees/${params.commit}${params.shallow ? "" : "?recursive=1"}`,
     token: params.token,
     errors: githubSyncErrors,
   });
@@ -3753,15 +3912,43 @@ async function treeEntries(params: {
     );
   return (tree.tree ?? []).flatMap((entry) =>
     entry.path && entry.type
-      ? [{ path: entry.path, type: entry.type, mode: entry.mode }]
+      ? [
+          {
+            path: entry.path,
+            type: entry.type,
+            mode: entry.mode,
+            sha: entry.sha,
+          },
+        ]
       : [],
   );
 }
 
+/** Everything below `folder`, by its path in the repository. Only the trees on the way there are read. */
+async function folderEntries(params: {
+  base: string;
+  token: string;
+  commit: string;
+  folder: string;
+}): Promise<TreeEntry[]> {
+  let commit = params.commit;
+  for (const segment of params.folder.split("/")) {
+    const entry = (
+      await treeEntries({ ...params, commit, shallow: true })
+    ).find((item) => item.path === segment);
+    if (entry?.type !== "tree" || !entry.sha) return [];
+    commit = entry.sha;
+  }
+  return (await treeEntries({ ...params, commit })).map((entry) => ({
+    ...entry,
+    path: `${params.folder}/${entry.path}`,
+  }));
+}
+
 /**
- * What setup removes from a repository whose policy includes globs: the
- * files those globs would read that it does not write. A path among the
- * written or removed ones that is not a regular file, a symbolic link or a
+ * What setup removes from a repository whose policy includes globs or its
+ * batteries: the files those would read that it does not write. A path among
+ * the written or removed ones that is not a regular file, a symbolic link or a
  * folder, is refused, as any proposal refuses it.
  */
 async function strayFilesToRemove(params: {
@@ -3772,17 +3959,28 @@ async function strayFilesToRemove(params: {
   policyPath: string;
   files: SetupFile[];
 }): Promise<string[]> {
-  if (!hasRepositoryIncludeGlob(params.content)) return [];
-  const entries = await treeEntries(params);
-  const remove = strayGlobMatches({
-    content: params.content,
-    policyPath: params.policyPath,
-    paths: entries
-      .filter((entry) => entry.type === "blob")
-      .map((entry) => entry.path),
-    written: params.files.map((file) => file.path),
+  const written = params.files.map((file) => file.path);
+  const blobs = (entries: TreeEntry[]) =>
+    entries.filter((entry) => entry.type === "blob").map((entry) => entry.path);
+  const matched = hasRepositoryIncludeGlob(params.content)
+    ? strayGlobMatches({
+        content: params.content,
+        policyPath: params.policyPath,
+        paths: blobs(await treeEntries(params)),
+        written,
+      })
+    : [];
+  if (!includesRepositoryBatteries(params.content)) return matched;
+  const folder = repositoryPath(
+    { path: params.policyPath },
+    REPOSITORY_BATTERIES_FOLDER,
+  );
+  const batteries = strayBatteryFiles({
+    folder,
+    held: blobs(await folderEntries({ ...params, folder })),
+    written,
   });
-  return remove;
+  return [...new Set([...matched, ...batteries])];
 }
 
 /**
@@ -4028,6 +4226,8 @@ async function commitSetupFiles(params: {
 }
 /** Where the template keeps policy validations; also the default elsewhere. */
 const VALIDATION_DIRECTORY = "traces";
+/** How many validation files are read from GitHub at once. */
+const VALIDATION_READ_CONCURRENCY = 8;
 
 /** Read direct .appa files at the supplied pinned commit; no ref drift or writeback. */
 export async function loadAppaGithubPolicyTests(params: {
@@ -4144,10 +4344,10 @@ export async function loadAppaGithubPolicyTests(params: {
       return [file.path];
     })
     .sort();
-  if (paths.length > 32)
+  if (paths.length > OPENAPPA_VALIDATIONS_MAX)
     throw new ApiError(
       400,
-      "Choose a test directory with at most 32 .appa files",
+      `Choose a test directory with at most ${OPENAPPA_VALIDATIONS_MAX} .appa files`,
     );
   if (paths.length === 0 && !params.allowEmpty)
     throw new ApiError(
@@ -4156,8 +4356,15 @@ export async function loadAppaGithubPolicyTests(params: {
     );
   const files: { path: string; content: string }[] = [];
   let bytes = 0;
-  for (const path of paths) {
-    const content = await read(path, true, 65536);
+  const contents = await mapWithConcurrency(
+    paths,
+    VALIDATION_READ_CONCURRENCY,
+    (path) => read(path, true, 65536),
+  );
+  for (const [index, path] of paths.entries()) {
+    const loaded = contents[index];
+    if (loaded?.status !== "fulfilled") throw loaded?.reason;
+    const content = loaded.value;
     bytes += Buffer.byteLength(content);
     if (bytes > 524288)
       throw new ApiError(

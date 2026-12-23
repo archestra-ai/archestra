@@ -84,8 +84,8 @@ describe("deployBattery", () => {
       sandboxEnabled: true,
     },
     {
-      case: "when its multi-user target reads no credential of its own",
-      battery: battery({ targetCredentials: [] }),
+      case: "when its multi-user target is the base policy itself",
+      battery: battery({ policy: "base policy" }),
       isBound: everyBound,
       sandboxEnabled: true,
     },

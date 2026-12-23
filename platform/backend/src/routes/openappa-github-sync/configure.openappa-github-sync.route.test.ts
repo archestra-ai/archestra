@@ -18,6 +18,7 @@ import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { withIncludeEntry } from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { secretManager } from "@/secrets-manager";
 import {
@@ -89,17 +90,6 @@ function fakeGitData(
       state.treeReads++;
       const mode = (path: string) =>
         options.symlinks?.includes(path) ? "120000" : "100644";
-      if (new URL(request.url).searchParams.get("recursive")) {
-        state.recursiveReads++;
-        return HttpResponse.json({
-          truncated: false,
-          tree: Object.keys(options.head).map((path) => ({
-            path,
-            type: "blob",
-            mode: mode(path),
-          })),
-        });
-      }
       const folderId = (folder: string) =>
         createHash("sha1").update(`tree ${folder}`).digest("hex");
       const folders = new Set<string>();
@@ -111,6 +101,19 @@ function fakeGitData(
       const at =
         [...folders].find((folder) => folderId(folder) === params.sha) ?? "";
       const prefix = at ? `${at}/` : "";
+      if (new URL(request.url).searchParams.get("recursive")) {
+        state.recursiveReads++;
+        return HttpResponse.json({
+          truncated: false,
+          tree: Object.keys(options.head)
+            .filter((path) => path.startsWith(prefix))
+            .map((path) => ({
+              path: path.slice(prefix.length),
+              type: "blob",
+              mode: mode(path),
+            })),
+        });
+      }
       const direct = (path: string) =>
         path.startsWith(prefix) && !path.slice(prefix.length).includes("/");
       return HttpResponse.json({
@@ -199,9 +202,9 @@ function contentsOf(
   /** The refs the files are served at; any unless given. */
   refs?: () => string[],
 ) {
-  const prefix = `https://api.github.com/repos/${repo}/contents/`;
+  const prefix = `https://api.github.com/repos/${repo}/contents`;
   return http.get(
-    ({ request }) => request.url.startsWith(prefix),
+    ({ request }) => /^[/?]/.test(request.url.split(prefix)[1] ?? ""),
     ({ request }) => {
       const url = new URL(request.url);
       if (refs && !refs().includes(url.searchParams.get("ref") ?? ""))
@@ -215,24 +218,31 @@ function contentsOf(
         return request.headers.get("accept")?.includes("raw")
           ? HttpResponse.text(content)
           : HttpResponse.json({ sha: blobSha(content), path });
-      const direct = Object.keys(held).filter(
-        (file) =>
-          file.startsWith(`${path}/`) &&
-          !file.slice(path.length + 1).includes("/"),
+      const folder = path ? `${path}/` : "";
+      const below = Object.keys(held).filter((file) => file.startsWith(folder));
+      if (below.length === 0) return new HttpResponse(null, { status: 404 });
+      const names = new Set(
+        below.map((file) => file.slice(folder.length).split("/")[0] as string),
       );
-      if (direct.length === 0) return new HttpResponse(null, { status: 404 });
       return HttpResponse.json(
-        direct.map((file) => ({
-          type: "file",
-          name: file.slice(path.length + 1),
-          path: file,
-          sha: blobSha(held[file] as string),
-          size: Buffer.byteLength(held[file] as string),
-        })),
+        [...names].map((name) => {
+          const content = held[`${folder}${name}`];
+          return {
+            type: content === undefined ? "dir" : "file",
+            name,
+            path: `${folder}${name}`,
+            sha: blobSha(content ?? `${folder}${name}`),
+            size: Buffer.byteLength(content ?? ""),
+          };
+        }),
       );
     },
   );
 }
+
+/** The policy as setup writes it: the repository's battery folders included. */
+const seeded = (content: string) =>
+  withIncludeEntry(content, "batteries/*/appa.toml");
 
 function blobSha(content: string): string {
   return createHash("sha1")
@@ -541,7 +551,9 @@ describe("APPA GitHub sync", () => {
     const matchingTemplate = scenario === "matching template";
     const git = fakeGitData("example/new-policy", {
       head: {
-        "appa.toml": matchingTemplate ? current : "# The template's example\n",
+        "appa.toml": matchingTemplate
+          ? await seeded(current)
+          : "# The template's example\n",
       },
       advance: () => {
         if (scenario === "direct commit") return undefined;
@@ -668,20 +680,20 @@ describe("APPA GitHub sync", () => {
       expect(pullRequests).toBe(0);
       // Bytes the template already holds make no commit at all.
       expect(git.state.commits).toBe(matchingTemplate ? 0 : 1);
-      expect(git.files()["appa.toml"]).toBe(current);
+      expect(git.files()["appa.toml"]).toBe(await seeded(current));
       expect(response.json().source).toMatchObject({
         setupPullRequestNumber: null,
         sourceCommit: commit,
         lastSyncError: null,
       });
       expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-        current,
+        await seeded(current),
       );
       return;
     }
     expect(pullRequests).toBe(1);
     expect(templateReads).toBe(scenario === "template not ready" ? 2 : 1);
-    expect(git.written()).toEqual({ "appa.toml": current });
+    expect(git.written()).toEqual({ "appa.toml": await seeded(current) });
     expect(response.json()).toMatchObject({
       source: {
         repo: "example/new-policy",
@@ -721,11 +733,11 @@ describe("APPA GitHub sync", () => {
     expect(await OpenAppaGithubSyncModel.find(organizationId)).toMatchObject({
       setupPullRequestNumber: null,
       sourceCommit: commit,
-      content: current,
+      content: await seeded(current),
       lastSyncError: null,
     });
     expect((await guardrailsPolicyService.get(organizationId)).revision).toBe(
-      1,
+      2,
     );
     await vi.waitFor(async () => {
       const records = await db
@@ -933,6 +945,7 @@ describe("APPA GitHub sync", () => {
       expect(response.statusCode, response.body).toBe(200);
       expect(git.state.commits).toBe(1);
       expect(git.written()).toEqual({
+        // Pulled at once, so the organization's policy has the include too.
         "appa.toml": (await guardrailsPolicyService.get(organizationId))
           .content,
       });
@@ -1045,7 +1058,7 @@ describe("APPA GitHub sync", () => {
     });
     expect(response.statusCode, response.body).toBe(200);
     // The current policy is proposed over the repository's, never pulled over.
-    expect(git.written()).toEqual({ "appa.toml": current });
+    expect(git.written()).toEqual({ "appa.toml": await seeded(current) });
     // A policy with no include glob needs no listing of the whole tree, only
     // the trees along the paths it writes.
     expect(git.state.recursiveReads).toBe(0);
@@ -1078,7 +1091,7 @@ describe("APPA GitHub sync", () => {
       lastSyncError: null,
     });
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      current,
+      await seeded(current),
     );
     await vi.waitFor(async () => {
       const records = await db
@@ -1230,7 +1243,7 @@ describe("APPA GitHub sync", () => {
     );
   });
 
-  test("a repository's own files the policy's globs would read go out with the proposal, where the reviewer sees them", async () => {
+  test("a repository's own files the policy's globs would read, and its batteries, go out with the proposal, where the reviewer sees them", async () => {
     const root = `include = ["rules/*.toml"]\n\n${policy}`;
     const current =
       '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
@@ -1272,15 +1285,19 @@ describe("APPA GitHub sync", () => {
       secretId: secret.id,
     });
     // The target holds its own policy, an older copy of the current rules
-    // file, and a rules file the policy never had.
+    // file, and a rules file and a battery the policy never had.
     const git = fakeGitData("example/other-policy", {
       head: {
         "appa.toml": policy,
         "rules/current.toml": "# older\n",
         "rules/legacy.toml": legacy,
         "rules/README.md": "# Not a rules file\n",
+        "batteries/README.md": "# Not a battery\n",
+        "batteries/legacy/appa.toml": legacy,
+        "batteries/legacy/label.py": "print('{}')\n",
       },
     });
+    let body = "";
     let pull: { merged: boolean; state: string; head?: { sha: string } } = {
       merged: false,
       state: "open",
@@ -1309,8 +1326,12 @@ describe("APPA GitHub sync", () => {
         "https://api.github.com/repos/example/other-policy/git/refs",
         () => HttpResponse.json({}),
       ),
-      http.post("https://api.github.com/repos/example/other-policy/pulls", () =>
-        HttpResponse.json({ number: 8 }),
+      http.post(
+        "https://api.github.com/repos/example/other-policy/pulls",
+        async ({ request }) => {
+          body = ((await request.json()) as { body: string }).body;
+          return HttpResponse.json({ number: 8 });
+        },
       ),
       http.get(
         "https://api.github.com/repos/example/other-policy/pulls/8",
@@ -1342,11 +1363,16 @@ describe("APPA GitHub sync", () => {
     });
     expect(response.statusCode, response.body).toBe(200);
     expect(git.written()).toEqual({
-      "appa.toml": root,
+      "appa.toml": await seeded(root),
       "rules/current.toml": current,
     });
-    // Removed in the same commit; a file the glob does not read stays.
-    expect(git.removed()).toEqual(["rules/legacy.toml"]);
+    // Removed in the same commit; a file nothing would read stays.
+    expect(git.removed()).toEqual([
+      "rules/legacy.toml",
+      "batteries/legacy/appa.toml",
+      "batteries/legacy/label.py",
+    ]);
+    expect(body).toContain("`batteries/legacy/`");
     expect(response.json().source).toMatchObject({
       setupPullRequestNumber: 8,
       ref: "main",
@@ -1406,7 +1432,7 @@ describe("APPA GitHub sync", () => {
     });
     expect(git.files()["rules/legacy.toml"]).toBeUndefined();
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      root,
+      await seeded(root),
     );
   });
 
@@ -1497,7 +1523,10 @@ describe("APPA GitHub sync", () => {
     expect(response.statusCode, response.body).toBe(200);
     // The policy, and every template file the repository lacks or holds
     // differently, in the one proposal.
-    expect(git.written()).toEqual({ "appa.toml": current, ...TEMPLATE_FILES });
+    expect(git.written()).toEqual({
+      "appa.toml": await seeded(current),
+      ...TEMPLATE_FILES,
+    });
     // The commit names who set the sync up, so the policy check can judge it.
     expect(commits.at(-1)?.message).toMatch(/\n\nRequested-by: .+@/);
     expect(response.json().source).toMatchObject({
@@ -1657,109 +1686,157 @@ describe("APPA GitHub sync", () => {
     });
   });
 
-  test("a private repository holding the template's example and a stray rules file is seeded over, the stray file removed", async () => {
-    const root = `include = ["rules/*.toml"]\n\n${policy}`;
-    const current =
-      '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
-    const example =
-      OPENAPPA_TEMPLATE.files.find((file) => file.path === "appa.toml")
-        ?.content ?? "";
-    server.use(
-      contentsOf("example/policies", () => ({
-        "guardrails/appa.toml": root,
-        "guardrails/rules/current.toml": current,
-      })),
-    );
-    await OpenAppaGithubSyncModel.save(organizationId, source);
-    const row = await OpenAppaGithubSyncModel.find(organizationId);
-    await OpenAppaGithubSyncModel.finish({
-      organizationId,
-      revision: row?.revision as string,
-      outcome: {
-        content: root,
-        contentHash: createHash("sha256").update(root).digest("hex"),
-        sourceCommit: commit,
-      },
-    });
-    const { privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      publicKeyEncoding: { type: "spki", format: "pem" },
-    });
-    const installationId = randomUUID();
-    const secret = await secretManager().createSecret(
-      { apiToken: privateKey },
-      "test-example-app",
-    );
-    const githubApp = await GithubAppConfigModel.create({
-      organizationId,
-      name: "Policy App",
-      githubUrl: "https://api.github.com",
-      appId: "123",
-      installationId,
-      secretId: secret.id,
-    });
-    const git = fakeGitData("example/new-policy", {
-      head: {
-        "appa.toml": example,
-        "rules/legacy.toml":
-          '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "legacy__anything"\ndelta = {}\n',
-      },
-    });
-    server.use(
-      http.post(
-        `https://api.github.com/app/installations/${installationId}/access_tokens`,
-        () =>
+  test.each([
+    {
+      holds: "a stray rules file is seeded over, the stray file removed",
+      stray: ["rules/legacy.toml"],
+      pull: null,
+    },
+    {
+      holds: "a battery is seeded by a pull request that names the battery",
+      stray: ["batteries/legacy/appa.toml", "batteries/legacy/label.py"],
+      pull: 1,
+    },
+  ])(
+    "a private repository holding the template's example and $holds",
+    async ({ stray, pull }) => {
+      const root = `include = ["rules/*.toml"]\n\n${policy}`;
+      const current =
+        '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
+      const example =
+        OPENAPPA_TEMPLATE.files.find((file) => file.path === "appa.toml")
+          ?.content ?? "";
+      server.use(
+        contentsOf("example/policies", () => ({
+          "guardrails/appa.toml": root,
+          "guardrails/rules/current.toml": current,
+        })),
+      );
+      await OpenAppaGithubSyncModel.save(organizationId, source);
+      const row = await OpenAppaGithubSyncModel.find(organizationId);
+      await OpenAppaGithubSyncModel.finish({
+        organizationId,
+        revision: row?.revision as string,
+        outcome: {
+          content: root,
+          contentHash: createHash("sha256").update(root).digest("hex"),
+          sourceCommit: commit,
+        },
+      });
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const installationId = randomUUID();
+      const secret = await secretManager().createSecret(
+        { apiToken: privateKey },
+        "test-example-app",
+      );
+      const githubApp = await GithubAppConfigModel.create({
+        organizationId,
+        name: "Policy App",
+        githubUrl: "https://api.github.com",
+        appId: "123",
+        installationId,
+        secretId: secret.id,
+      });
+      const git = fakeGitData("example/new-policy", {
+        head: {
+          "appa.toml": example,
+          ...Object.fromEntries(
+            stray.map((path) => [
+              path,
+              '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "legacy__anything"\ndelta = {}\n',
+            ]),
+          ),
+        },
+      });
+      let body = "";
+      let advanced = false;
+      server.use(
+        http.patch(
+          "https://api.github.com/repos/example/new-policy/git/refs/heads/main",
+          () => {
+            advanced = true;
+            return HttpResponse.json({});
+          },
+        ),
+        http.post(
+          "https://api.github.com/repos/example/new-policy/pulls",
+          async ({ request }) => {
+            body = ((await request.json()) as { body: string }).body;
+            return HttpResponse.json({ number: 1 });
+          },
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/pulls/1",
+          () =>
+            HttpResponse.json({
+              merged: false,
+              state: "open",
+              head: { sha: SETUP_COMMIT },
+            }),
+        ),
+        http.post(
+          `https://api.github.com/app/installations/${installationId}/access_tokens`,
+          () =>
+            HttpResponse.json({
+              token: "test-installation-token",
+              expires_at: new Date(Date.now() + 3600000).toISOString(),
+            }),
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/commits",
+          () => HttpResponse.json([{ sha: commit }]),
+        ),
+        // Not GitHub's copy of the template: no link, the example's bytes.
+        http.get("https://api.github.com/repos/example/new-policy", () =>
           HttpResponse.json({
-            token: "test-installation-token",
-            expires_at: new Date(Date.now() + 3600000).toISOString(),
+            full_name: "example/new-policy",
+            default_branch: "main",
+            private: true,
           }),
-      ),
-      http.get("https://api.github.com/repos/example/new-policy/commits", () =>
-        HttpResponse.json([{ sha: commit }]),
-      ),
-      // Not GitHub's copy of the template: no link, the example's bytes.
-      http.get("https://api.github.com/repos/example/new-policy", () =>
-        HttpResponse.json({
-          full_name: "example/new-policy",
-          default_branch: "main",
-          private: true,
-        }),
-      ),
-      http.get(
-        "https://api.github.com/repos/example/new-policy/commits/main",
-        () => HttpResponse.json({ sha: commit }),
-      ),
-      contentsOf("example/new-policy", git.files),
-    );
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/openappa/github-sync/repository",
-      payload: {
-        owner: "example",
-        name: "new-policy",
-        githubAppConfigId: githubApp.id,
-        interval: "1h",
-        existing: true,
-        replace: true,
-      },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(git.written()).toEqual({
-      "appa.toml": root,
-      "rules/current.toml": current,
-    });
-    expect(git.removed()).toEqual(["rules/legacy.toml"]);
-    expect(response.json().source).toMatchObject({
-      repo: "example/new-policy",
-      sourceCommit: commit,
-      setupPullRequestNumber: null,
-      lastSyncError: null,
-    });
-    expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      root,
-    );
-  });
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/commits/main",
+          () => HttpResponse.json({ sha: commit }),
+        ),
+        contentsOf("example/new-policy", git.files),
+      );
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/openappa/github-sync/repository",
+        payload: {
+          owner: "example",
+          name: "new-policy",
+          githubAppConfigId: githubApp.id,
+          interval: "1h",
+          existing: true,
+          replace: true,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(git.written()).toEqual({
+        "appa.toml": await seeded(root),
+        "rules/current.toml": current,
+      });
+      expect(git.removed()).toEqual(stray);
+      // An organization's own battery never leaves its branch unseen.
+      expect(advanced).toBe(pull === null);
+      expect(body.includes("`batteries/legacy/`")).toBe(pull !== null);
+      expect(response.json().source).toMatchObject({
+        repo: "example/new-policy",
+        setupPullRequestNumber: pull,
+        lastSyncError: null,
+      });
+      if (pull !== null) return;
+      expect(response.json().source.sourceCommit).toBe(commit);
+      expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
+        await seeded(root),
+      );
+    },
+  );
 
   test("an empty repository gets the template, the policy and its files; an App without the Workflows permission gets all but the workflow", async () => {
     const root = `include = ["rules/*.toml"]\n\n${policy}`;
@@ -1892,7 +1969,7 @@ describe("APPA GitHub sync", () => {
     expect(files[".github/workflows/validate.yml"]).toBeUndefined();
     expect(files[".github/workflows/actions.lock"]).toBeUndefined();
     expect(files).toMatchObject({
-      "appa.toml": root,
+      "appa.toml": await seeded(root),
       "rules/current.toml": current,
       "traces/refund.appa": trace,
     });

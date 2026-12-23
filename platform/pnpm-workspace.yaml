@@ -15,8 +15,8 @@ catalog:
   ai: ^6.0.193
   # GHSA-965c-763c-88jm and GHSA-r4xp-prcw-77qf require Better Auth 1.7.7.
   # Keep core/OAuth contexts aligned; SSO retains its OAuth-only patch below.
-  better-auth: 1.7.7
-  "@better-auth/core": 1.7.7
+  better-auth: 1.7.16
+  "@better-auth/core": 1.7.16
   "@better-auth/oauth-provider": 1.6.22
   "@better-auth/sso": 1.6.22
   # TypeScript 7 ships a `tsc` binary but no programmatic API until 7.1. knip,
@@ -28,9 +28,12 @@ catalog:
   zod: ^4.6.6
 overrides:
   # Keep the OAuth-only SSO compatibility patch on Better Auth 1.7's
-  # endpoint context. The older plugins otherwise install an incompatible context.
-  '@better-auth/sso@1.6.22>better-call': 1.4.0
-  '@better-auth/oauth-provider@1.6.22>better-call': 1.4.0
+  # endpoint context. The older plugins' exact peers otherwise install a
+  # second, incompatible better-call/core context.
+  '@better-auth/sso@1.6.22>better-call': 1.4.5
+  '@better-auth/sso@1.6.22>@better-auth/utils': 0.5.1
+  '@better-auth/oauth-provider@1.6.22>better-call': 1.4.5
+  '@better-auth/oauth-provider@1.6.22>@better-auth/utils': 0.5.1
   # CVE-2023-54404: these stable SDK releases still require vulnerable Zod 3.
   # Run their validators on patched Zod 4; the package patches below adapt
   # their record/function/error APIs while preserving current SDK interfaces.
@@ -276,7 +279,7 @@ packageExtensions:
       zod: ^4.6.6
 
 patchedDependencies:
-  better-auth@1.7.7: patches/better-auth@1.7.7.patch
+  better-auth@1.7.16: patches/better-auth@1.7.16.patch
   # Preserve function-call IDs across SDK responses and request history.
   # OpenAPPA uses these IDs to match released calls to returned results.
   # Remove when the provider preserves both functionCall.id and functionResponse.id.

@@ -45,6 +45,11 @@ export function declaredCredentials(battery: BatteryPackage): string[] {
   return battery.multiUser?.credentials ?? battery.credentials;
 }
 
+/** The setup steps of the target a deployment here runs, one per line. */
+export function declaredSetup(battery: BatteryPackage): string | null {
+  return (battery.multiUser ?? battery).setup ?? null;
+}
+
 /** What the battery calls the variables it reads, for the person who supplies them. */
 export function credentialNotes(battery: BatteryPackage): Array<{
   variable: string;

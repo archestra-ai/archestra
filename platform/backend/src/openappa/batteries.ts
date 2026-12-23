@@ -62,6 +62,7 @@ import {
   type DeployedFile,
   declaredAnnotators,
   declaredCredentials,
+  declaredSetup,
   deployBattery,
   deployedFiles,
   deployedSource,
@@ -136,7 +137,7 @@ class OpenAppaBatteriesService {
         principalCredentials: battery.multiUser?.principalCredentials ?? [],
         principalFallbacks: battery.multiUser?.principalFallbacks ?? {},
         credentialNotes: credentialNotes(battery),
-        setup: battery.setup ?? null,
+        setup: declaredSetup(battery),
         installs: installsByBattery.get(battery.name) ?? [],
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -1212,7 +1213,7 @@ class OpenAppaBatteriesService {
       annotators: declaredAnnotators(inspected),
       helpers: inspected.helpers,
       credentials: declaredCredentials(inspected),
-      setup: inspected.setup ?? null,
+      setup: declaredSetup(inspected),
     };
   }
 

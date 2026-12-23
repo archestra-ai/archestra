@@ -794,7 +794,7 @@ test("the credentials section names each key, says whose it is and whether it is
     name: "Credentials",
   });
   expect(section).toHaveTextContent(
-    /GitHub sign-in ?Required ?Nothing to set here\..*stop until they do\./,
+    /GitHub sign-in ?Required ?Nothing to set here\. The battery uses the account each person connects to the .+ MCP server in MCP Registry\. Their calls stop until they connect one\./,
   );
   expect(section).toHaveTextContent(/Organization key ?Optional/);
   expect(
@@ -813,6 +813,9 @@ test("where either key serves, the section says so and whose each one is", async
       optionalCredentials: [shared],
       principalCredentials: [own],
       principalFallbacks: { [own]: shared },
+      credentialNotes: [
+        { variable: own, label: "GitHub login", description: null },
+      ],
     },
   ];
   declarations = emptyDeclarations({ batteries: [] });
@@ -820,9 +823,17 @@ test("where either key serves, the section says so and whose each one is", async
   const section = within(await entry("github")).getByRole("region", {
     name: "Credentials",
   });
-  expect(section).toHaveTextContent("One of these is enough.");
   expect(section).toHaveTextContent(
-    new RegExp(`${own} ?Each person's own ?Nothing to set here`),
+    "At least one is needed. A person's own GitHub login is used when set, and lets the battery do more.",
+  );
+  expect(
+    within(section).getByRole("link", { name: /^Learn more/ }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.openappa.com/battery-github#credentials",
+  );
+  expect(section).toHaveTextContent(
+    /GitHub login ?Each person's own ?Nothing to set here\. .*the MCP server this battery is attached to/,
   );
   expect(section).toHaveTextContent(new RegExp(`${shared} ?One for everyone`));
   expect(section).not.toHaveTextContent(/Required|Optional/);

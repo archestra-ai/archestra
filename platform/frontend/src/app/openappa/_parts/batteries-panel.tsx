@@ -26,6 +26,7 @@ import {
   RowClickShield,
 } from "@/components/agent-pages/row-click-shield";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
   CollectionFilters,
   FilterBar,
@@ -122,6 +123,7 @@ import {
   OpenAppaChatButton,
   useOpenAppaChatLaunch,
 } from "./openappa-chat-button";
+import { openAppaUrl } from "./overview-setup-cards";
 import { batteryStatusBadge } from "./policy-decorations";
 import { policyLineHref } from "./policy-line-href";
 
@@ -1023,6 +1025,14 @@ function BatteryDialog({
           credentials={credentials}
           personal={personalCredentials}
           fallbacks={fallbacks}
+          docsUrl={
+            (included ?? summary)?.source === "bundled"
+              ? openAppaUrl(`/battery-${row.name}#credentials`)
+              : null
+          }
+          serverNames={servers.flatMap(({ catalogId }) =>
+            catalogId ? [catalogName(catalogId)] : [],
+          )}
           notes={(included ?? summary)?.credentialNotes ?? []}
           onChange={(variable, key) =>
             bind.mutate({ variable, key: key === UNBOUND ? null : key })
@@ -1379,6 +1389,8 @@ function CredentialsSection({
   credentials,
   personal,
   fallbacks,
+  docsUrl,
+  serverNames,
   notes,
   onChange,
   bindable,
@@ -1392,6 +1404,10 @@ function CredentialsSection({
   personal: string[];
   /** The shared variable that serves people without their own, by the variable of their own. */
   fallbacks: Record<string, string>;
+  /** The battery's page on the OpenAPPA site; none for a custom battery. */
+  docsUrl: string | null;
+  /** The MCP servers the battery is attached to, where people connect their accounts. */
+  serverNames: string[];
   notes: BatteryCredentialNote[];
   onChange: (variable: string, key: string) => void;
   bindable: boolean;
@@ -1414,8 +1430,17 @@ function CredentialsSection({
   const options = available.data ?? [];
   const standsIn = new Set(Object.values(fallbacks));
   const eitherServes = standsIn.size > 0;
+  const attachedTo =
+    serverNames.length > 0
+      ? `the ${serverNames.join(" or ")} MCP server`
+      : "the MCP server this battery is attached to";
   const noteOf = (variable: string) =>
     notes.find((note) => note.variable === variable) ?? null;
+  const ownName =
+    personal
+      .filter((variable) => variable in fallbacks)
+      .map((variable) => noteOf(variable)?.label)
+      .at(0) ?? "key";
   return (
     <DialogSection
       title="Credentials"
@@ -1423,7 +1448,12 @@ function CredentialsSection({
         <>
           {eitherServes && (
             <span className="block">
-              One of these is enough. With both, a person's own is used first.
+              <span>{`At least one is needed. A person's own ${ownName} is used when set, and lets the battery do more. `}</span>
+              {docsUrl && (
+                <ExternalDocsLink href={docsUrl} showIcon={false}>
+                  Learn more
+                </ExternalDocsLink>
+              )}
             </span>
           )}
           {credentials.length > 0 && !bindable && (
@@ -1464,11 +1494,11 @@ function CredentialsSection({
             variable={variable}
             note={noteOf(variable)}
             need={variable in fallbacks ? "own" : "required"}
-            supply={
+            supply={`Nothing to set here. The battery uses the account each person connects to ${attachedTo} in MCP Registry.${
               variable in fallbacks
-                ? "Nothing to set here. Each person signs in when they connect this server in MCP Registry, and their calls are checked with it."
-                : "Nothing to set here. Each person signs in when they connect this server in MCP Registry, and their calls stop until they do."
-            }
+                ? ""
+                : " Their calls stop until they connect one."
+            }`}
           />
         ))}
         {credentials.map((credential) => (

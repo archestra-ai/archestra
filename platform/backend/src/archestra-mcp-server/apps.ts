@@ -1859,7 +1859,10 @@ const registry = defineArchestraTools([
       // Execute as the app owner with the caller's own (per-viewer) credentials,
       // mirroring the runtime's dynamic resolution — the audit row is recorded
       // against the app by executeToolCallForOwner.
-      const tokenAuth = previewTokenAuth(userId, organizationId);
+      const tokenAuth = {
+        ...previewTokenAuth(userId, organizationId),
+        source: context.tokenAuth?.source,
+      };
       const result = await mcpClient.executeToolCallForOwner(
         {
           id: `preview-${userId}-${app.id}-${Date.now()}`,
@@ -1868,7 +1871,11 @@ const registry = defineArchestraTools([
         },
         appOwner(app.id),
         tokenAuth,
-        { abortSignal: context.abortSignal },
+        {
+          // Unlike the running app's calls, this one answers in the author's chat.
+          conversationId: context.isolationKey ?? context.conversationId,
+          abortSignal: context.abortSignal,
+        },
       );
       return formatPreviewResult(resolvedToolName, result);
     },

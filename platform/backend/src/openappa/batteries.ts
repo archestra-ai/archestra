@@ -63,13 +63,14 @@ import {
   type DeployedFile,
   declaredAnnotators,
   declaredCredentials,
+  declaredSetup,
   deployBattery,
   deployedFiles,
   deployedSource,
   prospectiveDeployment,
+  credentialNotes,
   requiredCredentials,
   viewedDeployment,
-  WORKSPACE_BATTERY,
 } from "./battery-target";
 import {
   carriedServed,
@@ -90,7 +91,6 @@ import {
   packageContentHash,
   uploadedEntry,
 } from "./declarations";
-import { requireDriveCatalog } from "./drive-catalog";
 import {
   withHostClientCodingAliases,
   withHostClientToolRules,
@@ -136,7 +136,9 @@ class OpenAppaBatteriesService {
         credentials: declaredCredentials(battery),
         optionalCredentials: battery.multiUser?.optionalCredentials ?? [],
         principalCredentials: battery.multiUser?.principalCredentials ?? [],
-        setup: battery.setup ?? null,
+        principalFallbacks: battery.multiUser?.principalFallbacks ?? {},
+        credentialNotes: credentialNotes(battery),
+        setup: declaredSetup(battery),
         installs: installsByBattery.get(battery.name) ?? [],
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -756,28 +758,6 @@ class OpenAppaBatteriesService {
             `${install.batteryName} is already included as ${included.entry}. Install it under that entry, or upload the bytes it should run.`,
           );
         if (catalog === null) return [{ kind: "addInclude", entry }];
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        if (battery.name === WORKSPACE_BATTERY) {
-          const { prefix } = await requireDriveCatalog(
-            organizationId,
-            catalog.id,
-          );
-          if (
-            resolution.aliases.some(
-              (alias) =>
-                alias.namespace === WORKSPACE_BATTERY &&
-                alias.servers.some((server) => server !== prefix),
-            )
-          ) {
-            throw new ApiError(
-              409,
-              "Attach Google Workspace to only one Drive catalog per organization.",
-            );
-          }
-        }
-        // SPDX-SnippetEnd
         const { targets, readiness } = await this.attachTargets({
           organizationId,
           catalogId: catalog.id,
@@ -1236,7 +1216,7 @@ class OpenAppaBatteriesService {
       annotators: declaredAnnotators(inspected),
       helpers: inspected.helpers,
       credentials: declaredCredentials(inspected),
-      setup: inspected.setup ?? null,
+      setup: declaredSetup(inspected),
     };
   }
 
@@ -1781,37 +1761,6 @@ class OpenAppaBatteriesService {
     const rows = new Map<string, BatteryInstallRow>();
     for (const draft of drafts) {
       const { entry, scope, servers, credentials, catalogIds } = draft;
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // A root file can bind aliases without going through createInstall. Keep
-      // the blocking base in force if the catalog no longer matches the target.
-      if (entry.name === WORKSPACE_BATTERY && draft.composed && entry.battery) {
-        const [id] = catalogIds;
-        const valid =
-          id &&
-          catalogIds.length === 1 &&
-          (await requireDriveCatalog(organizationId, id)
-            .then(({ prefix }) =>
-              servers.every((server) => server.target === prefix),
-            )
-            .catch((error) => {
-              if (error instanceof ApiError) return false;
-              throw error;
-            }));
-        if (!valid) {
-          draft.status = "unavailable";
-          deployed.set(
-            entry.entry,
-            deployBattery({
-              battery: entry.battery,
-              isBound: () => false,
-              sandboxEnabled: false,
-            }),
-          );
-        }
-      }
-      // SPDX-SnippetEnd
       const organizationWide = scope === "organization";
       // Nothing consults an organization-wide battery no rule routes to.
       const status =
@@ -1839,6 +1788,8 @@ class OpenAppaBatteriesService {
         helpers: entry.battery?.helpers ?? [],
         principalCredentials:
           entry.battery?.multiUser?.principalCredentials ?? [],
+        principalFallbacks: entry.battery?.multiUser?.principalFallbacks ?? {},
+        credentialNotes: entry.battery ? credentialNotes(entry.battery) : [],
         servers: servers.map(({ target, catalogs }) => ({
           target,
           catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,

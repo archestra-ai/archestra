@@ -4,6 +4,7 @@ import type {
 } from "@/lib/openappa-batteries.query";
 
 export type BatteryCredential = PolicyBattery["credentials"][number];
+export type BatteryCredentialNote = PolicyBattery["credentialNotes"][number];
 
 /**
  * The credential rows a battery's dialog shows. An included battery shows what

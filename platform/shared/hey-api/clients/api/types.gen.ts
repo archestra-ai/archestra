@@ -125787,6 +125787,14 @@ export type GetOpenappaBatteriesResponses = {
         credentials: Array<string>;
         optionalCredentials: Array<string>;
         principalCredentials: Array<string>;
+        principalFallbacks: {
+            [key: string]: string;
+        };
+        credentialNotes: Array<{
+            variable: string;
+            label: string;
+            description: string | null;
+        }>;
         setup: string | null;
         installs: Array<{
             id: string;
@@ -125910,6 +125918,14 @@ export type GetOpenappaPolicyDeclarationsResponses = {
                 readers: Array<string>;
             }>;
             principalCredentials: Array<string>;
+            principalFallbacks: {
+                [key: string]: string;
+            };
+            credentialNotes: Array<{
+                variable: string;
+                label: string;
+                description: string | null;
+            }>;
             helpers: Array<string>;
             served: {
                 status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
@@ -126473,6 +126489,14 @@ export type CreateOpenappaBatteryInstallResponses = {
             readers: Array<string>;
         }>;
         principalCredentials: Array<string>;
+        principalFallbacks: {
+            [key: string]: string;
+        };
+        credentialNotes: Array<{
+            variable: string;
+            label: string;
+            description: string | null;
+        }>;
         helpers: Array<string>;
     };
 };
@@ -126772,6 +126796,14 @@ export type UpdateOpenappaBatteryInstallResponses = {
             readers: Array<string>;
         }>;
         principalCredentials: Array<string>;
+        principalFallbacks: {
+            [key: string]: string;
+        };
+        credentialNotes: Array<{
+            variable: string;
+            label: string;
+            description: string | null;
+        }>;
         helpers: Array<string>;
     };
 };
@@ -127155,6 +127187,14 @@ export type SetOpenappaCredentialBindingResponses = {
                 readers: Array<string>;
             }>;
             principalCredentials: Array<string>;
+            principalFallbacks: {
+                [key: string]: string;
+            };
+            credentialNotes: Array<{
+                variable: string;
+                label: string;
+                description: string | null;
+            }>;
             helpers: Array<string>;
             served: {
                 status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';

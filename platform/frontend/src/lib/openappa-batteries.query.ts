@@ -36,10 +36,9 @@ export const ATTACH_NOTES: Record<
   Exclude<BatteryMatches["attach"], "ready">,
   string
 > = {
-  unsynced:
-    "Sync the server's tools first: the battery attaches to their prefix.",
+  unsynced: "Sync this server's tools first.",
   conflicting:
-    "This server cannot take a battery: one of its tool prefixes holds a double underscore, which an alias cannot target.",
+    "This server cannot take a battery: a tool name prefix contains a double underscore.",
 };
 
 export const batteryMatchesQueryKey = (catalogId: string) => [

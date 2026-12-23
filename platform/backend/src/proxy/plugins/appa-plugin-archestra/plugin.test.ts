@@ -9127,6 +9127,80 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
+  test("holds a script's offer and the person's offer for one blocked call in a single batch", async ({
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: "user:user|s1",
+      organizationId: organization.id,
+    });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    trusted.request.tools = stubRequestTools();
+    const session = {
+      organizationId: organization.id,
+      callerId: "user:user",
+      sessionId: "user:user|s1",
+      root: openappaActor("user:user|s1"),
+    };
+    await db.insert(schema.openappaSessionsTable).values({
+      ...session,
+      actor: openappaActor("user:user|s1"),
+      parentId: null,
+      startDecision: { decision: "ack" },
+    });
+    await db.insert(schema.openappaOperationsTable).values([
+      {
+        ...session,
+        operationId: "call:refund",
+        status: "complete",
+        input: { semantic: { event: "tool_call", tool: "refund" } },
+        decision: {
+          decision: "deny_call",
+          offers: [{ offer_id: "offer-script" }],
+        },
+      },
+      // The script gave no answer: its offer stands, and the person can be asked.
+      {
+        ...session,
+        operationId: "result:check",
+        status: "complete",
+        input: { semantic: { event: "remedy" } },
+        decision: {
+          decision: "rule_result",
+          offers: [{ offer_id: "offer-person" }],
+          blocked_call: { tool: "refund", operation: "call:refund" },
+        },
+      },
+    ]);
+    const evaluateToolCalls = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([{ kind: "control" }, { kind: "control" }]);
+
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onToolCalls({
+        ...context,
+        toolCalls: ["offer-script", "offer-person"].map((offer_id) => ({
+          id: offer_id,
+          name: "archestra__execute_remedy_plan",
+          arguments: { offer_id, plan: "Ask about the refund" },
+        })),
+      });
+      if (outcome?.decision !== "allow") throw new Error("expected allow");
+      for (const id of ["offer-script", "offer-person"]) {
+        expect(carriedNotice(outcome, id).result).toContain(
+          "mutually exclusive offers",
+        );
+      }
+    } finally {
+      evaluateToolCalls.mockRestore();
+    }
+  });
+
   test("an unattested namespace stays foreign", async () => {
     // Codex declares an MCP server's tools inside a `mcp__<label>` namespace
     // and calls them by bare name, so the label says nothing. What the gateway

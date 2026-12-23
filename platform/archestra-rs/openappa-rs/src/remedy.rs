@@ -210,7 +210,9 @@ pub async fn load_offer_review(
         })
     };
     if pg.0.cipher().is_encrypted() {
-        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?;
+        let receipts = encrypted_receipts(pg, &organization_id, &session_id)?
+            .into_iter()
+            .map(|receipt| (receipt.input, receipt.decision));
         return Ok(on_line(review_in(receipts, &offer_id, &session_id)));
     }
     // The SQL closure needs its own offer id copy because it must be 'static.
@@ -1936,7 +1938,10 @@ mod review_tests {
             json!({ "context": call }),
             json!({ "offers": [{ "offer_id": "script" }] }),
         );
-        let blocked = presentation_in([block.clone()], "script").unwrap();
+        let stored = |id: &str, (input, decision): &(serde_json::Value, serde_json::Value)| {
+            (id.to_owned(), input.clone(), decision.clone())
+        };
+        let blocked = presentation_in([stored("call:refund", &block)], "script").unwrap();
         let offers = vec![OfferedRemedy {
             id: "person".to_owned(),
             input_sanitizer: None,
@@ -1977,9 +1982,16 @@ mod review_tests {
             assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
             assert_eq!(review.hint.as_deref(), Some("Check the order."));
             assert_eq!(review.scope.as_deref(), Some("[]"));
-            // The retry after the approval still uses the client's own names for the call.
-            let next = presentation_in([answered, block.clone()], "person").unwrap();
-            assert_eq!(next.context(), call);
+            // The retry after the approval still uses the client's own names for the call, and
+            // the person's offer leads to the operation that blocked it, as the script's does.
+            let receipts = [
+                stored("result:check", &answered),
+                stored("call:refund", &block),
+            ];
+            let next = presentation_in(receipts, "person").unwrap();
+            let mut expected = call.clone();
+            expected["operation"] = json!("call:refund");
+            assert_eq!(next.context(), expected);
         }
     }
 

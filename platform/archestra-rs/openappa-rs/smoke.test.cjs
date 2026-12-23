@@ -1470,6 +1470,15 @@ builtin = "hitl"
       assert.equal(review?.tool, 'publish_page');
       assert.deepEqual(JSON.parse(review.arguments), { title: 'Launch' });
       assert.equal(review.hint, 'Review this page as its owner.');
+      // Both offers lead back to the call that was blocked, so a host can hold one of them.
+      const { rows } = await client.query(
+        `SELECT o.decision->'blocked_call'->>'operation' AS blocked, c.operation_id FROM openappa_operations o
+           JOIN openappa_operations c ON c.session_id = o.session_id AND c.decision->'offers' @> $2::jsonb AND c.decision->>'decision' = 'deny_call'
+           WHERE o.session_id = $1 AND o.decision->'blocked_call' IS NOT NULL`,
+        [session.session_id, JSON.stringify([{ offer_id: page.offers[0].offer_id }])],
+      );
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].blocked, rows[0].operation_id);
       const approved = await byOffer(session, {
         tool_call_id: 'page-approve', tool: 'publish_page', arguments: { offer_id }, ruling: 'approve',
       });

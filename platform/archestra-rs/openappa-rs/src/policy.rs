@@ -396,7 +396,7 @@ fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> R
 /// rule asks for. The other checks get both, so a rule covers a file however
 /// Claude touches it.
 fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
-    let [account, followers @ ..] = DRIVE_CHECKS;
+    let [rules_check, followers @ ..] = DRIVE_CHECKS;
     let named = |entry: &toml::Value, name: &str| {
         entry.get("name").and_then(toml::Value::as_str) == Some(name)
     };
@@ -406,10 +406,10 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
         .find(|follower| authored.iter().any(|entry| named(entry, follower)))
     {
         return Err(format!(
-            "Leave {follower} to the Google Workspace battery. It follows the label rules on {account}."
+            "Leave {follower} to the Google Workspace battery. It follows the label rules on {rules_check}."
         ));
     }
-    let Some(rules) = authored.iter().find(|entry| named(entry, account)) else {
+    let Some(rules) = authored.iter().find(|entry| named(entry, rules_check)) else {
         return Ok(());
     };
     let target: toml::Table = toml::from_str(target).map_err(|error| error.to_string())?;
@@ -426,29 +426,29 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
     let marks = mandate
         .get_mut("marks")
         .and_then(toml::Value::as_array_mut)
-        .ok_or(format!("Add the battery's marks to {account}."))?;
+        .ok_or(format!("Add the battery's marks to {rules_check}."))?;
     let reviews = marks.iter().any(|mark| mark.as_str() == Some(LABEL_REVIEW));
     marks.retain(|mark| mark.as_str() != Some(LABEL_REVIEW));
-    if mandate != shipped(account)? {
+    if mandate != shipped(rules_check)? {
         return Err(format!(
-            "On {account}, copy every field from the Google Workspace battery. Add only a hint, and {LABEL_REVIEW} to marks."
+            "On {rules_check}, copy every field from the Google Workspace battery. Add only a hint, and {LABEL_REVIEW} to marks."
         ));
     }
     let hint = hint
         .as_ref()
         .and_then(toml::Value::as_str)
-        .ok_or(format!("Add the label rules to {account} as its hint."))?
+        .ok_or(format!("Add the label rules to {rules_check} as its hint."))?
         .to_owned();
     for line in hint.lines().map(str::trim).filter(|line| !line.is_empty()) {
         if !is_label_rule(line) {
             return Err(format!(
-                "Write each label rule on {account} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. This line is not one: {line}"
+                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. This line is not one: {line}"
             ));
         }
     }
     if !reviews && hint.lines().any(|line| line.trim().ends_with(": review")) {
         return Err(format!(
-            "Add {LABEL_REVIEW} to marks on {account}, because a label rule asks for a review."
+            "Add {LABEL_REVIEW} to marks on {rules_check}, because a label rule asks for a review."
         ));
     }
     let mut following = Vec::with_capacity(followers.len());
@@ -1650,10 +1650,10 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     fn principal_destination_must_be_the_process_bridge_and_one_drive_install() {
         let base = "http://127.0.0.1:9000/api/openappa/helpers";
         let id = "240ece03-3b57-4199-843b-333431a808a5";
-        let [account, .., readers] = DRIVE_CHECKS;
-        let url = format!("{base}/{id}/{account}");
+        let [check, .., readers] = DRIVE_CHECKS;
+        let url = format!("{base}/{id}/{check}");
         assert_eq!(
-            drive_check_url(base, account, &url).as_deref(),
+            drive_check_url(base, check, &url).as_deref(),
             Some(url.as_str())
         );
         assert_eq!(drive_check_url(base, readers, &url), None);
@@ -1665,7 +1665,7 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             format!("{url}?other=true"),
             format!("{base}/{id}/google-workspace"),
         ] {
-            assert_eq!(drive_check_url(base, account, &other), None);
+            assert_eq!(drive_check_url(base, check, &other), None);
         }
         let readers_of_a_file = format!("{base}/{id}/{WORKSPACE_AUDIENCE}");
         assert_eq!(
@@ -1751,14 +1751,14 @@ permits = {{ audience_missing = ["public"] }}
         }
 
         // The organization may add label rules, which every check then carries.
-        let mut account = workspace.multi_user.as_ref().unwrap().policy.clone();
-        account = account[account.find("[[policy.annotator]]").unwrap()..].to_owned();
-        account.truncate(account.find("\n\n").unwrap());
-        assert!(account.contains(DRIVE_CHECKS[0]), "{account}");
-        let unreviewed = account.clone();
-        account = account.replace("\"blocked\"", "\"blocked\", \"google-workspace-review\"");
-        assert_ne!(account, unreviewed);
-        let ruled = |hint: &str| format!("{root}{account}\nhint = \"\"\"\n{hint}\"\"\"\n");
+        let mut check = workspace.multi_user.as_ref().unwrap().policy.clone();
+        check = check[check.find("[[policy.annotator]]").unwrap()..].to_owned();
+        check.truncate(check.find("\n\n").unwrap());
+        assert!(check.contains(DRIVE_CHECKS[0]), "{check}");
+        let unreviewed = check.clone();
+        check = check.replace("\"blocked\"", "\"blocked\", \"google-workspace-review\"");
+        assert_ne!(check, unreviewed);
+        let ruled = |hint: &str| format!("{root}{check}\nhint = \"\"\"\n{hint}\"\"\"\n");
         let rules = "label AbC1/x_2: self\nlabel AbC1: review\n";
         let labelled = compose(&ruled(rules), &batteries).unwrap().content;
         let labelled: toml::Table = toml::from_str(&labelled).unwrap();
@@ -1790,8 +1790,8 @@ permits = {{ audience_missing = ["public"] }}
             );
         }
         for wider in [
-            account.replace("\"self\"", "\"self\", \"internal\""),
-            account.replace("ranks = []", "ranks = [\"trusted\"]"),
+            check.replace("\"self\"", "\"self\", \"internal\""),
+            check.replace("ranks = []", "ranks = [\"trusted\"]"),
         ] {
             assert!(
                 compose(
@@ -1802,7 +1802,7 @@ permits = {{ audience_missing = ["public"] }}
             );
         }
         for follower in &DRIVE_CHECKS[1..] {
-            let own = account.replace(DRIVE_CHECKS[0], follower);
+            let own = check.replace(DRIVE_CHECKS[0], follower);
             assert!(
                 compose(&format!("{root}{own}\n"), &batteries)
                     .is_err_and(|error| error.contains(follower))

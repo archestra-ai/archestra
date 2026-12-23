@@ -3,6 +3,7 @@ import { hashOauthClientSecret } from "@/auth/oauth-client-secret";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import McpOauthClientModel from "@/models/mcp-oauth-client";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 
@@ -415,5 +416,93 @@ describe("mcpOauthClientsRoutes", () => {
     });
     expect(allowed.statusCode, allowed.body).toBe(200);
     expect(allowed.json().serviceAccountId).toBe(account.id);
+  });
+
+  test("an allowed list takes only gateways and agents the editor can use, and keeps entries already on it", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const admin = await makeUser();
+    await makeMember(admin.id, organizationId, { role: "admin" });
+    const makeHidden = (agentType: "agent" | "mcp_gateway") =>
+      makeAgent({
+        organizationId,
+        agentType,
+        authorId: admin.id,
+        access: "personal",
+      });
+    const hidden = await makeHidden("mcp_gateway");
+    const usable = await makeAgent({
+      organizationId,
+      agentType: "mcp_gateway",
+    });
+
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/mcp-oauth-clients",
+      payload: { name: "Hidden", allowedGatewayIds: [hidden.id] },
+    });
+    expect(refused.statusCode, refused.body).toBe(404);
+
+    const { oauthClient } = await McpOauthClientModel.create({
+      organizationId,
+      authorId: user.id,
+      name: "Listed by an administrator",
+      allowedGatewayIds: [hidden.id],
+    });
+    const update = (allowedGatewayIds: string[]) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/mcp-oauth-clients/${oauthClient.id}`,
+        payload: { name: "Renamed", allowedGatewayIds },
+      });
+    const renamed = await update([hidden.id, usable.id]);
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    const hiddenAgent = await makeHidden("agent");
+    expect((await update([hidden.id, hiddenAgent.id])).statusCode).toBe(404);
+  });
+
+  test("removing a bound service account or rotating its secret needs the account's management", async ({
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    const gateway = await makeAgent({
+      organizationId,
+      agentType: "mcp_gateway",
+    });
+    const account = await makeServiceAccount(organizationId);
+    const { oauthClient } = await McpOauthClientModel.create({
+      organizationId,
+      authorId: user.id,
+      name: "Bound client",
+      allowedGatewayIds: [gateway.id],
+      serviceAccountId: account.id,
+    });
+    const url = `/api/mcp-oauth-clients/${oauthClient.id}`;
+    const unbind = () =>
+      app.inject({
+        method: "PUT",
+        url,
+        payload: {
+          name: "Bound client",
+          allowedGatewayIds: [gateway.id],
+          serviceAccountId: null,
+        },
+      });
+    const rotate = () =>
+      app.inject({ method: "POST", url: `${url}/rotate-secret` });
+
+    expect((await unbind()).statusCode).toBe(403);
+    expect((await rotate()).statusCode).toBe(403);
+
+    await db
+      .update(schema.membersTable)
+      .set({ role: "admin" })
+      .where(eq(schema.membersTable.userId, user.id));
+    expect((await rotate()).statusCode).toBe(200);
+    const unbound = await unbind();
+    expect(unbound.statusCode, unbound.body).toBe(200);
+    expect(unbound.json().serviceAccountId).toBeNull();
   });
 });

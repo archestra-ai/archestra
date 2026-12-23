@@ -9,6 +9,13 @@ export declare function admitPeerMessage(input: string, policy: DispatchPolicy):
  */
 export declare function analyzeOpenappaPolicy(current: ComposePolicyInput | undefined | null, proposed: ComposePolicyInput): Promise<string>
 
+/** What a battery calls one variable it reads. */
+export interface BatteryCredentialNote {
+  variable: string
+  label: string
+  description?: string
+}
+
 export interface BatteryExternal {
   kind: string
   name: string
@@ -53,6 +60,8 @@ export interface BatteryPackage {
   externals: Array<BatteryExternal>
   benefit?: string
   setup?: string
+  /** What the battery calls the variables it reads, for the person who supplies them. */
+  credentialNotes: Array<BatteryCredentialNote>
   files: Array<BatteryFileInput>
   /** What a multi-user deployment composes, when the battery declares targets. */
   multiUser?: BatteryTargetView

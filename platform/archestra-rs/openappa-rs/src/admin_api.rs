@@ -605,6 +605,14 @@ pub struct BatteryExternal {
     pub principal: bool,
 }
 
+/// What a battery calls one variable it reads.
+#[napi(object)]
+pub struct BatteryCredentialNote {
+    pub variable: String,
+    pub label: String,
+    pub description: Option<String>,
+}
+
 #[napi(object)]
 pub struct BatteryPackage {
     pub name: String,
@@ -621,6 +629,8 @@ pub struct BatteryPackage {
     pub externals: Vec<BatteryExternal>,
     pub benefit: Option<String>,
     pub setup: Option<String>,
+    /// What the battery calls the variables it reads, for the person who supplies them.
+    pub credential_notes: Vec<BatteryCredentialNote>,
     pub files: Vec<BatteryFileInput>,
     /// What a multi-user deployment composes, when the battery declares targets.
     pub multi_user: Option<BatteryTargetView>,
@@ -673,6 +683,15 @@ impl From<&batteries::BatteryInfo> for BatteryPackage {
             externals: battery_externals(&info.externals),
             benefit: info.benefit.clone(),
             setup: info.setup.clone(),
+            credential_notes: info
+                .credential_notes
+                .iter()
+                .map(|note| BatteryCredentialNote {
+                    variable: note.variable.clone(),
+                    label: note.label.clone(),
+                    description: note.description.clone(),
+                })
+                .collect(),
             files: info
                 .files
                 .iter()

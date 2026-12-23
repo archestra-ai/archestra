@@ -45,6 +45,7 @@ const battery = (target?: Partial<BatteryTargetView>): BatteryPackage => ({
   credentials: [REGION],
   externals: [],
   setup: "Set the region.",
+  credentialNotes: [],
   files: [],
   ...(target ? { multiUser: { ...multiUser, ...target } } : {}),
 });

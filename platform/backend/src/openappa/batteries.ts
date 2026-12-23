@@ -66,6 +66,7 @@ import {
   deployedFiles,
   deployedSource,
   prospectiveDeployment,
+  credentialNotes,
   requiredCredentials,
   viewedDeployment,
   WORKSPACE_BATTERY,
@@ -135,6 +136,7 @@ class OpenAppaBatteriesService {
         credentials: declaredCredentials(battery),
         optionalCredentials: battery.multiUser?.optionalCredentials ?? [],
         principalCredentials: battery.multiUser?.principalCredentials ?? [],
+        credentialNotes: credentialNotes(battery),
         setup: battery.setup ?? null,
         installs: installsByBattery.get(battery.name) ?? [],
       }))
@@ -1836,6 +1838,7 @@ class OpenAppaBatteriesService {
         helpers: entry.battery?.helpers ?? [],
         principalCredentials:
           entry.battery?.multiUser?.principalCredentials ?? [],
+        credentialNotes: entry.battery ? credentialNotes(entry.battery) : [],
         servers: servers.map(({ target, catalogs }) => ({
           target,
           catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,

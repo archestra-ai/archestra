@@ -101,6 +101,7 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import {
   type BatteryCredential,
+  type BatteryCredentialNote,
   batteryCredentials,
 } from "./battery-credentials";
 import { BatteryIcon, type CatalogEntry } from "./battery-icon";
@@ -622,6 +623,7 @@ function BatteryDialog({
   onClose: () => void;
 }) {
   const { summary, included } = row;
+  const personalCredentials = (included ?? summary)?.principalCredentials ?? [];
   // The policy repository's own battery changes by its files alone.
   const inRepository = isRepositoryBattery(row);
   const changes = inRepository ? "none" : allowedChanges;
@@ -1014,16 +1016,12 @@ function BatteryDialog({
           )}
         </DialogSection>
       )}
-      {(included ?? summary)?.principalCredentials.length ? (
-        <DialogSection
-          title="Personal accounts"
-          description="Each person uses their own connection to this server. A call that needs it stops until they connect."
-        />
-      ) : null}
-      {credentials.length > 0 && (
+      {(credentials.length > 0 || personalCredentials.length > 0) && (
         <CredentialsSection
           batteryName={row.name}
           credentials={credentials}
+          personal={personalCredentials}
+          notes={(included ?? summary)?.credentialNotes ?? []}
           onChange={(variable, key) =>
             bind.mutate({ variable, key: key === UNBOUND ? null : key })
           }
@@ -1039,8 +1037,8 @@ function BatteryDialog({
 
 /**
  * A look at a battery the policy does not include yet: where it applies, the
- * namespaces and annotators its rules use and the keys its helpers read, with
- * its source a click away in a dialog of its own.
+ * namespaces and annotators its rules use, with its source a click away in a
+ * dialog of its own.
  */
 function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -1061,15 +1059,6 @@ function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
     ],
     ["Namespaces", names(summary.namespaces)],
     ["Annotators", names(summary.annotators)],
-    ["Credentials", names(summary.credentials)],
-    ...(summary.principalCredentials.length > 0
-      ? [
-          ["From each person", names(summary.principalCredentials)] satisfies [
-            string,
-            ReactNode,
-          ],
-        ]
-      : []),
   ];
   return (
     <DialogSection
@@ -1373,8 +1362,9 @@ function ServerOption({ entry }: { entry: CatalogEntry }) {
 }
 
 /**
- * The keys a battery's helpers read, each picked from the organization's
- * credentials. Those are set up on the Credentials settings page, which opens
+ * The keys a battery's helpers read: what each is, whether the battery needs
+ * it, and who supplies it. A person's own key comes from their connection. A
+ * shared one is picked from the organization's credentials. Those are set up on the Credentials settings page, which opens
  * in a new tab so the dialog's edits survive; the list reloads on return.
  *
  * Anyone who can read credentials sees the list, so a bound key reads as what
@@ -1385,6 +1375,8 @@ function ServerOption({ entry }: { entry: CatalogEntry }) {
 function CredentialsSection({
   batteryName,
   credentials,
+  personal,
+  notes,
   onChange,
   bindable,
   managedInGithub,
@@ -1393,6 +1385,9 @@ function CredentialsSection({
 }: {
   batteryName: string;
   credentials: BatteryCredential[];
+  /** The variables each person's own connection fills, so nobody binds them here. */
+  personal: string[];
+  notes: BatteryCredentialNote[];
   onChange: (variable: string, key: string) => void;
   bindable: boolean;
   managedInGithub: boolean;
@@ -1412,20 +1407,18 @@ function CredentialsSection({
     return () => window.removeEventListener("focus", reload);
   }, [listable, refetch]);
   const options = available.data ?? [];
+  const noteOf = (variable: string) =>
+    notes.find((note) => note.variable === variable) ?? null;
   return (
     <DialogSection
       title="Credentials"
       description={
-        bindable
-          ? credentials.every((credential) => credential.optional)
-            ? "This battery also works without a shared credential."
-            : credentials.length === 1
-              ? "This battery needs an API token. Choose a saved credential for it."
-              : "This battery needs API tokens. Choose a saved credential for each one."
-          : "Changing a key takes permission to update guardrails and credentials."
+        credentials.length > 0 && !bindable
+          ? "Changing a key takes permission to update guardrails and credentials."
+          : undefined
       }
       action={
-        canSeeSettings ? (
+        canSeeSettings && credentials.length > 0 ? (
           <Button asChild variant="link" size="sm" className="h-auto p-0">
             <Link href="/settings/credentials" target="_blank" rel="noreferrer">
               <span>Manage credentials</span>
@@ -1435,21 +1428,34 @@ function CredentialsSection({
         ) : null
       }
     >
-      {bindable && available.isSuccess && options.length === 0 && (
-        <InlineNotice variant="info">
-          <KeyRound />
-          <span className="font-medium">No credentials yet</span>
-          <InlineNoticeText>
-            Add one in Credentials, then pick it here.
-          </InlineNoticeText>
-        </InlineNotice>
-      )}
+      {credentials.length > 0 &&
+        bindable &&
+        available.isSuccess &&
+        options.length === 0 && (
+          <InlineNotice variant="info">
+            <KeyRound />
+            <span className="font-medium">No credentials yet</span>
+            <InlineNoticeText>
+              Add one in Credentials, then pick it here.
+            </InlineNoticeText>
+          </InlineNotice>
+        )}
       <div className="space-y-4">
+        {personal.map((variable) => (
+          <CredentialHeading
+            key={variable}
+            variable={variable}
+            note={noteOf(variable)}
+            optional={false}
+            supply="Each person's own. It comes from their connection to this server, and calls that need it stop until they connect."
+          />
+        ))}
         {credentials.map((credential) => (
           <CredentialRow
             key={credential.variable}
             batteryName={batteryName}
             credential={credential}
+            note={noteOf(credential.variable)}
             value={credential.key ?? UNBOUND}
             options={options}
             listed={available.isSuccess}
@@ -1464,9 +1470,61 @@ function CredentialsSection({
   );
 }
 
+/** What a credential is, whether the battery needs it, and who supplies it. */
+function CredentialHeading({
+  variable,
+  note,
+  optional,
+  supply,
+  controlId,
+}: {
+  variable: string;
+  note: BatteryCredentialNote | null;
+  optional: boolean;
+  supply: string;
+  /** The control that sets it, when this dialog does. */
+  controlId?: string;
+}) {
+  const name = note ? (
+    <span>{note.label}</span>
+  ) : (
+    <span className="break-all font-mono">{variable}</span>
+  );
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-4">
+        {controlId ? (
+          <Label htmlFor={controlId}>{name}</Label>
+        ) : (
+          <span className="text-sm font-medium leading-none">{name}</span>
+        )}
+        <Badge
+          variant={optional ? "outline" : "secondary"}
+          className="font-normal"
+        >
+          <span>{optional ? "Optional" : "Required"}</span>
+        </Badge>
+      </div>
+      <div
+        id={controlId && `${controlId}-about`}
+        className="space-y-1 text-xs text-muted-foreground"
+      >
+        {note?.description && <p>{note.description}</p>}
+        <p>{supply}</p>
+      </div>
+      {note && (
+        <p className="break-all font-mono text-xs text-muted-foreground">
+          {variable}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function CredentialRow({
   batteryName,
   credential,
+  note,
   value,
   options,
   listed,
@@ -1477,6 +1535,7 @@ function CredentialRow({
 }: {
   batteryName: string;
   credential: BatteryCredential;
+  note: BatteryCredentialNote | null;
   value: string;
   options: RuntimeCredentialDefinition[];
   /** The organization's credentials loaded, so a key missing from them is gone. */
@@ -1499,12 +1558,13 @@ function CredentialRow({
   const id = `${batteryName}-${credential.variable}`;
   return (
     <div className="space-y-2">
-      <Label htmlFor={id} className="text-xs">
-        <span className="font-mono">{credential.variable}</span>
-        {credential.optional && (
-          <span className="font-normal text-muted-foreground">Optional</span>
-        )}
-      </Label>
+      <CredentialHeading
+        variable={credential.variable}
+        note={note}
+        optional={credential.optional}
+        supply="One key for everyone. Choose a saved credential."
+        controlId={id}
+      />
       <Select
         value={value}
         disabled={disabled}
@@ -1517,7 +1577,11 @@ function CredentialRow({
           onChange(next);
         }}
       >
-        <SelectTrigger id={id} className="w-full">
+        <SelectTrigger
+          id={id}
+          aria-describedby={`${id}-about`}
+          className="w-full"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent

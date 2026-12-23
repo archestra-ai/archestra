@@ -56,6 +56,18 @@ export function declaredCredentials(battery: BatteryPackage): string[] {
   return battery.multiUser?.credentials ?? battery.credentials;
 }
 
+/** What the battery calls the variables it reads, for the person who supplies them. */
+export function credentialNotes(battery: BatteryPackage): Array<{
+  variable: string;
+  label: string;
+  description: string | null;
+}> {
+  return battery.credentialNotes.map((note) => ({
+    ...note,
+    description: note.description ?? null,
+  }));
+}
+
 /** The declared credentials a deployment waits for: all but the ones it works without. */
 export function requiredCredentials(battery: BatteryPackage): string[] {
   const optional = battery.multiUser?.optionalCredentials ?? [];

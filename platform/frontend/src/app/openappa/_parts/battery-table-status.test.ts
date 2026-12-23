@@ -15,6 +15,7 @@ const battery = (fields: Partial<PolicyBattery> = {}): PolicyBattery => ({
   credentials: [],
   helpers: [],
   principalCredentials: [],
+  credentialNotes: [],
   served: null,
   ...fields,
 });

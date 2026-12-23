@@ -291,6 +291,13 @@ export const BatteryMatchesSchema = z.object({
 });
 export type BatteryMatches = z.infer<typeof BatteryMatchesSchema>;
 
+/** What a battery calls a variable it reads. A variable without one has only its name. */
+const BatteryCredentialNoteSchema = z.object({
+  variable: z.string(),
+  label: z.string(),
+  description: z.string().nullable(),
+});
+
 export const BatterySummarySchema = z.object({
   name: z.string(),
   description: z.string(),
@@ -307,6 +314,7 @@ export const BatterySummarySchema = z.object({
   optionalCredentials: z.array(z.string()),
   /** The variables it reads from each person's own connection, which nobody binds. */
   principalCredentials: z.array(z.string()),
+  credentialNotes: z.array(BatteryCredentialNoteSchema),
   setup: z.string().nullable(),
   installs: z.array(BatteryInstallSchema),
 });
@@ -345,6 +353,7 @@ export const PolicyBatteryViewSchema = z.object({
   credentials: z.array(BatteryCredentialViewSchema),
   /** The variables it reads from each person's own connection, which nobody binds. */
   principalCredentials: z.array(z.string()),
+  credentialNotes: z.array(BatteryCredentialNoteSchema),
   helpers: z.array(z.string()),
 });
 export type PolicyBatteryView = z.infer<typeof PolicyBatteryViewSchema>;

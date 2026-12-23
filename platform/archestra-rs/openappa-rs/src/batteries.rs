@@ -27,6 +27,13 @@ pub(crate) struct HelperExternal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CredentialNote {
+    pub variable: String,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatteryInfo {
     pub name: String,
     pub description: String,
@@ -41,6 +48,8 @@ pub(crate) struct BatteryInfo {
     pub externals: Vec<HelperExternal>,
     pub benefit: Option<String>,
     pub setup: Option<String>,
+    /// What the battery calls the variables it reads, for the person who supplies them.
+    pub credential_notes: Vec<CredentialNote>,
     pub files: Vec<BatteryFile>,
     /// What a multi-user deployment composes, when the battery declares targets.
     pub multi_user: Option<BatteryTargetInfo>,
@@ -278,6 +287,15 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
         credentials: battery.credentials.clone(),
         benefit: battery.benefit.clone(),
         setup: setup_text(&battery.setup),
+        credential_notes: battery
+            .credential_notes
+            .iter()
+            .map(|(variable, note)| CredentialNote {
+                variable: variable.clone(),
+                label: note.label.clone(),
+                description: note.description.clone(),
+            })
+            .collect(),
         files: files.to_vec(),
         multi_user,
     })

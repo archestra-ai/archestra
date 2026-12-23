@@ -7,6 +7,7 @@ import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated
 import ServiceAccountFederatedCredentialModel, {
   type ServiceAccountFederatedCredentialChanges,
 } from "@/models/service-account-federated-credential";
+import { requireOauthServiceAccountManagement } from "@/services/oauth-service-account";
 import { requireCredentialAuthority } from "@/services/service-account";
 import { requireServiceAccountAccess } from "@/services/service-account-access";
 import { ApiError } from "@/types";
@@ -184,7 +185,8 @@ export async function listOauthClientFederatedCredentials(params: {
 /**
  * Add a credential to an OAuth client that signs in as itself. Reading them
  * takes read on the client; changing them takes update, as rotating its
- * secret does, since each one lets someone else sign in as the client.
+ * secret does, since each one lets someone else sign in as the client. On a
+ * client bound to a service account, both also take the account's management.
  */
 export async function createOauthClientFederatedCredential(params: {
   caller: Caller;
@@ -198,6 +200,7 @@ export async function createOauthClientFederatedCredential(params: {
     organizationId: caller.organizationId,
   });
   if (!client) throw new ApiError(404, "OAuth client not found");
+  await requireBoundAccountManagement(caller, client.serviceAccountId);
   if (client.grantType !== "client_credentials")
     throw new ApiError(
       400,
@@ -253,6 +256,12 @@ export async function updateOauthClientFederatedCredential(params: {
   const { caller, oauthClientId, body } = params;
   await requireClientAccess(params, "update");
   const existing = await findClientCredential(params);
+  const client = await ManagedOauthClientModel.findById({
+    id: oauthClientId,
+    organizationId: caller.organizationId,
+  });
+  if (!client) throw new ApiError(404, "OAuth client not found");
+  await requireBoundAccountManagement(caller, client.serviceAccountId);
   const admits = body.admits ?? existing.admits;
   // Judged by what the update leaves behind. Switching who the credential
   // admits drops the fields the other kind has, unless the body sets them.
@@ -366,6 +375,23 @@ async function requireClientAccess(
     resource: "oauthClient",
     id: params.oauthClientId,
     action,
+  });
+}
+
+/**
+ * A credential that signs in as a client bound to a service account acts as
+ * that account, so adding or changing one takes the account's management, as
+ * binding the client and rotating its secret do.
+ */
+async function requireBoundAccountManagement(
+  caller: Caller,
+  serviceAccountId: string | null,
+): Promise<void> {
+  if (!serviceAccountId) return;
+  await requireOauthServiceAccountManagement({
+    serviceAccountId,
+    organizationId: caller.organizationId,
+    userId: caller.userId,
   });
 }
 

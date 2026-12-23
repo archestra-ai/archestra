@@ -511763,6 +511763,18 @@
                           "type": "string"
                         }
                       },
+                      "optionalCredentials": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "principalCredentials": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "setup": {
                         "nullable": true,
                         "type": "string"
@@ -511874,6 +511886,8 @@
                       "scope",
                       "helpers",
                       "credentials",
+                      "optionalCredentials",
+                      "principalCredentials",
                       "setup",
                       "installs"
                     ],
@@ -512219,6 +512233,9 @@
                                   "nullable": true,
                                   "type": "string"
                                 },
+                                "optional": {
+                                  "type": "boolean"
+                                },
                                 "source": {
                                   "anyOf": [
                                     {
@@ -512247,10 +512264,17 @@
                               "required": [
                                 "variable",
                                 "key",
+                                "optional",
                                 "source",
                                 "readers"
                               ],
                               "additionalProperties": false
+                            }
+                          },
+                          "principalCredentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
                             }
                           },
                           "helpers": {
@@ -512297,6 +512321,7 @@
                           "line",
                           "servers",
                           "credentials",
+                          "principalCredentials",
                           "helpers",
                           "served"
                         ],
@@ -514358,6 +514383,9 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "optional": {
+                            "type": "boolean"
+                          },
                           "source": {
                             "anyOf": [
                               {
@@ -514386,10 +514414,17 @@
                         "required": [
                           "variable",
                           "key",
+                          "optional",
                           "source",
                           "readers"
                         ],
                         "additionalProperties": false
+                      }
+                    },
+                    "principalCredentials": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
                       }
                     },
                     "helpers": {
@@ -514410,6 +514445,7 @@
                     "line",
                     "servers",
                     "credentials",
+                    "principalCredentials",
                     "helpers"
                   ],
                   "additionalProperties": false
@@ -515135,6 +515171,9 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "optional": {
+                            "type": "boolean"
+                          },
                           "source": {
                             "anyOf": [
                               {
@@ -515163,10 +515202,17 @@
                         "required": [
                           "variable",
                           "key",
+                          "optional",
                           "source",
                           "readers"
                         ],
                         "additionalProperties": false
+                      }
+                    },
+                    "principalCredentials": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
                       }
                     },
                     "helpers": {
@@ -515187,6 +515233,7 @@
                     "line",
                     "servers",
                     "credentials",
+                    "principalCredentials",
                     "helpers"
                   ],
                   "additionalProperties": false
@@ -516722,6 +516769,9 @@
                                   "nullable": true,
                                   "type": "string"
                                 },
+                                "optional": {
+                                  "type": "boolean"
+                                },
                                 "source": {
                                   "anyOf": [
                                     {
@@ -516750,10 +516800,17 @@
                               "required": [
                                 "variable",
                                 "key",
+                                "optional",
                                 "source",
                                 "readers"
                               ],
                               "additionalProperties": false
+                            }
+                          },
+                          "principalCredentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
                             }
                           },
                           "helpers": {
@@ -516800,6 +516857,7 @@
                           "line",
                           "servers",
                           "credentials",
+                          "principalCredentials",
                           "helpers",
                           "served"
                         ],
@@ -519580,6 +519638,8 @@
               "enum": [
                 "answered",
                 "unregistered",
+                "no_principal",
+                "principal_credential_missing",
                 "unreachable",
                 "dismissed",
                 "non_success",
@@ -519737,6 +519797,8 @@
                                     "enum": [
                                       "answered",
                                       "unregistered",
+                                      "no_principal",
+                                      "principal_credential_missing",
                                       "unreachable",
                                       "dismissed",
                                       "non_success",
@@ -520701,6 +520763,8 @@
               "enum": [
                 "answered",
                 "unregistered",
+                "no_principal",
+                "principal_credential_missing",
                 "unreachable",
                 "dismissed",
                 "non_success",
@@ -520896,6 +520960,8 @@
                             "enum": [
                               "answered",
                               "unregistered",
+                              "no_principal",
+                              "principal_credential_missing",
                               "unreachable",
                               "dismissed",
                               "non_success",
@@ -521354,6 +521420,8 @@
                           "enum": [
                             "answered",
                             "unregistered",
+                            "no_principal",
+                            "principal_credential_missing",
                             "unreachable",
                             "dismissed",
                             "non_success",
@@ -532020,6 +532088,8 @@
                                 "enum": [
                                   "answered",
                                   "unregistered",
+                                  "no_principal",
+                                  "principal_credential_missing",
                                   "unreachable",
                                   "dismissed",
                                   "non_success",
@@ -532174,6 +532244,8 @@
                                 "enum": [
                                   "answered",
                                   "unregistered",
+                                  "no_principal",
+                                  "principal_credential_missing",
                                   "unreachable",
                                   "dismissed",
                                   "non_success",
@@ -533009,6 +533081,8 @@
                                               "enum": [
                                                 "answered",
                                                 "unregistered",
+                                                "no_principal",
+                                                "principal_credential_missing",
                                                 "unreachable",
                                                 "dismissed",
                                                 "non_success",

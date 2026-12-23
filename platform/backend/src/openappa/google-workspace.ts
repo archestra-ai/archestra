@@ -43,6 +43,7 @@ import {
   workspaceAudience,
 } from "./google-workspace-directory";
 import type { HelperConsultOutcome } from "./helper-bridge";
+import type { RefreshGrant } from "./personal-credential";
 import { withoutTrajectoryStamp } from "./trajectory-stamp";
 
 export async function driveOAuthInstall(
@@ -113,7 +114,7 @@ export async function consultWorkspace(params: {
   externalName: string;
   request: string;
   principal?: string;
-  refreshGrant?: RefreshDriveGrant;
+  refreshGrant?: RefreshGrant;
 }): Promise<HelperConsultOutcome> {
   try {
     const install = await workspaceInstall(params.organizationId);
@@ -419,14 +420,6 @@ export type DriveClearance = {
   receipt?: (answer: unknown) => Promise<DriveAnswer>;
 };
 
-/** The host's OAuth refresh, which this layer cannot import. */
-export type RefreshDriveGrant = (params: {
-  secretId: string;
-  catalogId: string;
-  staleAccessToken: string;
-  context: { installationId: string; organizationId: string };
-}) => Promise<{ ok: boolean }>;
-
 const HINTS = new Map([
   ["search_files", LOOKUP_HINT],
   [
@@ -551,7 +544,7 @@ async function workspaceInstall(organizationId: string) {
  */
 async function driveCaller(
   install: BatteryInstall & { catalogId: string },
-  params: { principal?: string; refreshGrant?: RefreshDriveGrant },
+  params: { principal?: string; refreshGrant?: RefreshGrant },
 ) {
   const principal = z.email().safeParse(params.principal);
   if (!principal.success) return null;
@@ -619,7 +612,7 @@ async function freshGrant(
   install: BatteryInstall & { catalogId: string },
   member: { id: string; email: string },
   grant: NonNullable<Awaited<ReturnType<typeof personalGrant>>>,
-  refresh: RefreshDriveGrant | undefined,
+  refresh: RefreshGrant | undefined,
 ) {
   if (!grant.expiresAt || grant.expiresAt > Date.now() + 60_000) return grant;
   const outcome = await refresh?.({

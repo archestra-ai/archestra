@@ -10,7 +10,7 @@ export function DialogSection({
   title: string;
   description?: ReactNode;
   action?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section aria-label={title} className="space-y-3">

@@ -4,6 +4,8 @@ import { cn } from "@/lib/utils/tailwind";
 export const OUTCOME_LABEL: Record<ExternalConsultOutcome, string> = {
   answered: "Answered",
   unregistered: "Unregistered",
+  no_principal: "No person",
+  principal_credential_missing: "Account not connected",
   unreachable: "Unreachable",
   dismissed: "Dismissed",
   non_success: "Non-success",

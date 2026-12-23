@@ -1763,6 +1763,9 @@ async function enforced(
       name: battery.name,
       status: battery.status,
       served: battery.served,
+      // What each person's own connection to the server supplies to its checks.
+      principalCredentials: battery.principalCredentials,
+      servers: battery.servers,
     })),
     credentialBindings: declarations.credentialBindings,
   };

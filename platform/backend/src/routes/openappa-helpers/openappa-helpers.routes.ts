@@ -1,7 +1,6 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { DRIVE_CHECKS, WORKSPACE_BATTERY } from "@/openappa/battery-target";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
   type HelperConsultOutcome,
@@ -72,11 +71,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         installId: request.params.installId,
         externalName: request.params.externalName,
         request: JSON.stringify(request.body),
-        ...([...DRIVE_CHECKS, WORKSPACE_BATTERY].includes(
-          request.params.externalName,
-        ) && typeof principal === "string"
-          ? { principal, refreshGrant: refreshOAuthToken }
-          : {}),
+        ...(typeof principal === "string" ? { principal } : {}),
+        refreshGrant: refreshOAuthToken,
       });
       // The runtime records this header beside the consult, errors included.
       const diagnostics = diagnosticsOf(outcome);

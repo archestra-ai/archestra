@@ -88,6 +88,7 @@ function battery(
     servers: [],
     credentials: [],
     helpers: [],
+    principalCredentials: [],
     served: { status, composed },
   };
 }
@@ -1167,6 +1168,8 @@ test("a battery whose rules are off says why in plain words, and its settings op
           scope: "catalogs",
           helpers: [],
           credentials: [],
+          optionalCredentials: [],
+          principalCredentials: [],
           setup: null,
           installs: [],
         },

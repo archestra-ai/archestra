@@ -59,6 +59,7 @@ pub enum Undo {
     /// The credential of Claude Desktop's LLM proxy in the credential
     /// store.
     ClaudeDesktopSecret(DesktopSecretEntry),
+    AntigravityPlugin(AntigravityPluginEntry),
 }
 
 /// The state of a key before a change: absent, or a value.
@@ -590,6 +591,23 @@ pub struct DesktopSecretEntry {
     pub was_present: bool,
 }
 
+/// The plugin with the shared skills in Antigravity. Which files the
+/// program wrote is in a file of its own ([`super::antigravity`]): it
+/// changes them between two runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityPluginEntry {
+    /// The plugin's folder.
+    pub folder: PathBuf,
+    /// In a journal: the plugin of an earlier setup was there, so a
+    /// rollback leaves it.
+    #[serde(default)]
+    pub was_present: bool,
+    /// The folders above it that the setup made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_dirs: Vec<PathBuf>,
+}
+
 /// What an entry changes: two entries with the same target are the same
 /// change of two setups (contract §5, "same target").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,6 +618,8 @@ pub(crate) enum Target {
     Step(String),
     Marketplace(String),
     Secret(String),
+    /// The folder of a plugin of Antigravity.
+    Plugin(PathBuf),
     /// A profile in Claude Desktop's list, by its id: an installer's of
     /// before can be there beside the setup's.
     DesktopProfile(PathBuf, String),
@@ -623,6 +643,7 @@ impl UndoEntry {
             Undo::CodexMarketplace(e) => Target::Marketplace(format!("codex:{}", e.name)),
             Undo::ClaudeDesktopProfile(e) => Target::DesktopProfile(e.meta.clone(), e.id.clone()),
             Undo::ClaudeDesktopSecret(e) => Target::Secret(e.account.clone()),
+            Undo::AntigravityPlugin(e) => Target::Plugin(e.folder.clone()),
         }
     }
 
@@ -652,7 +673,7 @@ impl UndoEntry {
             Undo::TomlKeyRemoved(e) => vec![e.file.clone()],
             Undo::CodexMarketplace(e) => vec![e.codex_home.join("config.toml")],
             Undo::ClaudeDesktopProfile(e) => vec![e.meta.clone()],
-            Undo::ClaudeDesktopSecret(_) => Vec::new(),
+            Undo::ClaudeDesktopSecret(_) | Undo::AntigravityPlugin(_) => Vec::new(),
         }
     }
 
@@ -673,6 +694,27 @@ impl UndoEntry {
         }
     }
 
+    /// The file-level entries `gone` come off before this one: a folder that
+    /// one of them made is not empty while this one has files in it, so its
+    /// removal is this one's from now on.
+    pub(crate) fn take_over_folders(&mut self, gone: &[UndoEntry]) {
+        let Undo::AntigravityPlugin(plugin) = &mut self.undo else {
+            return;
+        };
+        for entry in gone {
+            let made = match &entry.undo {
+                Undo::JsonKey(e) => &e.created_dirs,
+                Undo::JsonListItems(e) => &e.created_dirs,
+                _ => continue,
+            };
+            for folder in made {
+                if plugin.folder.starts_with(folder) && !plugin.created_dirs.contains(folder) {
+                    plugin.created_dirs.push(folder.clone());
+                }
+            }
+        }
+    }
+
     /// Commands and the marketplace: undone after the file-level entries
     /// in a disconnect.
     pub fn is_command(&self) -> bool {
@@ -682,6 +724,7 @@ impl UndoEntry {
                 | Undo::ClaudeCodeMarketplace(_)
                 | Undo::CodexMarketplace(_)
                 | Undo::ClaudeDesktopSecret(_)
+                | Undo::AntigravityPlugin(_)
         )
     }
 }
@@ -712,6 +755,13 @@ impl fmt::Display for UndoEntry {
             }
             Undo::ClaudeDesktopSecret(_) => {
                 write!(f, "the credential of Claude Desktop's LLM proxy")
+            }
+            Undo::AntigravityPlugin(e) => {
+                write!(
+                    f,
+                    "the plugin with the shared skills in {}",
+                    e.folder.display()
+                )
             }
         }
     }
@@ -864,6 +914,7 @@ pub(crate) fn undo_one(
             super::steps::toml::undo_key_removed(e, cx, &reverse, journal)
         }
         Undo::CodexMarketplace(e) => super::codex_marketplace::undo(e, mode, cx),
+        Undo::AntigravityPlugin(e) => super::antigravity::undo(e, mode, cx),
         Undo::ClaudeDesktopProfile(e) => super::desktop::profile::undo(e, cx, &reverse, journal),
         Undo::ClaudeDesktopSecret(e) => {
             let home = cx

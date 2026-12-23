@@ -1100,6 +1100,7 @@ impl AppSession<'_, '_> {
             .filter_map(|step| match &step.action {
                 Action::ClaudeCodeMarketplace(marketplace)
                 | Action::CodexMarketplace(marketplace) => Some(marketplace.clone_url.as_str()),
+                Action::AntigravityPlugin(plugin) => Some(plugin.clone_url.as_str()),
                 _ => None,
             })
             .collect();
@@ -1593,6 +1594,9 @@ impl AppSession<'_, '_> {
         for &index in &file_level {
             rest[index] = None;
         }
+        for entry in rest.iter_mut().flatten() {
+            entry.take_over_folders(&first);
+        }
         let mut reduced = receipt.clone();
         // The parts that come off leave the parts of the setup: the list
         // and the tray icon show what stays. A part with changes still in
@@ -1624,7 +1628,7 @@ impl AppSession<'_, '_> {
         // 2. The app's own commands. One that fails stays in the receipt.
         let second: Vec<UndoEntry> = commands
             .iter()
-            .map(|&index| receipt.undo[index].clone())
+            .filter_map(|&index| rest[index].clone())
             .collect();
         let replayed_commands = undo::replay(
             &second,

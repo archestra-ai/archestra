@@ -192,6 +192,10 @@ pub(crate) fn apply(
         Action::ClaudeDesktopMarketplace(marketplace) => {
             super::desktop::marketplace::apply(step, marketplace, cx, record)
         }
+        Action::LocalGateway(gateway) => {
+            super::desktop::local_gateway::write(step, gateway, cx, record)
+        }
+        Action::AntigravityPlugin(plugin) => super::antigravity::apply(step, plugin, cx, record),
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -310,9 +314,10 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
             super::desktop::credential::holds(credential, cx)
         }
         Action::ClaudeDesktopGateway(gateway) => super::desktop::gateway::holds(gateway, cx),
-        Action::ClaudeDesktopLocalGateway(gateway) => {
+        Action::ClaudeDesktopLocalGateway(gateway) | Action::LocalGateway(gateway) => {
             super::desktop::local_gateway::holds(gateway, cx)
         }
+        Action::AntigravityPlugin(plugin) => super::antigravity::holds(plugin, cx),
         Action::ClaudeDesktopMarketplace(marketplace) => {
             super::desktop::marketplace::holds(marketplace, cx)
         }

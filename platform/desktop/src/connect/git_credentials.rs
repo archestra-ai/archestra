@@ -43,6 +43,8 @@ use super::receipt;
 use super::steps::StepCx;
 use super::undo::{NoHelper, Undo, UndoCx, UndoEntry};
 
+const COUNT: &str = "GIT_CONFIG_COUNT";
+
 /// The environment of a command that makes a client run git for the
 /// marketplaces of `clone_urls`: `env`, and for the address of each an
 /// empty `credential.<address>.helper`. The settings go after those that
@@ -93,8 +95,7 @@ fn after_settings(
     inherited_count: Option<&str>,
     addresses: &[String],
 ) -> CommandEnv {
-    const COUNT: &str = "GIT_CONFIG_COUNT";
-    let mut env = env.clone();
+    let env = env.clone();
     // A setting that the command has already (that of the run) stays one.
     let addresses: Vec<&String> = addresses
         .iter()
@@ -105,7 +106,30 @@ fn after_settings(
             })
         })
         .collect();
-    if addresses.is_empty() {
+    let settings: Vec<(String, OsString)> = addresses
+        .into_iter()
+        .map(|address| (key(address), OsString::new()))
+        .collect();
+    append_settings(env, inherited_count, settings)
+}
+
+/// `env` with these settings of git after those that it has: git reads
+/// them from its environment, so none is in an argument or a file.
+pub(crate) fn with_settings(env: &CommandEnv, settings: &[(&str, String)]) -> CommandEnv {
+    let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
+    let settings = settings
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), OsString::from(value)))
+        .collect();
+    append_settings(env.clone(), inherited.as_deref(), settings)
+}
+
+fn append_settings(
+    mut env: CommandEnv,
+    inherited_count: Option<&str>,
+    added: Vec<(String, OsString)>,
+) -> CommandEnv {
+    if added.is_empty() {
         return env;
     }
     let own = env
@@ -121,24 +145,22 @@ fn after_settings(
         .or_else(|| inherited_count.filter(|_| !removed).map(str::to_owned))
         .and_then(|count| count.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    let settings: Vec<(String, std::ffi::OsString)> = addresses
-        .iter()
+    let end = count + added.len();
+    let settings: Vec<(String, OsString)> = added
+        .into_iter()
         .enumerate()
-        .flat_map(|(index, address)| {
+        .flat_map(|(index, (key, value))| {
             let at = count + index;
             [
-                (format!("GIT_CONFIG_KEY_{at}"), key(address).into()),
-                (format!("GIT_CONFIG_VALUE_{at}"), "".into()),
+                (format!("GIT_CONFIG_KEY_{at}"), key.into()),
+                (format!("GIT_CONFIG_VALUE_{at}"), value),
             ]
         })
         .collect();
     let ours = |name: &str| name == COUNT || settings.iter().any(|(set, _)| set == name);
     env.set.retain(|(name, _)| !ours(name));
     env.remove.retain(|name| !ours(name));
-    env.set.push((
-        COUNT.to_owned(),
-        (count + addresses.len()).to_string().into(),
-    ));
+    env.set.push((COUNT.to_owned(), end.to_string().into()));
     env.set.extend(settings);
     env
 }

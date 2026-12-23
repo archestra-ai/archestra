@@ -508,6 +508,7 @@ fn described(home: &Home, setup: &LegacySetup) -> Vec<String> {
                 Undo::CodexMarketplace(e) => format!("codex marketplace {}", e.name),
                 Undo::ClaudeDesktopProfile(e) => format!("desktop profile {}", e.id),
                 Undo::ClaudeDesktopSecret(e) => format!("desktop secret {}", e.account),
+                Undo::AntigravityPlugin(e) => format!("plugin {}", e.folder.display()),
             };
             format!("{part} {} {what}", entry.step_id)
         })

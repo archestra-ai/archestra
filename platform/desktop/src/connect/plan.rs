@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 19] = [
+const STEP_TYPES: [&str; 21] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -41,6 +41,8 @@ const STEP_TYPES: [&str; 19] = [
     "claudeDesktopGateway",
     "claudeDesktopLocalGateway",
     "claudeDesktopMarketplace",
+    "localGateway",
+    "antigravityPlugin",
     "note",
 ];
 
@@ -178,6 +180,11 @@ pub enum Action {
     ClaudeDesktopGateway(DesktopGateway),
     ClaudeDesktopLocalGateway(DesktopLocalGateway),
     ClaudeDesktopMarketplace(DesktopMarketplace),
+    /// The MCP gateway as a local MCP server of an app that starts its
+    /// servers itself (Antigravity): the entry of
+    /// [`Self::ClaudeDesktopLocalGateway`], in a file of that app.
+    LocalGateway(DesktopLocalGateway),
+    AntigravityPlugin(AntigravityPlugin),
     Note(Note),
 }
 
@@ -582,6 +589,28 @@ impl fmt::Debug for DesktopMarketplace {
         f.debug_struct("DesktopMarketplace")
             .field("file", &self.file)
             .field("at", &self.at)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The shared skills as a plugin of Antigravity, which the program fetches
+/// from the marketplace and keeps up to date.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityPlugin {
+    /// The plugin's folder, among the plugins of Antigravity.
+    pub folder: PathRef,
+    /// The plugin in the marketplace, and in Antigravity.
+    pub name: String,
+    /// Carries a credential: never printed.
+    pub clone_url: String,
+}
+
+impl fmt::Debug for AntigravityPlugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AntigravityPlugin")
+            .field("folder", &self.folder)
             .field("name", &self.name)
             .finish_non_exhaustive()
     }
@@ -1099,6 +1128,7 @@ impl Place {
             .collect(),
             Action::ClaudeDesktopGateway(DesktopGateway { file, at, .. })
             | Action::ClaudeDesktopLocalGateway(DesktopLocalGateway { file, at, .. })
+            | Action::LocalGateway(DesktopLocalGateway { file, at, .. })
             | Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
                 vec![Self::Json {
                     file: file.clone(),
@@ -1106,6 +1136,7 @@ impl Place {
                     removal: false,
                 }]
             }
+            Action::AntigravityPlugin(plugin) => vec![Self::File(plugin.folder.clone())],
             Action::Command(_) | Action::Note(_) => Vec::new(),
         }
     }
@@ -1354,10 +1385,10 @@ impl Step {
                 }
                 Ok(())
             }
-            Action::ClaudeDesktopLocalGateway(gateway) => {
+            Action::ClaudeDesktopLocalGateway(gateway) | Action::LocalGateway(gateway) => {
                 check_at(&gateway.at)?;
-                // The name of the server is the last key: Claude Desktop
-                // shows it, and names the server's tools with it.
+                // The name of the server is the last key: the app shows it,
+                // and names the server's tools with it.
                 if gateway.at.len() < 2
                     || gateway.at.last().is_none_or(|name| {
                         name.trim().is_empty() || name.chars().any(char::is_control)
@@ -1387,6 +1418,33 @@ impl Step {
                 reqwest::Url::parse(&marketplace.clone_url)
                     .map(|_| ())
                     .map_err(|_| "its clone URL is not a URL".to_owned())
+            }
+            Action::AntigravityPlugin(plugin) => {
+                // The step writes and removes files there: a folder of its
+                // own among the plugins, and no other place.
+                let own = plugin.folder.base == Base::Home
+                    && plugin
+                        .folder
+                        .rel
+                        .strip_prefix(super::antigravity::PLUGINS_REL)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        == Some(plugin.name.as_str());
+                let name = |text: &str| {
+                    text.starts_with(|c: char| c.is_ascii_alphanumeric())
+                        && text
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                };
+                if !own || !name(&plugin.name) {
+                    return Err("its folder is not one of a plugin of Antigravity".to_owned());
+                }
+                // git knows other addresses, and some run a command.
+                match reqwest::Url::parse(&plugin.clone_url) {
+                    Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(()),
+                    // The marketplace of a test is a repository on disk.
+                    Ok(url) if cfg!(test) && url.scheme() == "file" => Ok(()),
+                    _ => Err("its clone URL is not a URL".to_owned()),
+                }
             }
             // The catalog comes from the app's own command.
             Action::CodexModelCatalog(_) if app.command.is_empty() => Err(format!(
@@ -1419,7 +1477,8 @@ impl Action {
             }
             Self::ClaudeDesktopCredential(step) => visit(&step.file),
             Self::ClaudeDesktopGateway(step) => visit(&step.file),
-            Self::ClaudeDesktopLocalGateway(step) => visit(&step.file),
+            Self::ClaudeDesktopLocalGateway(step) | Self::LocalGateway(step) => visit(&step.file),
+            Self::AntigravityPlugin(step) => visit(&step.folder),
             Self::ClaudeDesktopMarketplace(step) => visit(&step.file),
             Self::ProfileBlock(_)
             | Self::ClaudeCodeMarketplace(_)

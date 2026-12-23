@@ -323,6 +323,9 @@ function programSteps(params: {
   const { client } = params;
   // The receipt names the address the program connected to: this origin.
   const { origin } = params.target;
+  const setup = GUARD_CLIENTS[client]
+    ? "the setup and its\nstartup check"
+    : "the setup";
   return {
     inventory: `- The archestra program: run archestra disconnect --list --json. It changes nothing.
   When it lists ${client} with its deployment at ${origin}, the program removes that
@@ -333,8 +336,7 @@ function programSteps(params: {
     remove: `### If the archestra program lists it
 
 Run archestra disconnect ${client} (with the full path from step 1 when archestra is not on
-PATH). It asks nothing, opens no browser and needs no sign-in. It removes the setup and its
-startup check from this computer, and revokes this computer's setup on ${origin}. The
+PATH). It asks nothing, opens no browser and needs no sign-in. It removes ${setup} from this computer, and revokes this computer's setup on ${origin}. The
 user's other computers stay connected. A setup of an earlier version left nothing to revoke
 it with: the program removes it from this computer and says that ${origin} still lists it.
 Pass that on in your report. It keeps a value that the user changed after the

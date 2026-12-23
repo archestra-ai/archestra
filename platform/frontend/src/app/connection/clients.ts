@@ -1105,6 +1105,41 @@ export COPILOT_MODEL="<model-name>"`,
           },
         }
       : {}),
+    ...(client.id === "antigravity"
+      ? {
+          mcp: {
+            kind: "custom" as const,
+            supportedAuth: "both" as const,
+            configFile: "~/.gemini/config/mcp_config.json",
+            language: "json" as const,
+            steps: [
+              {
+                title: "Add the gateway",
+                body: "Merge this entry into mcpServers and keep your other servers. The Antigravity app, IDE and CLI all read this file.",
+              },
+              {
+                title: "Restart Antigravity",
+                body: "Quit Antigravity and open it again. In the CLI, run /mcp.",
+              },
+            ],
+            buildConfig: ({ url, token, serverName }: McpBuildParams) =>
+              JSON.stringify(
+                {
+                  mcpServers: {
+                    [serverName]: {
+                      serverUrl: url,
+                      ...(token
+                        ? { headers: { Authorization: `Bearer ${token}` } }
+                        : {}),
+                    },
+                  },
+                },
+                null,
+                2,
+              ),
+          },
+        }
+      : {}),
     proxy: client.proxy ?? { kind: "generic" },
   })),
   {

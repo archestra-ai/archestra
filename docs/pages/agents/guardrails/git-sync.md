@@ -13,7 +13,7 @@ enterprise: "Guardrails"
 
 # Git Sync
 
-Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. It also lets you upload [custom batteries](#custom-batteries) (`batteries/`). Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
+Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. It also lets you upload [custom batteries](/docs/agents/guardrails/policies#write-your-own-battery) (`batteries/`). Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
 
 ## How Sync Works
 
@@ -26,31 +26,6 @@ Sync runs both ways between Archestra and your repository:
 
 - **GitHub App:** **Read & write** on Contents, Pull requests, Checks, and Workflows, installed on the policy repository only.
 - **GitLab token:** access token with the `api` scope ([Private Repositories](/docs/agents/skills/importing#private-repositories)), with push access to the target branch.
-
-## Custom Batteries
-
-[Your own batteries](/docs/agents/guardrails/policies#write-your-own-battery) live in the `batteries/` folder of the policy repository, one folder for each battery:
-
-```text
-appa.toml
-batteries/
-  helpdesk/
-    appa-package.toml
-    appa.toml
-    who_can_read.py
-traces/
-```
-
-Open a pull request with the folder, merge it, and the battery will be available for use after the next sync.
-
-If you already enabled Git sync, add this line to the `include` section of `appa.toml`, unless it is already there:
-
-```toml
-include = [
-  # The entries you have stay here.
-  "batteries/*/appa.toml",
-]
-```
 
 ## MCP Guardrails Self-Service
 

@@ -527,8 +527,11 @@ const CREDENTIAL_FAILURES: Record<CredentialFailure, string> = {
 };
 
 const CONSUMER_ID = "openappa-helper-bridge";
-/** The helper's own execution budget inside the container. */
-const HELPER_EXEC_TIMEOUT_SECONDS = 4;
+/**
+ * The helper's own execution budget inside the container. A check can ask its
+ * provider several things, one after another.
+ */
+const HELPER_EXEC_TIMEOUT_SECONDS = 10;
 /** Where an OpenAPPA command external reads the milliseconds it has to answer. */
 /** Names the person to a helper, as the runtime names them to a command external. */
 const PRINCIPAL_VARIABLE = "APPA_PRINCIPAL";
@@ -539,7 +542,7 @@ const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
  * consult timeout so a slow helper surfaces here as a timeout instead of as a
  * silent NoAnswer upstream.
  */
-const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 500;
+const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 1000;
 
 function consultKind(request: string): string | undefined {
   try {

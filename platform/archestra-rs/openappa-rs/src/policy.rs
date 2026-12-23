@@ -22,9 +22,10 @@ use std::{
 
 use crate::errors::{BindingFailure, Fault};
 
-/// The consult budget every external of a hosted policy gets. Fixed for v0: the
-/// helper bridge derives its own deadline from it.
-pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(5000);
+/// The consult budget of every external of a hosted policy that states none. Longer than
+/// `HELPER_DEADLINE_MS` of the backend's helper bridge, so that a slow battery script surfaces
+/// there as a timeout.
+pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(12_000);
 
 pub(crate) fn defaults() -> HostDefaults {
     HostDefaults {

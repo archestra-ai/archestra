@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { ADMIN_ROLE_NAME, ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
 import { vi } from "vitest";
 import config from "@/config";
@@ -364,12 +365,74 @@ describe("battery helper bridge", () => {
     expect(params?.secretEnv).toEqual([
       { name: "APPA_PROVIDER_GITHUB_TOKEN", value: CREDENTIAL_VALUE },
     ]);
-    expect(params?.timeoutSeconds).toBe(4);
-    expect(params?.command).toMatch(/^APPA_CONSULT_TIMEOUT_MS=4000 /);
+    expect(params?.timeoutSeconds).toBe(10);
+    expect(params?.command).toMatch(/^APPA_CONSULT_TIMEOUT_MS=10000 /);
     // Everything the run carries besides the secret channel: the mounted
     // battery files, the command, the envelope on stdin.
     const { secretEnv: _secret, ...rest } = params ?? {};
     expect(JSON.stringify(rest)).not.toContain(CREDENTIAL_VALUE);
+  });
+
+  test("a helper over its limit is a timeout here before the runtime stops waiting", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const install = await installBoundGithub(makeInternalMcpCatalog);
+    const run = stubSandbox({ exitCode: 0, stdout: "{}", stderr: "" });
+    const ended = {
+      exitCode: 124,
+      stdout: "",
+      stderr: "",
+      durationMs: 1,
+      timedOut: true,
+      truncated: false,
+    };
+    const ask = () =>
+      consult({ installId: install.id, authorization: bridgeBearer() });
+
+    // The sandbox ends the script at its own limit.
+    run.mockResolvedValueOnce(ended);
+    expect((await ask()).statusCode).toBe(504);
+    const scriptMs = (run.mock.calls[0]?.[0]?.timeoutSeconds ?? 0) * 1000;
+
+    // The sandbox itself does not come back.
+    let end!: (value: typeof ended) => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    run.mockImplementationOnce(() => {
+      started();
+      return new Promise<typeof ended>((resolve) => {
+        end = resolve;
+      });
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let settled = false;
+      const response = ask().finally(() => {
+        settled = true;
+      });
+      await entered;
+      await vi.advanceTimersByTimeAsync(scriptMs);
+      expect(settled).toBe(false);
+      const source = readFileSync(
+        new URL(
+          "../../../../archestra-rs/openappa-rs/src/policy.rs",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      const runtimeMs = Number(
+        source
+          .match(/CONSULT_TIMEOUT: Duration = Duration::from_millis\(([\d_]+)\)/)?.[1]
+          .replaceAll("_", ""),
+      );
+      await vi.advanceTimersByTimeAsync(runtimeMs - scriptMs - 1);
+      expect((await response).statusCode).toBe(504);
+    } finally {
+      vi.useRealTimers();
+      end(ended);
+    }
   });
 
   test("a draft battery's helper answers with the credential its draft binds, only while the replay that registered it runs", async ({

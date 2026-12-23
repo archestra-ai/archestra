@@ -4,7 +4,7 @@ import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import { deployedFromRow } from "./battery-target";
 import { openappaDeclarations } from "./declarations";
-import { personalConnection } from "./personal-credential";
+import { personalConnections } from "./personal-credential";
 
 /** Whether a battery checks this server's calls with each person's own key. */
 export async function checkedWithPersonalKey(params: {
@@ -42,7 +42,8 @@ export async function connectionRefusal(params: {
   const checks = await personalChecks({ organizationId, catalogId });
   if (checks.length === 0) return null;
   if (!userId) return "other-connection";
-  const own = await personalConnection({ catalogId, userId });
+  const connections = await personalConnections({ catalogId, userId });
+  const own = connections.length === 1 ? connections[0] : null;
   const checked = own
     ? own.id === mcpServerId
     : checks.every(({ servesEveryone }) => servesEveryone);

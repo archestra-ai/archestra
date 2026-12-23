@@ -15,7 +15,7 @@ const OutcomeKindSchema = z.enum([
 ]);
 type OutcomeKind = z.infer<typeof OutcomeKindSchema>;
 
-const RetryHintSchema = z.enum(["later", "after_repair"]);
+const RetryHintSchema = z.enum(["revise", "later", "after_repair"]);
 
 /**
  * Why the runtime refused an operation, in the typed fields its decision
@@ -281,6 +281,9 @@ const DenyReceiptSchema = z.object({
 });
 
 const UNJUDGED_CALL_GUIDANCE: Record<RetryHint, string> = {
+  // The runtime's text names the arguments to change.
+  revise:
+    "\n\n[appa] The same call will fail again. Correct its arguments and make the changed call. If you do not know the right value, ask the user for it.",
   later:
     "\n\n[appa] Make the same call again later; the check may complete then. If it fails the same way again, stop and tell the user that Guardrails could not check this call.",
   after_repair:
@@ -288,6 +291,8 @@ const UNJUDGED_CALL_GUIDANCE: Record<RetryHint, string> = {
 };
 
 const UNJUDGED_OUTPUT_GUIDANCE: Record<RetryHint, string> = {
+  revise:
+    "\n\n[appa] The call already ran, but Guardrails could not check its output for these arguments, so the output is withheld. Do not make the call again: it would run again. Tell the user that Guardrails could not check this output.",
   later:
     "\n\n[appa] The call already ran, but Guardrails could not finish checking its output, so the output is withheld. Do not make the call again: it would run again. Tell the user that Guardrails could not check this output yet.",
   after_repair:

@@ -88,6 +88,20 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     "schedule_trigger_run_execute",
     handleScheduleTriggerRunExecution,
   );
+  taskQueueService.registerHandler(
+    "webhook_trigger_delivery_execute",
+    async (payload) =>
+      (await port("webhookTriggerDelivery")).handleWebhookTriggerDelivery(
+        payload,
+      ),
+  );
+  taskQueueService.registerHandler(
+    "webhook_trigger_delivery_cleanup",
+    async () =>
+      (
+        await port("webhookTriggerDelivery")
+      ).handleWebhookTriggerDeliveryCleanup(),
+  );
   taskQueueService.registerHandler("p4_shim_reconcile", handleP4ShimReconcile);
   taskQueueService.registerHandler("audit_log_cleanup", handleAuditLogCleanup);
   taskQueueService.registerHandler(

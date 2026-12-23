@@ -24,7 +24,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "2d78b8c055c5eab9aa46042cbe42fbf2d9c7dc37:archestra-live-v4";
+    "d5c92093dae53c289c383686da60c3a4d4602430:archestra-live-v4";
 /// `OPENAPPA_VALIDATIONS_MAX` in `shared/openappa-validations.ts` is the same limit.
 const MAX_FILES: usize = 128;
 const MAX_FILE_BYTES: usize = 256 * 1024;
@@ -977,6 +977,39 @@ mod tests {
         };
         assert!(told("?principal").await);
         assert!(!told("").await);
+    }
+
+    /// A validation that starts on its own has no member behind it. What needs one is not a
+    /// failure of the policy, whichever ruling the file expects.
+    #[tokio::test]
+    async fn a_script_that_acts_for_a_person_cannot_run_when_nobody_runs_the_replay() {
+        let consults = Consults::start().await;
+        let script = format!(
+            "{}{HELPERS_PATH}/240ece03-3b57-4199-843b-333431a808a5/shop.readers?principal",
+            consults.base
+        );
+        let policy = format!(
+            "[policy]\nversion = 2\n\n[[policy.annotator]]\nname = 'shop.readers'\nranks = ['suspicious']\naudiences = ['self']\n\n[[policy.tool]]\nname = 'shop__read'\nannotator = 'shop.readers'\n\n[externals.annotators.'shop.readers']\nurl = '{script}'\ntoken_env = 'APPA_ARCHESTRA_BRIDGE_TOKEN'\n"
+        );
+        let files = [
+            ("allow.appa", "mcp/shop/read {}\nexpect allow"),
+            ("deny.appa", "mcp/shop/read {}\nexpect deny"),
+        ];
+        let helpers = format!("{}{HELPERS_PATH}", consults.base);
+        let response = super::run_with(
+            request(&policy, &files),
+            consults.defaults(),
+            Some(&helpers),
+            |_| {},
+        )
+        .await;
+        for file in &response.files {
+            assert_eq!(file.status, Status::CannotRun, "{}", file.path);
+        }
+        assert_eq!(
+            response.files[0].steps[0].unanswered[0].name,
+            "shop.readers"
+        );
     }
 
     async fn answer(mut stream: tokio::net::TcpStream, heads: Arc<Mutex<Vec<String>>>) {

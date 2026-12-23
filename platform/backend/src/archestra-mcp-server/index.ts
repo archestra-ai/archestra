@@ -212,6 +212,10 @@ import {
   tools as virtualKeyTools,
 } from "./virtual-keys";
 import {
+  toolEntries as webhookTriggerToolEntries,
+  tools as webhookTriggerTools,
+} from "./webhook-triggers";
+import {
   toolEntries as workloadIdentityToolEntries,
   tools as workloadIdentityTools,
 } from "./workload-identity";
@@ -297,6 +301,7 @@ function getToolEntries(): Partial<
       ...chatToolEntries,
       ...projectToolEntries,
       ...scheduleTriggerToolEntries,
+      ...webhookTriggerToolEntries,
       ...searchToolEntries,
       ...runToolEntries,
       ...skillToolEntries,
@@ -352,6 +357,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...chatTools,
       ...projectTools,
       ...scheduleTriggerTools,
+      ...webhookTriggerTools,
       ...searchToolTools,
       ...runToolTools,
       ...skillTools,

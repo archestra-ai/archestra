@@ -158,7 +158,7 @@ What to know:
 
 ## What to Know
 
-- **Memory:** in a channel, the agent reads the thread. In a direct message or group chat, Archestra keeps the history. See [Conversation History](/docs/agents/triggers-and-channels#conversation-history).
+- **Memory:** in a channel, the agent reads the thread. In a direct message or group chat, Archestra keeps the history, and summarizes it when it gets long. A new conversation starts after 8 hours without messages, or when you send `reset`. A group chat shares one history, but each message runs with its sender's own permissions.
 - **New people:** someone who messages the bot without an Archestra account gets one. It has the organization's default role for new users, set in **Settings → Auth**. Find these accounts in **Settings → Users**.
 - **Welcome message:** the bot DMs a new person a sign-up link, or a sign-in link when you use [SSO](/docs/admin/identity/sso). To turn it off, set [`ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED).
 - **Files:** the agent reads images, PDFs, and text files such as CSV, JSON, and Markdown. With a [code sandbox](/docs/agents#code-sandbox), it can open other files too, such as ZIP archives. Files in channels need [read access to the team's site, or a sign-in](#read-files-in-channels).

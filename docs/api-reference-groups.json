@@ -1,5 +1,5 @@
 {
-  "agents": ["Agents", "Agent Tools", "Skills", "Plugins", "Hooks", "Schedule Triggers", "Agent Delegations", "OpenAPPA", "Browser Storage States"],
+  "agents": ["Agents", "Agent Tools", "Skills", "Plugins", "Hooks", "Schedule Triggers", "Webhook Triggers", "Agent Delegations", "OpenAPPA", "Browser Storage States"],
   "a2a": ["A2A", "Outbound A2A Agents"],
   "mcp-gateway": ["MCP Gateway", "MCP App Runtime", "MCP Tool Call"],
   "mcp": ["MCP Server", "MCP Catalog", "Tools", "Desktop Devices", "Desktop Tunnel", "Archestra CLI"],

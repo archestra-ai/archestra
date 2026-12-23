@@ -561,3 +561,5 @@ Required RBAC permission: [`credential:create`](/docs/reference/permissions#cred
 | `batteries[].benefit` | `string \| null` | Yes |  |
 | `batteries[].setup` | `string[]` | Yes |  |
 | `batteries[].credentials` | `string[]` | Yes |  |
+| `batteries[].optionalCredentials` | `string[]` | Yes | The credentials that the battery also works without. |
+| `batteries[].principalCredentials` | `string[]` | Yes | What each person supplies by connecting their own account to the server. No key is bound to these. |

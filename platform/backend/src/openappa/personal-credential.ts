@@ -1,6 +1,10 @@
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpServerModel from "@/models/mcp-server";
 import { secretManager } from "@/secrets-manager";
+import {
+  type OAuthRefreshOutcome,
+  refreshFailureToServerFields,
+} from "@/services/oauth-refresh-classification";
 import type { InternalMcpCatalog, McpServer } from "@/types";
 
 /** The host's OAuth refresh, which this layer cannot import. */
@@ -9,32 +13,43 @@ export type RefreshGrant = (params: {
   catalogId: string;
   staleAccessToken: string;
   context: { installationId: string; organizationId: string };
-}) => Promise<{ ok: boolean }>;
+}) => Promise<OAuthRefreshOutcome>;
+
+export type PersonalCredential =
+  | { kind: "key"; key: string }
+  /** They have no connection of their own, and connecting makes one. */
+  | { kind: "not_connected" }
+  /** Their own connection no longer signs in, and connecting again renews it. */
+  | { kind: "expired" }
+  /** Connecting again would not help: the server's setup gives no one key. */
+  | { kind: "unusable"; reason: string };
 
 /**
  * The member's own key for an MCP server: what their personal connection to it
- * signs in with. Null when they have no connection of their own that works. A
- * team's or a service account's connection never stands in for theirs.
+ * signs in with. A team's or a service account's connection never stands in
+ * for theirs, and neither does a value the server gives everyone.
  */
 export async function personalCredential(params: {
   organizationId: string;
   catalogId: string;
   userId: string;
   refreshGrant?: RefreshGrant;
-}): Promise<string | null> {
+}): Promise<PersonalCredential> {
   const { catalogId, organizationId, refreshGrant } = params;
-  const [connection, catalog] = await Promise.all([
-    personalConnection(params),
+  const [connections, catalog] = await Promise.all([
+    personalConnections(params),
     InternalMcpCatalogModel.findById(catalogId),
   ]);
-  if (
-    !catalog ||
-    !connection?.secretId ||
-    connection.reinstallRequired ||
-    connection.oauthRefreshError
-  )
-    return null;
+  const [connection, ...others] = connections;
+  if (!catalog || !connection) return { kind: "not_connected" };
+  if (others.length > 0)
+    return unusable("the person has more than one connection to this server");
+  if (catalog.oauthConfig?.grant_type === "client_credentials")
+    return unusable("the server signs in as an application, not as a person");
+  if (connection.reinstallRequired || connection.oauthRefreshError)
+    return { kind: "expired" };
   const { secretId } = connection;
+  if (!secretId) return unusable("the person's connection stores no key");
   const secret = await storedSecret(secretId);
   const { access_token: accessToken, expires_at: expiresAt } = secret;
   if (
@@ -49,30 +64,39 @@ export async function personalCredential(params: {
     staleAccessToken: accessToken,
     context: { installationId: connection.id, organizationId },
   });
-  // A grant that cannot be renewed may be the provider's outage, so it is a
-  // failed lookup and not a member without a connection.
-  if (!outcome?.ok) throw new Error("the member's grant could not be renewed");
+  if (!outcome?.ok) {
+    // Only the provider's refusal ends the grant. The call it stops never
+    // reaches the MCP client, so the connection's fault is recorded here.
+    const failure = outcome && refreshFailureToServerFields(outcome);
+    if (!failure) throw new Error("the member's grant could not be renewed");
+    await McpServerModel.recordOAuthRefreshFailure(connection.id, failure);
+    return { kind: "expired" };
+  }
   return connectionKey(catalog, await storedSecret(secretId));
 }
 
-/** The member's one connection of their own to an MCP server. Two name none. */
-export async function personalConnection(params: {
+/** The member's own connections to an MCP server. A battery's check needs exactly one. */
+export async function personalConnections(params: {
   catalogId: string;
   userId: string;
-}): Promise<McpServer | null> {
+}): Promise<McpServer[]> {
   const personal = await McpServerModel.getUserPersonalServersForCatalog(
     params.userId,
     params.catalogId,
   );
-  const [connection, ...others] = personal.filter(
+  return personal.filter(
     (server) => !server.teamId && !server.createdByServiceAccountId,
   );
-  return connection && others.length === 0 ? connection : null;
 }
 
 // === Internal ===
 
 const EXPIRY_MARGIN_MS = 60_000;
+
+const unusable = (reason: string): PersonalCredential => ({
+  kind: "unusable",
+  reason,
+});
 
 async function storedSecret(
   secretId: string,
@@ -83,13 +107,15 @@ async function storedSecret(
 
 /**
  * The key inside a connection's stored values: its sign-in token, or the one
- * secret the member typed when they connected. Two such secrets name no key.
+ * secret the member typed when they connected. A field the server fills in for
+ * everyone is stored beside them and is nobody's own.
  */
 function connectionKey(
   catalog: InternalMcpCatalog,
   secret: Record<string, unknown>,
-): string | null {
+): PersonalCredential {
   const valueOf = (name: string) => {
+    if (catalog.userConfig?.[name]?.promptOnInstallation === false) return null;
     const value = secret[name];
     return typeof value === "string" && value !== "" ? value : null;
   };
@@ -97,14 +123,18 @@ function connectionKey(
     valueOf("access_token") ??
     // The whole Authorization header, as the member typed it.
     valueOf("raw_access_token")?.replace(/^Bearer\s+/i, "");
-  if (token) return token;
+  if (token) return { kind: "key", key: token };
   const typed = [
     ...Object.entries(catalog.userConfig ?? {}).flatMap(([name, field]) =>
-      field.sensitive && field.promptOnInstallation !== false ? [name] : [],
+      field.sensitive ? [name] : [],
     ),
     ...(catalog.localConfig?.environment ?? []).flatMap((entry) =>
       entry.type === "secret" && entry.promptOnInstallation ? [entry.key] : [],
     ),
   ].flatMap((name) => valueOf(name) ?? []);
-  return typed.length === 1 ? (typed[0] ?? null) : null;
+  const [key, ...more] = typed;
+  if (!key) return unusable("the person's connection stores no key");
+  return more.length > 0
+    ? unusable("the server asks each person for more than one secret")
+    : { kind: "key", key };
 }

@@ -54,6 +54,29 @@ test("each backend status maps to one table status", () => {
   );
 });
 
+test("a battery that uses personal connections asks for one server", () => {
+  const servers = ["one", "two"].map((name) => ({
+    target: name,
+    catalogId: `catalog-${name}`,
+  }));
+  const personal = { principalCredentials: ["GRAIN_API_KEY"] };
+  expect(batteryTableStatus(battery({ servers, ...personal }))).toBe(
+    "conflict",
+  );
+  expect(hint({ servers, ...personal })).toContain("one MCP server only");
+  // Two prefixes of one server, or a battery with a shared key, are fine.
+  const [first] = servers;
+  expect(
+    batteryTableStatus(
+      battery({
+        servers: [first, { ...first, target: "one_eu" }],
+        ...personal,
+      }),
+    ),
+  ).toBe("configured");
+  expect(batteryTableStatus(battery({ servers }))).toBe("configured");
+});
+
 test("a configured or absent battery has no hint", () => {
   expect(hint({ status: "active" })).toBeNull();
   expect(

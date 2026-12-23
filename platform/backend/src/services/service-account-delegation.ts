@@ -115,29 +115,39 @@ export async function listMyDelegations(
   const delegations = await ServiceAccountDelegationModel.listForUser(caller);
   return Promise.all(
     delegations.map(async (delegation) => {
-      const [evaluation, account, credentials, agentNames, live, schedules] =
-        await Promise.all([
-          evaluate(delegation),
-          ServiceAccountModel.findAccount(
-            delegation.serviceAccountId,
-            caller.organizationId,
-          ),
-          ServiceAccountFederatedCredentialModel.listForServiceAccount({
-            serviceAccountId: delegation.serviceAccountId,
-            organizationId: caller.organizationId,
-          }),
-          ServiceAccountDelegationModel.getAgentNames(delegation.agentIds, {
-            organizationId: caller.organizationId,
-          }),
-          ServiceAccountDelegationModel.getLiveScope({
-            serviceAccountId: delegation.serviceAccountId,
-            organizationId: caller.organizationId,
-            agentIds: delegation.agentIds,
-          }),
-          ServiceAccountDelegationModel.listSchedules(
-            delegation.serviceAccountId,
-          ),
-        ]);
+      const [
+        evaluation,
+        account,
+        credentials,
+        agentNames,
+        live,
+        schedules,
+        webhookTriggers,
+      ] = await Promise.all([
+        evaluate(delegation),
+        ServiceAccountModel.findAccount(
+          delegation.serviceAccountId,
+          caller.organizationId,
+        ),
+        ServiceAccountFederatedCredentialModel.listForServiceAccount({
+          serviceAccountId: delegation.serviceAccountId,
+          organizationId: caller.organizationId,
+        }),
+        ServiceAccountDelegationModel.getAgentNames(delegation.agentIds, {
+          organizationId: caller.organizationId,
+        }),
+        ServiceAccountDelegationModel.getLiveScope({
+          serviceAccountId: delegation.serviceAccountId,
+          organizationId: caller.organizationId,
+          agentIds: delegation.agentIds,
+        }),
+        ServiceAccountDelegationModel.listSchedules(
+          delegation.serviceAccountId,
+        ),
+        ServiceAccountDelegationModel.listWebhookTriggers(
+          delegation.serviceAccountId,
+        ),
+      ]);
       return {
         ...toResponse(
           delegation,
@@ -170,6 +180,11 @@ export async function listMyDelegations(
             timezone,
           }),
         ),
+        webhookTriggers: webhookTriggers.map(({ id, name, agentId }) => ({
+          id,
+          name,
+          agentId,
+        })),
       };
     }),
   );
@@ -352,6 +367,8 @@ async function evaluate(delegation: SelectServiceAccountDelegation): Promise<{
     reasons.push("federated_credentials_changed");
   if (!schedulesApproved(delegation.approvedScope, live))
     reasons.push("schedules_changed");
+  if (!webhookTriggersApproved(delegation.approvedScope, live))
+    reasons.push("webhook_triggers_changed");
   if (keys > 0) reasons.push("service_account_has_api_keys");
   if (agentAccess.some((allowed) => !allowed))
     reasons.push("user_lost_agent_access");
@@ -407,6 +424,28 @@ function schedulesApproved(
     return (
       seen?.agentId === schedule.agentId &&
       seen.messageTemplate === schedule.messageTemplate
+    );
+  });
+}
+
+/**
+ * Every live webhook trigger was approved as it is: the same agent, the same
+ * instructions and the same payload fields. Removing one does not widen what
+ * the account does.
+ */
+function webhookTriggersApproved(
+  approved: DelegationScope,
+  live: DelegationScope,
+): boolean {
+  const approvedById = new Map(
+    (approved.webhookTriggers ?? []).map((trigger) => [trigger.id, trigger]),
+  );
+  return (live.webhookTriggers ?? []).every((trigger) => {
+    const seen = approvedById.get(trigger.id);
+    return (
+      seen?.agentId === trigger.agentId &&
+      seen.instructions === trigger.instructions &&
+      canonical(seen.fields) === canonical(trigger.fields)
     );
   });
 }

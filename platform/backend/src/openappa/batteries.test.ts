@@ -946,6 +946,26 @@ describe("a battery with targets", () => {
     expect(lastError).toBeNull();
     // The target's own rule composes, not the base alone.
     expect(content).toContain("acme.visibility");
+
+    // Once bound, losing its value leaves the battery's rules in force too.
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: ACME_TOKEN,
+      key: "acme-token",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "acme-token",
+    });
+    const after = await openappaBatteriesService.recompile(organizationId);
+    expect(after.content).toContain("acme.visibility");
+    expect(
+      (
+        await openappaBatteriesService.policyDeclarations(organizationId)
+      ).batteries.find(({ name }) => name === "acme"),
+    ).toMatchObject({ status: "active", composed: true });
   });
 
   test("the remedies and audience views read a deployed target's rule in place of the base rule it shadows", async ({

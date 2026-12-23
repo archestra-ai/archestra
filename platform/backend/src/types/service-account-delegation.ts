@@ -34,6 +34,20 @@ export const DelegationScopeSchema = z.object({
       }),
     )
     .optional(),
+  /**
+   * Webhook triggers that run as the account: what each runs, and which
+   * payload values reach it. Absent from approvals made before them.
+   */
+  webhookTriggers: z
+    .array(
+      z.object({
+        id: z.string(),
+        agentId: z.string(),
+        instructions: z.string(),
+        fields: z.record(z.string(), z.string()),
+      }),
+    )
+    .optional(),
 });
 export type DelegationScope = z.infer<typeof DelegationScopeSchema>;
 
@@ -82,6 +96,8 @@ export const DelegationPausedReasonSchema = z.enum([
   "federated_credentials_changed",
   /** A schedule that runs as the account was added, or what it runs changed. */
   "schedules_changed",
+  /** A webhook trigger that runs as the account was added, or what it runs changed. */
+  "webhook_triggers_changed",
   /** The account has an API key, which signs in without a workload identity. */
   "service_account_has_api_keys",
   /** The person can no longer use an allowed agent. */
@@ -132,6 +148,10 @@ export const MyDelegationResponseSchema = OnBehalfOfResponseSchema.extend({
       cronExpression: z.string(),
       timezone: z.string(),
     }),
+  ),
+  /** Webhook triggers that run as the account, and so act for the person. */
+  webhookTriggers: z.array(
+    z.object({ id: z.string(), name: z.string(), agentId: z.string() }),
   ),
 });
 export type MyDelegationResponse = z.infer<typeof MyDelegationResponseSchema>;

@@ -46,7 +46,14 @@ const SetupResponseSchema = z.object({
   message: z.string().optional(),
 });
 
-const incomingEmailRoutes: FastifyPluginAsyncZod = async (fastify) => {
+/**
+ * The provider's notification webhook, split out so the public-endpoints
+ * listener (ARCHESTRA_PUBLIC_ENDPOINTS_PORT) can serve it without the email
+ * settings routes. `incomingEmailRoutes` registers it on the main API port.
+ */
+export const incomingEmailWebhookRoutes: FastifyPluginAsyncZod = async (
+  fastify,
+) => {
   /**
    * Webhook endpoint for incoming email notifications
    *
@@ -235,6 +242,10 @@ const incomingEmailRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
     },
   );
+};
+
+const incomingEmailRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  await fastify.register(incomingEmailWebhookRoutes);
 
   /**
    * Endpoint to get the agent email address for an agent

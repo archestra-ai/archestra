@@ -374,4 +374,8 @@ export { default as virtualApiKeyLabelsTable } from "./virtual-api-key-label";
 export { default as virtualApiKeyLlmProxiesTable } from "./virtual-api-key-llm-proxy";
 export { default as virtualApiKeyProviderApiKeysTable } from "./virtual-api-key-provider-api-key";
 export { default as virtualApiKeyTeamsTable } from "./virtual-api-key-team";
+export {
+  webhookTriggerDeliveriesTable,
+  webhookTriggersTable,
+} from "./webhook-trigger";
 export { default as workloadIdentityProvidersTable } from "./workload-identity-provider";

@@ -25,7 +25,11 @@ import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
 import { bundledGithubContextNoop } from "./github-context-noop";
 import { HelperSlots } from "./helper-slots";
-import { personalCredential, type RefreshGrant } from "./personal-credential";
+import {
+  type PersonalCredential,
+  personalCredential,
+  type RefreshGrant,
+} from "./personal-credential";
 
 /**
  * The last line a helper wrote to stderr, safe as a header value. Untrusted:
@@ -204,22 +208,24 @@ class OpenAppaHelperBridge {
 
     const person = await this.resolvePerson({ params, install, external });
     if ("outcome" in person) return person.outcome;
-    // A helper gets the variables its own binding names. One the battery works
-    // without is left out while nobody bound it.
+    // A helper gets the variables its own binding names.
     const resolved = await Promise.all(
-      external.tokenEnv
-        .filter(
-          (credential) =>
-            install.credentialBindings[credential] ||
-            !deployed.optionalCredentials.includes(credential),
-        )
-        .map((credential) => this.resolveCredential({ install, credential })),
+      external.tokenEnv.map((credential) =>
+        this.resolveCredential({ install, credential }),
+      ),
     );
     const secretEnv: Array<{ name: string; value: string }> = [
       ...person.secretEnv,
     ];
     for (const entry of resolved) {
-      if ("failure" in entry)
+      if ("failure" in entry) {
+        // One the battery works without is left out while it has no value. A
+        // store that did not answer may still hold one.
+        if (
+          entry.failure !== "unresolvable" &&
+          deployed.optionalCredentials.includes(entry.credential)
+        )
+          continue;
         return {
           kind: "failed",
           cause:
@@ -228,6 +234,7 @@ class OpenAppaHelperBridge {
               : "credential",
           reason: `credential ${entry.credential} ${CREDENTIAL_FAILURES[entry.failure]}`,
         };
+      }
       secretEnv.push({ name: entry.credential, value: entry.value });
     }
 
@@ -429,9 +436,9 @@ class OpenAppaHelperBridge {
           "the battery is not attached to exactly one MCP server, so no connection is each person's own",
         )
       );
-    let value: string | null;
+    let own: PersonalCredential;
     try {
-      value = await personalCredential({
+      own = await personalCredential({
         organizationId,
         catalogId,
         userId: member.id,
@@ -447,9 +454,20 @@ class OpenAppaHelperBridge {
         `the person's own ${variable} could not be read`,
       );
     }
-    if (value !== null)
-      return { principal, secretEnv: [{ name: variable, value }] };
-    return byShared ?? refuse({ credential_missing: variable });
+    switch (own.kind) {
+      case "key":
+        return { principal, secretEnv: [{ name: variable, value: own.key }] };
+      case "not_connected":
+        return byShared ?? refuse({ credential_missing: variable });
+      case "expired":
+        return refuse({ credential_missing: variable });
+      case "unusable":
+        logger.warn(
+          { installId: install.id, variable, reason: own.reason },
+          "OpenAPPA battery cannot use a member's own connection",
+        );
+        return failed("credential", own.reason);
+    }
   }
 
   /**
@@ -532,9 +550,9 @@ const CONSUMER_ID = "openappa-helper-bridge";
  * provider several things, one after another.
  */
 const HELPER_EXEC_TIMEOUT_SECONDS = 10;
-/** Where an OpenAPPA command external reads the milliseconds it has to answer. */
 /** Names the person to a helper, as the runtime names them to a command external. */
 const PRINCIPAL_VARIABLE = "APPA_PRINCIPAL";
+/** Where an OpenAPPA command external reads the milliseconds it has to answer. */
 const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
 /**
  * Wall-clock budget for one helper consult, container materialization

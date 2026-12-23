@@ -1968,6 +1968,52 @@ describe("APPA feature boundary", () => {
     },
   );
 
+  test("tells the agent to correct an argument that a battery's script refused", async () => {
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback:
+          "[appa] this call was not checked: annotator files.file-label gave no answer (refused retry=revise). Declare or fix id, then make the call again.",
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "revise",
+        missing_fact: {
+          refused: "call",
+          tool: "mcp/files/get_file",
+          retry: "revise",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "files.file-label",
+              class: "refused",
+              status: null,
+            },
+          ],
+        },
+      }),
+    );
+
+    const [decision] = await evaluateToolCalls(
+      session,
+      [
+        {
+          id: "call_wrong_id",
+          name: "files__get_file",
+          arguments: { id: "x" },
+        },
+      ],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decision).toMatchObject({
+      kind: "deny",
+      outcome: { kind: "missing_fact", retry: "revise" },
+    });
+    expect(decision.kind === "deny" && decision.feedback).toMatch(
+      /fix id[\s\S]*Correct its arguments/,
+    );
+  });
+
   test("keeps runtime missing_fact wording and guidance for non-Archestra annotators", async () => {
     const rawFeedback =
       "[appa] this call was not checked: annotator custom.http-helper gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.";
@@ -2045,6 +2091,46 @@ describe("APPA feature boundary", () => {
     expect(
       await feedbackFor("principal_credential_missing", "malformed"),
     ).toContain("administrator");
+  });
+
+  test("withheld output of a call that ran sends the person to connect, and never asks for the call again", async () => {
+    const ruling = {
+      decision: "replace_output",
+      approved_output: "[appa] Tool output withheld.",
+      output_source: "runtime",
+      outcomes: ["missing_fact"],
+      deciding: "missing_fact",
+      retry: "after_repair",
+      missing_fact: {
+        refused: "result",
+        tool: "mcp/custom/tool",
+        retry: "after_repair",
+        unobtained: [
+          {
+            role: "annotator",
+            external: "custom.readers",
+            class: "principal_credential_missing",
+            status: null,
+          },
+        ],
+      },
+    };
+    native.dispatchHook.mockImplementation(async (raw: string) =>
+      JSON.stringify(
+        JSON.parse(raw).event === "tool_result" ? ruling : { decision: "ack" },
+      ),
+    );
+    const { toolResultUpdates } = await processProxyResults({
+      session,
+      canonicalize: (name) => name,
+      results: [
+        { id: "call", name: "read_file", content: "secret", isError: false },
+      ],
+    });
+    const content = toolResultUpdates.call?.content;
+    expect(content).toContain("connect their own account");
+    expect(content).toContain("already ran");
+    expect(content).not.toContain("administrator");
   });
 
   test.each([

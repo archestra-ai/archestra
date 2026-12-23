@@ -7,6 +7,7 @@ import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
+import McpServerModel from "@/models/mcp-server";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
@@ -21,6 +22,7 @@ import { openappaHelperBridge } from "@/openappa/helper-bridge";
 import { OPENAPPA_HELPERS_PREFIX } from "@/routes/route-paths";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import type { InsertInternalMcpCatalog } from "@/types";
 import routes from "./openappa-helpers.routes";
 
 const CREDENTIAL_VALUE = "gh-token-value-under-test";
@@ -844,7 +846,11 @@ describe("battery helper bridge", () => {
       expect(
         await openappaHelperBridge.consult({
           ...params,
-          refreshGrant: async () => ({ ok: false }),
+          refreshGrant: async () => ({
+            ok: false,
+            kind: "transient",
+            reason: "timeout",
+          }),
         }),
       ).toMatchObject({ kind: "failed", cause: "credential_unresolvable" });
       expect(run).not.toHaveBeenCalled();
@@ -865,6 +871,215 @@ describe("battery helper bridge", () => {
         name: OWN,
         value: "renewed",
       });
+    });
+
+    test("sends the person to connect again once the provider has ended their grant", async ({
+      makeInternalMcpCatalog,
+      makeSecret,
+      makeMcpServer,
+    }) => {
+      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
+      const install = await installAcme(catalogId);
+      const connection = await makeMcpServer({
+        catalogId,
+        ownerId: userId,
+        scope: "personal",
+        secretId: (
+          await makeSecret({
+            secret: { access_token: "old", refresh_token: "r", expires_at: 1 },
+          })
+        ).id,
+      });
+      const run = stubSandbox(answered);
+      const refreshGrant = vi.fn(async () => ({
+        ok: false as const,
+        kind: "terminal" as const,
+        category: "refresh_failed" as const,
+        message: "The provider refused the grant",
+      }));
+      const ask = async () =>
+        openappaHelperBridge.consult({
+          installId: install.id,
+          externalName: "acme.own",
+          request: JSON.stringify({ ...envelope, annotator: "acme.own" }),
+          principal: (await UserModel.getById(userId))?.email,
+          refreshGrant,
+        });
+      const connect = {
+        kind: "answered",
+        answer: {
+          version: 1,
+          refusal: { principal: { credential_missing: OWN } },
+        },
+      };
+      expect(await ask()).toMatchObject(connect);
+      // The registry now offers them to connect again, and the ended grant is
+      // not sent to the provider a second time.
+      expect(await McpServerModel.findById(connection.id)).toMatchObject({
+        oauthRefreshError: "refresh_failed",
+      });
+      expect(await ask()).toMatchObject(connect);
+      expect(refreshGrant).toHaveBeenCalledTimes(1);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    test("runs without the optional shared key once its value is gone", async ({
+      makeInternalMcpCatalog,
+      makeSecret,
+      makeMcpServer,
+    }) => {
+      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(catalogId, {
+        [URL_VARIABLE]: "acme-url",
+        [SHARED]: "acme-shared",
+      });
+      await makeMcpServer({
+        catalogId,
+        ownerId: userId,
+        scope: "personal",
+        secretId: (await makeSecret({ secret: { access_token: "own" } })).id,
+      });
+      const run = stubSandbox(answered);
+      const ask = async () =>
+        (
+          await consult({
+            installId: install.id,
+            externalName: "acme.own",
+            authorization: bridgeBearer(),
+            principal: (await UserModel.getById(userId))?.email,
+          })
+        ).statusCode;
+      const drop = (credentialId: string) =>
+        RuntimeCredentialConnectionModel.delete({
+          organizationId,
+          scope: "organization",
+          credentialId,
+        });
+      await drop("acme-shared");
+      expect(await ask()).toBe(200);
+      expect(run.mock.calls[0]?.[0]?.secretEnv).toEqual(
+        expect.arrayContaining([
+          { name: OWN, value: "own" },
+          { name: URL_VARIABLE, value: "https://acme.example" },
+        ]),
+      );
+      expect(run.mock.calls[0]?.[0]?.secretEnv).toHaveLength(2);
+      // One it needs still stops it.
+      await drop("acme-url");
+      expect(await ask()).not.toBe(200);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    test("is attached to one server only", async ({
+      makeInternalMcpCatalog,
+      makeTool,
+    }) => {
+      const packageHash = await uploadAcme(false);
+      const attachTo = async (name: string) => {
+        const catalogId = (
+          await makeInternalMcpCatalog({ organizationId, name })
+        ).id;
+        await makeTool({ catalogId, name: `${name}__own`, rawName: "own" });
+        return openappaBatteriesService.createInstall({
+          userId,
+          organizationId,
+          install: { batteryName: "acme", catalogId, packageHash },
+        });
+      };
+      await attachTo("acme_one");
+      await expect(attachTo("acme_two")).rejects.toMatchObject({
+        statusCode: 409,
+        message: expect.stringContaining("one MCP server only"),
+      });
+    });
+
+    describe("never takes for a person's own key", () => {
+      const field = (promptOnInstallation?: boolean) => ({
+        type: "string" as const,
+        title: "Key",
+        description: "",
+        required: true,
+        sensitive: true,
+        promptOnInstallation,
+      });
+      test.for<{
+        what: string;
+        catalog: Pick<InsertInternalMcpCatalog, "userConfig" | "oauthConfig">;
+        secret: Record<string, string>;
+        key: string | null;
+      }>([
+        {
+          what: "a token the server fills in for everyone",
+          catalog: { userConfig: { access_token: field(false) } },
+          secret: { access_token: "everyone" },
+          key: null,
+        },
+        {
+          what: "a filled-in secret beside the one they typed",
+          catalog: { userConfig: { site: field(false), key: field() } },
+          secret: { site: "everyone", key: "typed" },
+          key: "typed",
+        },
+        {
+          what: "one of two secrets they typed",
+          catalog: { userConfig: { id: field(), key: field() } },
+          secret: { id: "typed-id", key: "typed" },
+          key: null,
+        },
+        {
+          what: "the token of a server that signs in as an application",
+          catalog: {
+            oauthConfig: {
+              name: "Acme",
+              server_url: "https://acme.example",
+              grant_type: "client_credentials" as const,
+              client_id: "app",
+              redirect_uris: [],
+              scopes: [],
+              default_scopes: [],
+              supports_resource_metadata: false,
+            },
+          },
+          secret: { access_token: "application" },
+          key: null,
+        },
+      ])(
+        "$what",
+        async (
+          { catalog, secret, key },
+          { makeInternalMcpCatalog, makeSecret, makeMcpServer },
+        ) => {
+          const catalogId = (
+            await makeInternalMcpCatalog({ organizationId, ...catalog })
+          ).id;
+          const install = await installAcme(catalogId);
+          await makeMcpServer({
+            catalogId,
+            ownerId: userId,
+            scope: "personal",
+            secretId: (await makeSecret({ secret })).id,
+          });
+          const run = stubSandbox(answered);
+          const { statusCode } = await consult({
+            installId: install.id,
+            externalName: "acme.own",
+            authorization: bridgeBearer(),
+            principal: (await UserModel.getById(userId))?.email,
+          });
+          if (key === null) {
+            // Connecting again would not help, so it is not what they are told.
+            expect(statusCode).toBe(409);
+            expect(run).not.toHaveBeenCalled();
+          } else {
+            expect(statusCode).toBe(200);
+            expect(run.mock.calls[0]?.[0]?.secretEnv).toContainEqual({
+              name: OWN,
+              value: key,
+            });
+          }
+        },
+      );
     });
   });
 

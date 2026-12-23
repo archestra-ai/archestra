@@ -102,6 +102,8 @@ const githubBattery = (installs: Install[] = []): Battery => ({
   credentials: ["APPA_PROVIDER_GITHUB_TOKEN"],
   optionalCredentials: [],
   principalCredentials: [],
+  principalFallbacks: {},
+  credentialNotes: [],
   setup: null,
   installs,
 });
@@ -127,6 +129,8 @@ const declaredGithub = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     ],
     helpers: ["github_read_repo"],
     principalCredentials: [],
+    principalFallbacks: {},
+    credentialNotes: [],
     ...fields,
   });
 /** A declared battery the enforced composition holds as it is declared, unless `served` says otherwise. */
@@ -755,14 +759,24 @@ test("a battery not yet included binds its credential without attaching a server
   expect(row).toHaveTextContent("Not attached to a server yet.");
 });
 
-test("a battery that uses each person's own account says so, and asks for its shared key as optional", async () => {
+test("the credentials section names each key, says whose it is and whether it is needed", async () => {
   const shared = "APPA_PROVIDER_GITHUB_TOKEN";
+  const own = "APPA_PROVIDER_GITHUB_OWN_TOKEN";
   const [credential] = declaredGithub().credentials;
+  const credentialNotes = [
+    { variable: own, label: "GitHub sign-in", description: null },
+    {
+      variable: shared,
+      label: "Organization key",
+      description: "Lists the organization's members.",
+    },
+  ];
   batteries = [
     {
       ...githubBattery(),
       optionalCredentials: [shared],
-      principalCredentials: ["APPA_PROVIDER_GITHUB_OWN_TOKEN"],
+      principalCredentials: [own],
+      credentialNotes,
     },
   ];
   declarations = emptyDeclarations({
@@ -770,23 +784,76 @@ test("a battery that uses each person's own account says so, and asks for its sh
       declaredGithub({
         status: "active",
         credentials: [{ ...credential, optional: true }],
-        principalCredentials: ["APPA_PROVIDER_GITHUB_OWN_TOKEN"],
+        principalCredentials: [own],
+        credentialNotes,
       }),
     ],
   });
   show();
-  const dialog = await entry("github");
+  const section = within(await entry("github")).getByRole("region", {
+    name: "Credentials",
+  });
+  expect(section).toHaveTextContent(
+    /GitHub sign-in ?Required ?Nothing to set here\. Each person connects their account to the .+ MCP server in MCP Registry\. Their calls are blocked until they do\./,
+  );
+  expect(section).toHaveTextContent(/Organization key ?Optional/);
   expect(
-    within(dialog).getByRole("region", { name: "Personal accounts" }),
-  ).toHaveTextContent("Each person uses their own connection to this server.");
+    within(section).getByRole("combobox", { name: "Organization key" }),
+  ).toHaveAccessibleDescription(/Lists the organization's members\..*everyone/);
+  // Nobody is asked to bind a key that each person supplies.
+  expect(within(section).getAllByRole("combobox")).toHaveLength(1);
+});
+
+test("where either key serves, the section says so and whose each one is", async () => {
+  const shared = "APPA_PROVIDER_GITHUB_TOKEN";
+  const own = "APPA_PROVIDER_GITHUB_OWN_TOKEN";
+  batteries = [
+    {
+      ...githubBattery(),
+      optionalCredentials: [shared],
+      principalCredentials: [own],
+      principalFallbacks: { [own]: shared },
+      credentialNotes: [
+        { variable: own, label: "GitHub login", description: null },
+      ],
+    },
+  ];
+  declarations = emptyDeclarations({ batteries: [] });
+  show();
+  const section = within(await entry("github")).getByRole("region", {
+    name: "Credentials",
+  });
+  expect(section).toHaveTextContent(
+    "At least one is required. If a person has their own GitHub login, the battery uses it. With only the shared key, the battery blocks more actions.",
+  );
   expect(
-    within(dialog).getByRole("combobox", {
-      name: /^APPA_PROVIDER_GITHUB_TOKEN ?Optional$/,
-    }),
-  ).toBeInTheDocument();
-  // Nobody is asked to bind a key for a variable each person supplies.
+    within(section).getByRole("link", { name: /^Learn more/ }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.openappa.com/battery-github#credentials",
+  );
+  expect(section).toHaveTextContent(
+    /GitHub login ?Each person's own ?Nothing to set here\. .*the MCP server this battery is attached to/,
+  );
+  expect(section).toHaveTextContent(new RegExp(`${shared} ?One for everyone`));
+  expect(section).not.toHaveTextContent(/Required|Optional/);
+});
+
+test("a battery that needs only each person's own key still says so", async () => {
+  const own = "APPA_PROVIDER_GITHUB_OWN_TOKEN";
+  batteries = [
+    { ...githubBattery(), credentials: [], principalCredentials: [own] },
+  ];
+  declarations = emptyDeclarations({ batteries: [] });
+  show();
+  const section = within(await entry("github")).getByRole("region", {
+    name: "Credentials",
+  });
+  // Without a name from the battery, the variable is the name.
+  expect(section).toHaveTextContent(new RegExp(`${own} ?Required`));
+  expect(within(section).queryByRole("combobox")).not.toBeInTheDocument();
   expect(
-    within(dialog).queryByRole("combobox", { name: /OWN_TOKEN/ }),
+    within(section).queryByRole("link", { name: /Manage credentials/ }),
   ).not.toBeInTheDocument();
 });
 
@@ -811,6 +878,8 @@ const jevBattery = (installs: Install[] = []): Battery => ({
   credentials: ["APPA_PROVIDER_JEV_API_KEY"],
   optionalCredentials: [],
   principalCredentials: [],
+  principalFallbacks: {},
+  credentialNotes: [],
   setup: null,
   installs,
 });
@@ -836,6 +905,8 @@ const declaredJev = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     ],
     helpers: ["jev-annotator.py"],
     principalCredentials: [],
+    principalFallbacks: {},
+    credentialNotes: [],
     ...fields,
   });
 
@@ -1060,7 +1131,7 @@ test("without the permission to sync a server's tools, an unsynced server cannot
   await user.click(screen.getByRole("combobox", { name: "MCP server" }));
   await user.click(screen.getByRole("option", { name: "Fresh" }));
   expect(await screen.findByRole("note")).toHaveTextContent(
-    "Sync the server's tools first",
+    "Sync this server's tools first",
   );
   expect(screen.getByRole("button", { name: "Attach" })).toBeDisabled();
 });
@@ -1226,7 +1297,7 @@ test("a personal-only credential is listed but cannot be bound", async () => {
   const personal = await screen.findByRole("option", { name: "GH real" });
   expect(personal).toHaveAttribute("aria-disabled", "true");
   expect(personal).toHaveTextContent(
-    "batteries need an organization credential",
+    "A battery needs an organization credential.",
   );
   expect(
     screen.getByRole("option", { name: "GitHub token" }),
@@ -1316,7 +1387,7 @@ test("a reader who can read credentials but not bind sees the bound credential b
   await waitFor(() => expect(select).toHaveTextContent("GitHub token"));
   expect(
     within(row).getByText(
-      "Changing a key takes permission to update guardrails and credentials.",
+      "To change a key, you need permission to update guardrails and credentials.",
     ),
   ).toBeVisible();
 });
@@ -1903,7 +1974,11 @@ test("an included battery links to its source on the Policy page; one not includ
   expect(fact("Applies to")).toBe("Every tool call in the organization");
   expect(fact("Namespaces")).toBe("None");
   expect(fact("Annotators")).toBe("jev.tool-call");
-  expect(fact("Credentials")).toBe("APPA_PROVIDER_JEV_API_KEY");
+  // What it needs has a section of its own.
+  expect(within(checks).queryByText(/APPA_PROVIDER/)).toBeNull();
+  expect(
+    within(jev).getByRole("region", { name: "Credentials" }),
+  ).toHaveTextContent("APPA_PROVIDER_JEV_API_KEY");
   // The source is read only when it is asked for.
   expect(reads).toBe(0);
   await user.click(

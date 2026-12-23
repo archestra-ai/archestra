@@ -73,8 +73,6 @@ export const CacheKey = {
   ChatMcpElicitationPending: "chat-mcp-elicitation-pending",
   /** Native OpenAPPA questions issued by this proxy and not answered yet */
   OpenAppaNativeQuestion: "openappa-native-question",
-  /** Who can read what a Google Drive write lands in, as Guardrails judged it */
-  OpenAppaDriveReach: "openappa-drive-reach",
   /** Original ask_user call behind an issued native review question, retained for history replay */
   OpenAppaNativeQuestionSource: "openappa-native-question-source",
   /** Original choices behind an ordinary native question, retained for replay. */

@@ -2,7 +2,9 @@ import { z } from "zod";
 import ConversationModel from "@/models/conversation";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
+import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import { deployedFromRow } from "./battery-target";
+import { enforcedOn } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { personalConnections } from "./personal-credential";
 
@@ -14,7 +16,11 @@ export async function checkedWithPersonalKey(params: {
   return (await personalChecks(params)).length > 0;
 }
 
-export type ConnectionRefusal = "other-connection" | "shared-chat";
+export type ConnectionRefusal =
+  | "other-connection"
+  | "several-connections"
+  | "shared-chat"
+  | "unreadable-battery";
 
 /**
  * Why a call may not run on this connection, or null. A battery that checks with a
@@ -31,8 +37,12 @@ export async function connectionRefusal(params: {
   catalogId: string;
   mcpServerId: string;
   userId: string | undefined;
-  /** The chat that shows the result, for a call from the product's own chat. */
-  chatId?: string;
+  /**
+   * The chat that shows the result. Null for a caller outside the product, which
+   * has none. Undefined where nobody can say who reads the result, so the call
+   * is refused.
+   */
+  chatId: string | null | undefined;
 }): Promise<ConnectionRefusal | null> {
   const { organizationId, catalogId, mcpServerId, userId, chatId } = params;
   // With Guardrails off, nothing checks the call.
@@ -41,16 +51,36 @@ export async function connectionRefusal(params: {
   if (!organizationId) return null;
   const checks = await personalChecks({ organizationId, catalogId });
   if (checks.length === 0) return null;
+  if (checks.includes("unreadable")) return "unreadable-battery";
   if (!userId) return "other-connection";
-  const connections = await personalConnections({ catalogId, userId });
-  const own = connections.length === 1 ? connections[0] : null;
+  const [own, ...others] = await personalConnections({ catalogId, userId });
+  // Nothing says which of them the check speaks for.
+  if (others.length > 0) return "several-connections";
   const checked = own
     ? own.id === mcpServerId
-    : checks.every(({ servesEveryone }) => servesEveryone);
+    : checks.every((check) => check === "each-or-shared-key");
   if (!checked) return "other-connection";
-  if (chatId && !(await isPrivateChat({ chatId, userId, organizationId })))
-    return "shared-chat";
-  return null;
+  if (chatId === null) return null;
+  return chatId && (await isPrivateChat({ chatId, userId, organizationId }))
+    ? null
+    : "shared-chat";
+}
+
+/** What the agent is told about a call that may not run, and what the user can do. */
+export function connectionRefusalText(
+  refusal: ConnectionRefusal,
+  server: string,
+): string {
+  switch (refusal) {
+    case "other-connection":
+      return `Nothing ran. Guardrails checks ${server} calls with the user's own account, and this call would use a different one. Tell the user to connect their own account to ${server} in MCP Registry, then ask again.`;
+    case "several-connections":
+      return `Nothing ran. The user has more than one connection of their own to ${server}, so Guardrails cannot tell which account to check. Tell the user to keep one and remove the others in MCP Registry, then ask again.`;
+    case "shared-chat":
+      return `Nothing ran. ${server} results are for the user alone, and this is not a private chat. Tell the user to ask again in a chat that is not shared and not in a project.`;
+    case "unreadable-battery":
+      return `Nothing ran. Guardrails could not load the battery that checks ${server} calls. Tell the user to ask an administrator to open Guardrails and fix the battery for ${server}.`;
+  }
 }
 
 // === Internal ===
@@ -73,32 +103,38 @@ async function isPrivateChat(params: {
   );
 }
 
-/** The batteries that check a server's calls with a person's own key. */
+/**
+ * Whose key each battery that governs a server checks its calls with, for those
+ * that ask for each person's own. A battery the enforced policy holds, but whose
+ * package cannot be read, may be one of them.
+ */
 async function personalChecks(params: {
   organizationId: string;
   catalogId: string;
-}): Promise<Array<{ servesEveryone: boolean }>> {
+}): Promise<Array<"each" | "each-or-shared-key" | "unreadable">> {
   const { organizationId, catalogId } = params;
-  const installs = (
-    await OpenAppaBatteryInstallModel.list(organizationId)
-  ).filter((install) => install.enabled && install.catalogId === catalogId);
+  const [stored, installs] = await Promise.all([
+    OpenAppaEffectivePolicyModel.findServed(organizationId),
+    OpenAppaBatteryInstallModel.list(organizationId),
+  ]);
   const checks = await Promise.all(
-    installs.map(async (install) => {
+    enforcedOn({ stored, installs, catalogId }).map(async (install) => {
+      // Its rules are not in the policy, so there is no check to speak of.
+      if (install.status === "unavailable") return [];
       const battery = await openappaDeclarations.resolveInstalled({
         organizationId,
-        name: install.batteryName,
+        name: install.name,
         packageHash: install.packageHash,
       });
-      if (!battery) return [];
+      if (!battery) return ["unreadable" as const];
       const deployed = deployedFromRow(battery, install.target);
       if (deployed.principalCredentials.length === 0) return [];
+      const servesEveryone = deployed.principalCredentials.every((variable) => {
+        const shared = deployed.principalFallbacks[variable];
+        return shared !== undefined && !!install.credentialBindings[shared];
+      });
       return [
-        {
-          servesEveryone: deployed.principalCredentials.every((variable) => {
-            const shared = deployed.principalFallbacks[variable];
-            return shared !== undefined && !!install.credentialBindings[shared];
-          }),
-        },
+        servesEveryone ? ("each-or-shared-key" as const) : ("each" as const),
       ];
     }),
   );

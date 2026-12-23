@@ -92,7 +92,10 @@ import {
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
-import { connectionRefusal } from "@/openappa/personal-connection";
+import {
+  connectionRefusal,
+  connectionRefusalText,
+} from "@/openappa/personal-connection";
 import {
   discoverOAuthEndpoints,
   refreshOAuthToken,
@@ -1298,16 +1301,16 @@ class McpClient {
         catalogId: catalogItem.id,
         mcpServerId: targetMcpServerId,
         userId: tokenAuth?.userId,
-        chatId: tokenAuth?.source ? undefined : options?.conversationId,
+        // A client outside the product shows the result where it runs. Any other
+        // caller names its chat; an app names none, and its author decides
+        // where the result goes.
+        chatId: tokenAuth?.source === "api" ? null : options?.conversationId,
       });
       if (refusal) {
         return this.createErrorResult({
           toolCall,
           owner,
-          error:
-            refusal === "shared-chat"
-              ? `Nothing ran. ${mcpServerName} results are for the user alone, and this is not a private chat. Tell the user to ask again in a chat that is not shared and not in a project.`
-              : `Nothing ran. Guardrails checks ${mcpServerName} calls with the user's own account, and this call would use a different one. Tell the user to connect their own account to ${mcpServerName} in MCP Registry, then ask again.`,
+          error: connectionRefusalText(refusal, mcpServerName),
           mcpServerName,
           authInfo,
           encryptedChatContent,

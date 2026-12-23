@@ -1494,6 +1494,9 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           // Google issues a refresh token on consent and rejects offline_access as a scope.
           authUrl.searchParams.set("access_type", "offline");
           authUrl.searchParams.set("prompt", "consent");
+          scopesToUse = scopesToUse.filter(
+            (scope) => scope !== OFFLINE_ACCESS_OAUTH_SCOPE,
+          );
         }
         // SPDX-SnippetEnd
         // An empty scope list means "let the server apply the client's

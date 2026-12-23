@@ -1024,7 +1024,7 @@ describe("OAuth routes", () => {
         client_id: "fixture-client-id",
         client_secret: "fixture-oauth-secret",
         redirect_uris: ["http://localhost:3000/oauth-callback"],
-        scopes: ["openid"],
+        scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
         default_scopes: [],
         supports_resource_metadata: false,
         authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
@@ -1040,6 +1040,10 @@ describe("OAuth routes", () => {
     const asked = new URL(response.json().authorizationUrl).searchParams;
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("prompt")).toBe("consent");
+    // Google refuses a request that names `offline_access`.
+    expect(asked.get("scope")).toBe(
+      "https://www.googleapis.com/auth/gmail.readonly",
+    );
   });
 
   test("uses a configured OAuth resource separately from the MCP endpoint URL", async ({

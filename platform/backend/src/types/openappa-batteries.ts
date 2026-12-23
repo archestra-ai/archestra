@@ -149,6 +149,8 @@ const ServedBatterySchema = z.object({
   target: z.union([BatteryTargetNameSchema, z.null()]),
   installId: z.string().nullable(),
   credentialBindings: z.record(z.string(), z.string()),
+  /** The MCP servers it governs; absent from a record an earlier build stored. */
+  catalogIds: z.array(z.string()).optional(),
 });
 
 /**

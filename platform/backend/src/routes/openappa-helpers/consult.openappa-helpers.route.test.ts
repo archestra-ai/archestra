@@ -879,7 +879,13 @@ describe("battery helper bridge", () => {
       makeMcpServer,
     }) => {
       const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      const install = await installAcme(catalogId);
+      // A shared key serves people without a connection, not one who has lost theirs.
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
       const connection = await makeMcpServer({
         catalogId,
         ownerId: userId,

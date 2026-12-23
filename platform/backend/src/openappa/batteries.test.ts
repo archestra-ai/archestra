@@ -968,6 +968,72 @@ describe("a battery with targets", () => {
     ).toMatchObject({ status: "active", composed: true });
   });
 
+  test("Google Drive keeps its rules once the shared key it works without loses its value", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Drive prod",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "drive_prod__create_file",
+      rawName: "create_file",
+    });
+    config.codeRuntime.enabled = true;
+    await declare({
+      organizationId,
+      userId,
+      content: `include = ["batteries/google-workspace/appa.toml"]
+[aliases.mcp]
+google-workspace = ["drive_prod"]
+[policy]
+version = 2
+`,
+    });
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY",
+      key: "google-key",
+    });
+    const drive = async () => {
+      const { content, lastError } =
+        await openappaBatteriesService.recompile(organizationId);
+      expect(lastError).toBeNull();
+      const { batteries } =
+        await openappaBatteriesService.policyDeclarations(organizationId);
+      return {
+        status: batteries.find(({ name }) => name === "google-workspace")
+          ?.status,
+        // The first rule of a tool decides.
+        checksWrites: (
+          parsePolicyToml(content)?.policy as {
+            tool: Array<{ name: string; annotator?: string }>;
+          }
+        ).tool.find(({ name }) => name.endsWith("create_file"))?.annotator,
+      };
+    };
+    const enforced = await drive();
+    expect(enforced).toEqual({
+      status: "active",
+      checksWrites: "google-workspace.drive-readers",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "google-key",
+    });
+    expect(await drive()).toEqual(enforced);
+  });
+
   test("the remedies and audience views read a deployed target's rule in place of the base rule it shadows", async ({
     makeOrganization,
     makeUser,

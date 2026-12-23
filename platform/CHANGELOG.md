@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.4.53](https://github.com/archestra-ai/archestra/compare/platform-v1.4.52...platform-v1.4.53) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-setup:** let two Cursor disconnect runs finish at the same time (backport release/1.4) ([#12847](https://github.com/archestra-ai/archestra/issues/12847)) ([06496a8](https://github.com/archestra-ai/archestra/commit/06496a8430d3a0f8fb49a2f1ffcae886f53d1d19))
+* **backend:** stop answering cancellations and unreachable upstreams as serve (backport release/1.4) ([#12878](https://github.com/archestra-ai/archestra/issues/12878)) ([6fd120c](https://github.com/archestra-ai/archestra/commit/6fd120c30e3bdbf6490779213eb7a79559250998))
+* **frontend:** seed an agent's detail only from lists that hold whole agents (backport release/1.4) ([#12822](https://github.com/archestra-ai/archestra/issues/12822)) ([18359d7](https://github.com/archestra-ai/archestra/commit/18359d7a048d1dc0c264c1783918f62b2427fa54))
+* **incoming-email:** reject non-object Graph notifications instead of answeri (backport release/1.4) ([#12821](https://github.com/archestra-ai/archestra/issues/12821)) ([6a315cd](https://github.com/archestra-ai/archestra/commit/6a315cda4f8ade2734b2055a129a7a53942e9283))
+
+
+### Dependencies
+
+* bump the rust-dependencies group in /platform/archestra-rs with 2 updates ([#12497](https://github.com/archestra-ai/archestra/issues/12497)) ([66c0174](https://github.com/archestra-ai/archestra/commit/66c017438801c3965648a8855eea359c2cfff9d7))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump better-auth to 1.7.16 (backport release/1.4) ([#12881](https://github.com/archestra-ai/archestra/issues/12881)) ([fbb5452](https://github.com/archestra-ai/archestra/commit/fbb5452dbbc204b9327fe03ca59470a32d13e080))
+* **deps:** bump grpc-gateway, mammoth, parse5 and npm's http-cache-semantic (backport release/1.4) ([#12823](https://github.com/archestra-ai/archestra/issues/12823)) ([b13903d](https://github.com/archestra-ai/archestra/commit/b13903d08ae3b55617720ed11479948e0363ab46))
+* **deps:** bump openclaw to 2026.12.12 in the agent image ([#12879](https://github.com/archestra-ai/archestra/issues/12879)) ([2f4167a](https://github.com/archestra-ai/archestra/commit/2f4167ade6f1c15d3b9f8a94b483afc4d4a23c1a))
+* **deps:** upgrade axios to 1.21 and domutils to 4.1 in the release images (backport release/1.4) ([#12889](https://github.com/archestra-ai/archestra/issues/12889)) ([4fbf5a7](https://github.com/archestra-ai/archestra/commit/4fbf5a7fda62fc5508654e93ed93cd9fb7965140))
+* update client versions (release/1.4) ([#12856](https://github.com/archestra-ai/archestra/issues/12856)) ([3c9f2c2](https://github.com/archestra-ai/archestra/commit/3c9f2c29c3645f7e7e944a86d8a5225e8b8d1610))
+
 ## [1.4.52](https://github.com/archestra-ai/archestra/compare/platform-v1.4.51...platform-v1.4.52) (2026-12-20)
 
 

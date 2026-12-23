@@ -1,3 +1,4 @@
+import { TOOL_SEARCH_TOOLS_SHORT_NAME } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import type { RequestLookups } from "@/auth/request-lookups";
 import {
@@ -259,7 +260,7 @@ export async function resolveAppToolsByName(params: {
   const unknown = requested.filter((name) => !byName.has(name));
   if (unknown.length > 0) {
     return appToolsValidationError(
-      `Unknown tool name(s) for this organization: ${unknown.join(", ")}. Use search_tools to discover available tools.`,
+      `Unknown tool name(s) for this organization: ${unknown.join(", ")}. Use ${archestraMcpBranding.getToolName(TOOL_SEARCH_TOOLS_SHORT_NAME)} to discover available tools.`,
     );
   }
 

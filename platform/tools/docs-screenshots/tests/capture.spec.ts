@@ -14,9 +14,9 @@ import { readSeedState } from "../src/seed";
 const THEMES: Theme[] = ["light", "dark"];
 const DOCS_SCREENSHOT_COOKIE = "archestra_docs_screenshot";
 // A step such as creating a key raises a toast that can cover the shot. A
-// development build also shows the Next.js issues badge.
+// development build also shows the Next.js issues badge and the "Not kit" chip.
 const HIDE_TOASTS =
-  "[data-sonner-toaster], nextjs-portal { display: none !important; }";
+  '[data-sonner-toaster], nextjs-portal, [data-testid="not-kit-marker"] { display: none !important; }';
 
 const selected = SHOTS.filter(
   (shot) =>

@@ -18,7 +18,7 @@ Requires the [code sandbox](/docs/admin/deployment/configuration#code-sandbox) w
 
 ## 1. Create a Google OAuth Client
 
-In your Google Cloud project, enable `drive.googleapis.com` and `docs.googleapis.com`. Additionally enable the MCP API for each server you want to add:
+In your Google Cloud project, enable `drive.googleapis.com`, `docs.googleapis.com`, and `admin.googleapis.com`. Additionally enable the MCP API for each server you want to add:
 
 ```bash
 gcloud services enable drive.googleapis.com docs.googleapis.com admin.googleapis.com \
@@ -57,23 +57,25 @@ Add the Google MCPs you want in the **MCP Registry**. Fill in the Google OAuth c
 
 ## 3. Create a Service Account Key
 
-The battery needs a service account to check permissions and members inside your Google Workspace.
+The battery needs a service account to check permissions, sharing, and group memberships workspace-wide.
 
-1. In the Google Admin Console, go to **IAM and admin → Service accounts**. Create a service account with no project roles and [create a JSON private key](https://docs.cloud.google.com/iam/docs/keys-create-delete) under **Keys**.
+1. In Google Cloud Console, go to **IAM and admin → Service accounts**. Create a service account with no project roles and [create a JSON private key](https://docs.cloud.google.com/iam/docs/keys-create-delete) under **Keys**.
 
    ![Creating a service account in Google Cloud Console with optional permissions and principals skipped](/docs/google-workspace-create-service-account.webp)
 
    ![Creating a JSON private key for the service account in Google Cloud Console](/docs/google-workspace-service-account-key.webp)
 
-2. In **Security → Access and data control → API controls → Domain-wide delegation**, add the service account's client ID with these scopes:
+2. As a super administrator, go to **Google Admin Console → Security → Access and data control → API controls → Manage Domain Wide Delegation**. Add the service account's client ID with these scopes:
 
    ```text
-   https://www.googleapis.com/auth/drive.readonly
-   https://www.googleapis.com/auth/admin.directory.user.readonly
+   https://www.googleapis.com/auth/drive.readonly,
+   https://www.googleapis.com/auth/admin.directory.user.readonly,
    https://www.googleapis.com/auth/admin.directory.group.member.readonly
    ```
 
-   Add `"subject": "admin@workspace.com"` to the JSON key.
+   In the JSON key, add `"subject"` with the email of a Workspace administrator, for example `"subject": "admin@your-company.com"`.
+
+   Google can take up to 24 hours to apply the delegation.
 
 3. Back in Archestra, go to **Settings → Credentials**, add a **Custom secret** with **Provided by** set to **Organization**, and connect it with the full JSON key.
 
@@ -93,8 +95,8 @@ Users [install the Google MCP servers](/docs/mcp/servers/installing) added in th
 
 ## 6. Try It in Chat
 
-Open a new chat in a connected agent or Archestra Chat and ask an agent to read a private Google Doc or Drive file, then paste its contents into a Doc, Sheet, or Slide shared with someone else. The battery blocks the call.
+Open a new chat in a connected agent or Archestra Chat and ask an agent to read a private Google Doc or Drive file, then paste its contents into a Doc, Sheet, or Slide shared with someone else. The battery stops the write because more people can open the target than the source. The starter policy then asks you to approve or deny that one call.
 
-![Sample Archestra Chat showing the agent reading a private Drive file and the Google Workspace battery blocking a write to a shared Google Doc](/docs/automated_screenshots/agents-guardrails-batteries-google-workspace_try-it.webp)
+![Sample approval in Archestra Chat: the agent asks to write to a shared Google Doc, with Approve and Deny](/docs/automated_screenshots/agents-guardrails-batteries-google-workspace_try-it.webp)
 
 For exact rules and sensitivity labels, see the [Google Workspace battery reference](https://www.openappa.com/battery-google-workspace).

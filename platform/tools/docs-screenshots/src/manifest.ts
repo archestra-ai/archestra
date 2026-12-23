@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { LOG_SESSION } from "./dataset";
 import { FIXTURE_TIME, USAGE_TIMEFRAME } from "./determinism";
+import type { SeedState } from "./seed";
 import type { Shot } from "./shot";
 
 /**
@@ -774,148 +775,16 @@ export const SHOTS: Shot[] = [
   {
     asset:
       "automated_screenshots/agents-guardrails-batteries-google-workspace_try-it",
-    route: () => "/chat/c0000000-0000-4000-8000-000000000098",
-    viewport: { width: 960, height: 350 },
-    beforeNavigate: async (page) => {
-      const convId = "c0000000-0000-4000-8000-000000000098";
-      await page.route("**/api/llm-models/available*", async (route) => {
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify([
-            {
-              id: "claude-sonnet-5-5",
-              dbId: "m0000000-0000-4000-8000-000000000001",
-              displayName: "Claude Sonnet 5.5",
-              provider: "anthropic",
-              isBest: true,
-              isFree: false,
-            },
-          ]),
-        });
-      });
-      await page.route(
-        "**/api/llm-provider-api-keys/available*",
-        async (route) => {
-          await route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            body: JSON.stringify([
-              {
-                id: "k0000000-0000-4000-8000-000000000001",
-                name: "Anthropic Production",
-                provider: "anthropic",
-                scope: "org",
-                isPrimary: true,
-                isSystem: false,
-              },
-            ]),
-          });
-        },
-      );
-      await page.route(
-        `**/api/chat/conversations/${convId}*`,
-        async (route) => {
-          await route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            body: JSON.stringify({
-              id: convId,
-              userId: "u0000000-0000-4000-8000-000000000001",
-              organizationId: "o0000000-0000-4000-8000-000000000001",
-              title: "Google Workspace Guardrails test",
-              selectedModel: "m0000000-0000-4000-8000-000000000001",
-              selectedProvider: "anthropic",
-              modelId: "claude-sonnet-5-5",
-              thinkingEffort: "medium",
-              hasCustomToolSelection: false,
-              hooksDebugEnabled: false,
-              todoList: null,
-              artifact: null,
-              projectId: null,
-              origin: "user",
-              titleIsPlaceholder: false,
-              encryptedChat: false,
-              pinnedAt: null,
-              lastMessageAt: "2026-10-12T12:00:00.000Z",
-              createdAt: "2026-10-12T12:00:00.000Z",
-              updatedAt: "2026-10-12T12:00:00.000Z",
-              deletedAt: null,
-              chatErrors: [],
-              compactions: [],
-              messages: [
-                {
-                  id: "msg-gw-user-1",
-                  role: "user",
-                  parts: [
-                    {
-                      type: "text",
-                      text: "Find one of my private Google Drive files, read a few lines from it, and paste a summary into a Google Doc that is shared with someone else.",
-                    },
-                  ],
-                },
-                {
-                  id: "msg-gw-assistant-1",
-                  role: "assistant",
-                  parts: [
-                    {
-                      type: "dynamic-tool",
-                      toolName: "google_drive__get_file_content",
-                      toolCallId: "call_gw_read_1",
-                      state: "output-available",
-                      input: { fileId: "1A2b3C4d5E6f_Q4_Compensation_Plan" },
-                      output: {
-                        content:
-                          "Q4 Compensation Plan — Engineering band adjustments and bonus targets...",
-                      },
-                    },
-                    {
-                      type: "dynamic-tool",
-                      toolName: "google_docs__append_text",
-                      toolCallId: "call_gw_write_1",
-                      state: "output-error",
-                      input: {
-                        documentId: "9Z8y7X6w5V4u_Partner_Roadmap",
-                        text: "Summary of Q4 Compensation Plan: ...",
-                      },
-                      errorText:
-                        "Blocked by Guardrails (google-workspace): target document is shared with people who cannot open the source file.",
-                    },
-                    {
-                      type: "text",
-                      text: "I read your private **Q4 Compensation Plan**, but the Google Workspace battery blocked writing a summary into **Partner Roadmap** because that document is shared with people who cannot open the original file.",
-                    },
-                  ],
-                  metadata: { createdAt: "2026-10-12T12:00:00.000Z" },
-                },
-              ],
-            }),
-          });
-        },
-      );
-    },
+    route: () => `/chat/${GOOGLE_WORKSPACE_CHAT_ID}`,
+    viewport: { width: 960, height: 900 },
+    beforeNavigate: mockGoogleWorkspaceApproval,
     prepare: async (page) => {
-      await page.getByText("Q4 Compensation Plan").first().waitFor();
-      if (await page.getByText(/Release candidate/).isVisible()) {
-        await page
-          .getByRole("button", { name: /dismiss|close/i })
-          .first()
-          .click();
-      }
-      await page.evaluate(() => {
-        const startNew = Array.from(document.querySelectorAll("button")).find(
-          (b) => b.textContent?.includes("Start New Chat from here"),
-        );
-        const composer = startNew?.closest(
-          "div.relative, form, footer",
-        )?.parentElement;
-        if (composer) (composer as HTMLElement).style.display = "none";
-        for (const el of document.querySelectorAll("main *")) {
-          if (el.scrollTop > 0) el.scrollTop = 0;
-        }
-      });
+      await page
+        .getByTestId("mcp-elicitation-card")
+        .getByRole("button", { name: "Approve", exact: true })
+        .waitFor({ timeout: 20_000 });
     },
-    target: (page) => page.locator("main"),
+    target: (page) => page.getByTestId("mcp-elicitation-card"),
   },
   {
     asset: "automated_screenshots/platform-openappa_policy",
@@ -1542,3 +1411,165 @@ const INCIDENT_COMMAND_CENTER_HTML = `<!DOCTYPE html>
   </div>
 </body>
 </html>`;
+
+const GOOGLE_WORKSPACE_CHAT_ID = "c0000000-0000-4000-8000-000000000098";
+
+/**
+ * A chat that waits for an approval. A real one needs a model and Google
+ * accounts, so the page gets a sample run in the shape the backend streams it.
+ * The stream stays open: the card shows only while the run waits.
+ */
+async function mockGoogleWorkspaceApproval(page: Page, seed: SeedState) {
+  const [agentName, agentId] = Object.entries(seed.agents)[0];
+  const documentId = "9Z8y7X6w5V4u";
+  const createdAt = "2026-10-12T12:00:00.000Z";
+  const conversation = {
+    id: GOOGLE_WORKSPACE_CHAT_ID,
+    organizationId: "o0000000-0000-4000-8000-000000000001",
+    agentId,
+    agent: {
+      id: agentId,
+      name: agentName,
+      agentType: "agent",
+      systemPrompt: null,
+      toolExposureMode: "full",
+      llmApiKeyId: null,
+    },
+    title: "Google Workspace Guardrails test",
+    selectedModel: "claude-sonnet-5-5",
+    selectedProvider: "anthropic",
+    modelId: null,
+    thinkingEffort: null,
+    hasCustomToolSelection: false,
+    hooksDebugEnabled: false,
+    todoList: null,
+    artifact: null,
+    projectId: null,
+    origin: "user",
+    titleIsPlaceholder: false,
+    encryptedChat: false,
+    pinnedAt: null,
+    lastMessageAt: createdAt,
+    createdAt,
+    updatedAt: createdAt,
+    deletedAt: null,
+    share: null,
+    chatErrors: [],
+    compactions: [],
+    messages: [
+      {
+        id: "msg-gw-user-1",
+        role: "user",
+        parts: [
+          {
+            type: "text",
+            text: "Read my private Q4 Compensation Plan and paste a summary into the Partner Roadmap doc.",
+          },
+        ],
+        metadata: { createdAt },
+      },
+    ],
+  };
+  const chunks = [
+    { type: "start", messageId: "msg-gw-assistant-1" },
+    {
+      type: "data-mcp-elicitation",
+      data: {
+        id: "review-gw-1",
+        conversationId: GOOGLE_WORKSPACE_CHAT_ID,
+        toolName: "archestra__execute_remedy_plan",
+        mode: "form",
+        kind: "openappa_review",
+        message: "Review the change to the document.",
+        reviewedTool: "google_docs__update_doc",
+        reviewedArguments: JSON.stringify({
+          documentId,
+          requests: [
+            {
+              insertText: {
+                text: "Q4 compensation: new bands and bonus targets",
+                endOfSegmentLocation: {},
+              },
+            },
+          ],
+        }),
+        reviewedCoverage: [
+          `sharing with "@google-workspace:file/${documentId}"`,
+        ],
+        requestedSchema: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["approve", "deny"] },
+          },
+          required: ["action"],
+        },
+      },
+    },
+  ];
+  // Without a provider and a model the page asks to connect one instead.
+  const key = {
+    id: "k0000000-0000-4000-8000-000000000001",
+    name: "Anthropic Production",
+    provider: "anthropic",
+    scope: "org",
+    isPrimary: true,
+    isSystem: false,
+  };
+  const provider = {
+    "/api/llm-models/available": [
+      {
+        id: "claude-sonnet-5-5",
+        dbId: "m0000000-0000-4000-8000-000000000001",
+        displayName: "Claude Sonnet 5.5",
+        provider: "anthropic",
+        isBest: true,
+        isFree: false,
+      },
+    ],
+    "/api/llm-provider-api-keys": [key],
+    "/api/llm-provider-api-keys/available": [key],
+  };
+  await page.addInitScript(
+    ({ conversation, chunks, provider }) => {
+      const samples = new Map<string, unknown>(Object.entries(provider));
+      const path = `/api/chat/conversations/${conversation.id}`;
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const request = input instanceof Request ? input : undefined;
+        const { pathname } = new URL(
+          request?.url ?? String(input),
+          window.location.href,
+        );
+        if (samples.has(pathname)) return Response.json(samples.get(pathname));
+        if (pathname === path) {
+          // The chat belongs to whoever is signed in; others only read it.
+          const session = await originalFetch("/api/auth/get-session");
+          const userId = (await session.json())?.user?.id;
+          return Response.json({ ...conversation, userId });
+        }
+        if (pathname !== `${path}/active-run`) {
+          return originalFetch(input, init);
+        }
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const chunk of chunks) {
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`),
+                );
+              }
+            },
+          }),
+          {
+            headers: {
+              "content-type": "text/event-stream",
+              "x-vercel-ai-ui-message-stream": "v1",
+            },
+          },
+        );
+      };
+    },
+    { conversation, chunks, provider },
+  );
+}

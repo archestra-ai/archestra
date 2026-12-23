@@ -1304,7 +1304,7 @@ class McpClient {
         return this.createErrorResult({
           toolCall,
           owner,
-          error: `Guardrails checks ${mcpServerName} calls with the user's own connection, and this call would run on another one. Nothing ran. Tell the user to connect their own account to this server in MCP Registry, then ask again.`,
+          error: `Nothing ran. Guardrails checks ${mcpServerName} calls with the user's own account, and this call would use a different one. Tell the user to connect their own account to ${mcpServerName} in MCP Registry, then ask again.`,
           mcpServerName,
           authInfo,
           encryptedChatContent,

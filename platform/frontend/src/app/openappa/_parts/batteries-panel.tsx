@@ -832,8 +832,8 @@ function BatteryDialog({
           title="Servers"
           description={
             writable && servers.length === 1
-              ? "Its rules check tool calls on these servers. Detaching the last one also removes the battery from the policy."
-              : "Its rules check tool calls on these servers."
+              ? "The battery checks tool calls to these servers. Detaching the last one also removes the battery from the policy."
+              : "The battery checks tool calls to these servers."
           }
           action={viewSource}
         >
@@ -1275,7 +1275,7 @@ function AttachServerPicker({
       <div className="space-y-0.5">
         <Label htmlFor={id}>Attach to a server</Label>
         <p className="text-xs text-muted-foreground">
-          Points the battery's rules at this server's tools. The server itself
+          The battery checks calls to this server's tools. The server itself
           doesn't change.
         </p>
       </div>
@@ -1448,7 +1448,7 @@ function CredentialsSection({
         <>
           {eitherServes && (
             <span className="block">
-              <span>{`At least one is needed. A person's own ${ownName} is used when set, and lets the battery do more. `}</span>
+              <span>{`At least one is required. If a person has their own ${ownName}, the battery uses it. With only the shared key, the battery blocks more actions. `}</span>
               {docsUrl && (
                 <ExternalDocsLink href={docsUrl} showIcon={false}>
                   Learn more
@@ -1458,7 +1458,7 @@ function CredentialsSection({
           )}
           {credentials.length > 0 && !bindable && (
             <span className="block">
-              Changing a key takes permission to update guardrails and
+              To change a key, you need permission to update guardrails and
               credentials.
             </span>
           )}
@@ -1494,10 +1494,10 @@ function CredentialsSection({
             variable={variable}
             note={noteOf(variable)}
             need={variable in fallbacks ? "own" : "required"}
-            supply={`Nothing to set here. The battery uses the account each person connects to ${attachedTo} in MCP Registry.${
+            supply={`Nothing to set here. Each person connects their account to ${attachedTo} in MCP Registry.${
               variable in fallbacks
                 ? ""
-                : " Their calls stop until they connect one."
+                : " Their calls are blocked until they do."
             }`}
           />
         ))}
@@ -1572,11 +1572,6 @@ function CredentialHeading({
         {note?.description && <p>{note.description}</p>}
         <p>{supply}</p>
       </div>
-      {note && (
-        <p className="break-all font-mono text-xs text-muted-foreground">
-          {variable}
-        </p>
-      )}
     </div>
   );
 }
@@ -1678,10 +1673,10 @@ function CredentialRow({
                 <span className="line-clamp-2 whitespace-normal">
                   <span>
                     {!entry.allowOrganization
-                      ? "Personal credential · batteries need an organization credential"
+                      ? "Personal credential. A battery needs an organization credential."
                       : entry.organizationConfigured
                         ? "Organization credential"
-                        : "Organization credential · no organization value yet"}
+                        : "Organization credential. No value is set yet."}
                   </span>
                   {entry.description && (
                     <span>{` · ${entry.description}`}</span>
@@ -1733,15 +1728,14 @@ function CredentialRow({
         ))}
       {others.length > 0 && (
         <p className="text-xs text-muted-foreground">
-          Also read by: {others.join(", ")}
+          Also used by: {others.join(", ")}
         </p>
       )}
       {kept && (
         <InlineNotice variant="neutral">
-          <span className="font-medium">The key stays</span>
+          <span className="font-medium">Key not removed</span>
           <InlineNoticeText>
-            {others.join(", ")} still read this variable. Remove those batteries
-            to unbind it.
+            Also used by: {others.join(", ")}. Remove those batteries first.
           </InlineNoticeText>
         </InlineNotice>
       )}

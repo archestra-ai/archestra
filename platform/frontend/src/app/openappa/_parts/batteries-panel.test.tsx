@@ -794,7 +794,7 @@ test("the credentials section names each key, says whose it is and whether it is
     name: "Credentials",
   });
   expect(section).toHaveTextContent(
-    /GitHub sign-in ?Required ?Nothing to set here\. The battery uses the account each person connects to the .+ MCP server in MCP Registry\. Their calls stop until they connect one\./,
+    /GitHub sign-in ?Required ?Nothing to set here\. Each person connects their account to the .+ MCP server in MCP Registry\. Their calls are blocked until they do\./,
   );
   expect(section).toHaveTextContent(/Organization key ?Optional/);
   expect(
@@ -824,7 +824,7 @@ test("where either key serves, the section says so and whose each one is", async
     name: "Credentials",
   });
   expect(section).toHaveTextContent(
-    "At least one is needed. A person's own GitHub login is used when set, and lets the battery do more.",
+    "At least one is required. If a person has their own GitHub login, the battery uses it. With only the shared key, the battery blocks more actions.",
   );
   expect(
     within(section).getByRole("link", { name: /^Learn more/ }),
@@ -1131,7 +1131,7 @@ test("without the permission to sync a server's tools, an unsynced server cannot
   await user.click(screen.getByRole("combobox", { name: "MCP server" }));
   await user.click(screen.getByRole("option", { name: "Fresh" }));
   expect(await screen.findByRole("note")).toHaveTextContent(
-    "Sync the server's tools first",
+    "Sync this server's tools first",
   );
   expect(screen.getByRole("button", { name: "Attach" })).toBeDisabled();
 });
@@ -1297,7 +1297,7 @@ test("a personal-only credential is listed but cannot be bound", async () => {
   const personal = await screen.findByRole("option", { name: "GH real" });
   expect(personal).toHaveAttribute("aria-disabled", "true");
   expect(personal).toHaveTextContent(
-    "batteries need an organization credential",
+    "A battery needs an organization credential.",
   );
   expect(
     screen.getByRole("option", { name: "GitHub token" }),
@@ -1387,7 +1387,7 @@ test("a reader who can read credentials but not bind sees the bound credential b
   await waitFor(() => expect(select).toHaveTextContent("GitHub token"));
   expect(
     within(row).getByText(
-      "Changing a key takes permission to update guardrails and credentials.",
+      "To change a key, you need permission to update guardrails and credentials.",
     ),
   ).toBeVisible();
 });

@@ -145,7 +145,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ inputs.push_image && inputs.auth_provider == 'ghcr' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -211,7 +211,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ inputs.push_image && inputs.auth_provider == 'ghcr' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -222,7 +222,7 @@ jobs:
       # login of its scan, whatever the image's registry.
       - name: Log in to Docker Hub
         if: ${{ (inputs.push_image && inputs.auth_provider == 'dockerhub') || startsWith(inputs.checkout_ref, 'platform-v') }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
@@ -481,7 +481,7 @@ jobs:
       # manifest operation and runs on the preinstalled buildx CLI.
       - name: Log in to GHCR
         if: ${{ inputs.push_image && inputs.auth_provider == 'ghcr' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -490,7 +490,7 @@ jobs:
       # Docker Hub OIDC: pushes for Docker Hub images.
       - name: Log in to Docker Hub
         if: ${{ inputs.auth_provider == 'dockerhub' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}

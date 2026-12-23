@@ -48,7 +48,7 @@ runs:
         wait: 300s
 
     - name: Configure Docker Hub cache for Kind nodes
-      uses: $/.github/actions/configure-kind-registry-cache
+      uses: archestra-ai/.github/actions/configure-kind-registry-cache@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
       with:
         cluster-name: ${{ inputs.cluster-name }}
 

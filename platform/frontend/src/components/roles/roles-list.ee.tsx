@@ -227,21 +227,19 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
         const description = role.description || predefinedDescription;
         return (
           <div>
-            <RowClickShield className="contents">
-              <Link
-                href={`/settings/roles/${role.id}`}
-                className="font-medium capitalize"
-              >
-                {role.name}
-              </Link>
-            </RowClickShield>
+            <div className="flex min-w-0 items-center gap-2">
+              <RowClickShield className="contents">
+                <Link
+                  href={`/settings/roles/${role.id}`}
+                  className="font-medium capitalize"
+                >
+                  {role.name}
+                </Link>
+                <LabelTags labels={role.labels} />
+              </RowClickShield>
+            </div>
             {description && (
               <div className="text-xs text-muted-foreground">{description}</div>
-            )}
-            {role.labels.length > 0 && (
-              <div className="mt-1">
-                <LabelTags labels={role.labels} />
-              </div>
             )}
           </div>
         );

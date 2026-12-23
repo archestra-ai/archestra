@@ -272,12 +272,15 @@ function ScheduleRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span
-              className="truncate text-sm font-medium"
-              title={schedule.name}
-            >
-              {schedule.name}
-            </span>
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="truncate text-sm font-medium"
+                title={schedule.name}
+              >
+                {schedule.name}
+              </span>
+              <LabelTags labels={schedule.labels ?? []} />
+            </div>
             <Badge size="xs" variant="outline" className="shrink-0">
               {paused ? "Paused" : "Active"}
             </Badge>
@@ -285,11 +288,6 @@ function ScheduleRow({
           <p className="truncate text-xs text-muted-foreground">
             {schedule.agent?.name ?? "Default agent"}
           </p>
-          {schedule.labels && schedule.labels.length > 0 && (
-            <div className="mt-1">
-              <LabelTags labels={schedule.labels} />
-            </div>
-          )}
           <p
             className="mt-1 truncate text-xs text-muted-foreground"
             title={cadence}

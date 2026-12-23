@@ -93,7 +93,15 @@ function MenuItem({
     detail ? (
       <span className="flex min-w-0 flex-col">
         <span>{text}</span>
-        <span className="text-xs text-muted-foreground">{detail}</span>
+        <span
+          className={cn(
+            "text-xs text-muted-foreground",
+            // A reason is a sentence: it wraps rather than widen the menu.
+            refused && "max-w-48 text-balance [overflow-wrap:anywhere]",
+          )}
+        >
+          {detail}
+        </span>
       </span>
     ) : (
       text

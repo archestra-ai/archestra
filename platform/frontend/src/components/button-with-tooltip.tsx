@@ -24,7 +24,7 @@ export function ButtonWithTooltip({
               <Button {...props} />
             </span>
           </TooltipTrigger>
-          <TooltipContent>{disabledText}</TooltipContent>
+          <TooltipContent className="max-w-64">{disabledText}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
     );

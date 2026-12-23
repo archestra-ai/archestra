@@ -315,7 +315,7 @@ export function SlackAgentBotsSection({
                     <TableRow>
                       <TableHead>Bot</TableHead>
                       <TableHead className="w-[20%]">Agent</TableHead>
-                      <TableHead className="w-[24%]">Channels</TableHead>
+                      <TableHead className="w-[19%]">Channels</TableHead>
                       <TableHead className="w-[17%]">
                         Managed in Slack by
                       </TableHead>
@@ -354,17 +354,19 @@ export function SlackAgentBotsSection({
                                   )}
                                 />
                                 <div className="flex min-w-0 flex-col items-start">
-                                  <UnstyledButton
-                                    className="max-w-full truncate text-left font-medium hover:underline"
-                                    onClick={() =>
-                                      needsSetup && !lockedReason
-                                        ? openFinish(bot)
-                                        : setEditBot(bot)
-                                    }
-                                  >
-                                    @{handle}
-                                  </UnstyledButton>
-                                  <LabelTags labels={bot.labels} />
+                                  <div className="flex max-w-full items-center gap-2">
+                                    <UnstyledButton
+                                      className="min-w-0 truncate text-left font-medium hover:underline"
+                                      onClick={() =>
+                                        needsSetup && !lockedReason
+                                          ? openFinish(bot)
+                                          : setEditBot(bot)
+                                      }
+                                    >
+                                      @{handle}
+                                    </UnstyledButton>
+                                    <LabelTags labels={bot.labels} />
+                                  </div>
                                   {health.problem ? (
                                     <span className="text-xs text-amber-800 dark:text-amber-300">
                                       {health.label}

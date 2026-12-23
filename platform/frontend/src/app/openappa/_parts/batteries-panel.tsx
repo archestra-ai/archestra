@@ -26,7 +26,6 @@ import {
   RowClickShield,
 } from "@/components/agent-pages/row-click-shield";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
-import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
   CollectionFilters,
   FilterBar,
@@ -126,7 +125,6 @@ import {
   OpenAppaChatButton,
   useOpenAppaChatLaunch,
 } from "./openappa-chat-button";
-import { openAppaUrl } from "./overview-setup-cards";
 import { batteryStatusBadge } from "./policy-decorations";
 import { policyLineHref } from "./policy-line-href";
 
@@ -1028,11 +1026,6 @@ function BatteryDialog({
           credentials={credentials}
           personal={personalCredentials}
           fallbacks={fallbacks}
-          docsUrl={
-            (included ?? summary)?.source === "bundled"
-              ? openAppaUrl(`/battery-${row.name}#credentials`)
-              : null
-          }
           serverNames={servers.flatMap(({ catalogId }) =>
             catalogId ? [catalogName(catalogId)] : [],
           )}
@@ -1399,7 +1392,6 @@ function CredentialsSection({
   credentials,
   personal,
   fallbacks,
-  docsUrl,
   serverNames,
   notes,
   onChange,
@@ -1414,8 +1406,6 @@ function CredentialsSection({
   personal: string[];
   /** The shared variable that serves people without their own, by the variable of their own. */
   fallbacks: Record<string, string>;
-  /** The battery's page on the OpenAPPA site; none for a custom battery. */
-  docsUrl: string | null;
   /** The MCP servers the battery is attached to, where people connect their accounts. */
   serverNames: string[];
   notes: BatteryCredentialNote[];
@@ -1439,40 +1429,23 @@ function CredentialsSection({
   }, [listable, refetch]);
   const options = available.data ?? [];
   const standsIn = new Set(Object.values(fallbacks));
-  const eitherServes = standsIn.size > 0;
   const attachedTo =
     serverNames.length > 0
       ? `the ${serverNames.join(" or ")} MCP server`
       : "the MCP server this battery is attached to";
   const noteOf = (variable: string) =>
     notes.find((note) => note.variable === variable) ?? null;
-  const ownName =
-    personal
-      .filter((variable) => variable in fallbacks)
-      .map((variable) => noteOf(variable)?.label)
-      .at(0) ?? "key";
+  const personalOnly = personal.filter((variable) => !(variable in fallbacks));
   return (
     <DialogSection
       title="Credentials"
       description={
-        <>
-          {eitherServes && (
-            <span className="block">
-              <span>{`At least one is required. If a person has their own ${ownName}, the battery uses it. With only the shared key, the battery blocks more actions. `}</span>
-              {docsUrl && (
-                <ExternalDocsLink href={docsUrl} showIcon={false}>
-                  Learn more
-                </ExternalDocsLink>
-              )}
-            </span>
-          )}
-          {credentials.length > 0 && !bindable && (
-            <span className="block">
-              To change a key, you need permission to update guardrails and
-              credentials.
-            </span>
-          )}
-        </>
+        credentials.length > 0 && !bindable ? (
+          <span className="block">
+            To change a key, you need permission to update guardrails and
+            credentials.
+          </span>
+        ) : undefined
       }
       action={
         canSeeSettings && credentials.length > 0 ? (
@@ -1498,17 +1471,13 @@ function CredentialsSection({
           </InlineNotice>
         )}
       <div className="space-y-4">
-        {personal.map((variable) => (
+        {personalOnly.map((variable) => (
           <CredentialHeading
             key={variable}
             variable={variable}
             note={noteOf(variable)}
-            need={variable in fallbacks ? "own" : "required"}
-            supply={`Nothing to set here. Each person connects their account to ${attachedTo} in MCP Registry.${
-              variable in fallbacks
-                ? ""
-                : " Their calls are blocked until they do."
-            }`}
+            need="required"
+            supply={`Nothing to set here. Each person connects their account to ${attachedTo} in MCP Registry. Their calls are blocked until they do.`}
           />
         ))}
         {credentials.map((credential) => (
@@ -1532,12 +1501,15 @@ function CredentialsSection({
   );
 }
 
-/** Whether the battery needs a key or, where either of two serves, whose it is. */
+/** Whether the battery needs a key. */
 const NEEDS = {
   required: "Required",
   optional: "Optional",
-  own: "Each person's own",
-  shared: "One for everyone",
+};
+
+const CREDENTIAL_DESCRIPTION_OVERRIDES: Record<string, string> = {
+  APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY:
+    "Checks file permissions and workspace members across your Google Workspace.",
 };
 
 /** What a credential is, whether the battery needs it, and who supplies it. */
@@ -1550,8 +1522,8 @@ function CredentialHeading({
 }: {
   variable: string;
   note: BatteryCredentialNote | null;
-  need: keyof typeof NEEDS;
-  supply: string;
+  need: keyof typeof NEEDS | null;
+  supply: string | null;
   /** The control that sets it, when this dialog does. */
   controlId?: string;
 }) {
@@ -1560,6 +1532,8 @@ function CredentialHeading({
   ) : (
     <span className="break-all font-mono">{variable}</span>
   );
+  const description =
+    CREDENTIAL_DESCRIPTION_OVERRIDES[variable] ?? note?.description ?? null;
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-4">
@@ -1568,20 +1542,24 @@ function CredentialHeading({
         ) : (
           <span className="text-sm font-medium leading-none">{name}</span>
         )}
-        <Badge
-          variant={need === "required" ? "secondary" : "outline"}
-          className="font-normal"
+        {need && (
+          <Badge
+            variant={need === "required" ? "secondary" : "outline"}
+            className="font-normal"
+          >
+            <span>{NEEDS[need]}</span>
+          </Badge>
+        )}
+      </div>
+      {(description || supply) && (
+        <div
+          id={controlId && `${controlId}-about`}
+          className="space-y-1 text-xs text-muted-foreground"
         >
-          <span>{NEEDS[need]}</span>
-        </Badge>
-      </div>
-      <div
-        id={controlId && `${controlId}-about`}
-        className="space-y-1 text-xs text-muted-foreground"
-      >
-        {note?.description && <p>{note.description}</p>}
-        <p>{supply}</p>
-      </div>
+          {description && <p>{description}</p>}
+          {supply && <p>{supply}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -1624,17 +1602,20 @@ function CredentialRow({
       ? credential.key
       : null;
   const id = `${batteryName}-${credential.variable}`;
+  const hasDescription = Boolean(
+    CREDENTIAL_DESCRIPTION_OVERRIDES[credential.variable] ?? note?.description,
+  );
   return (
     <div className="space-y-2">
       <CredentialHeading
         variable={credential.variable}
         note={note}
-        need={
-          standsIn ? "shared" : credential.optional ? "optional" : "required"
-        }
+        need={standsIn ? null : credential.optional ? "optional" : "required"}
         supply={
           standsIn
-            ? "Choose a saved credential."
+            ? hasDescription
+              ? null
+              : "Choose a saved credential."
             : "One key for everyone. Choose a saved credential."
         }
         controlId={id}

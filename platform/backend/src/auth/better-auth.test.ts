@@ -5,7 +5,10 @@ import {
   OWNER_ROLE_NAME,
   type Permissions,
 } from "@archestra/shared";
-import { allAvailableActions } from "@archestra/shared/access-control";
+import {
+  allAvailableActions,
+  withDerivedPermissions,
+} from "@archestra/shared/access-control";
 import type { HookEndpointContext } from "@better-auth/core";
 import { APIError } from "better-auth";
 import { makeSignature } from "better-auth/crypto";
@@ -134,26 +137,79 @@ function createMockContext(overrides: {
   } as HookEndpointContext;
 }
 
-/** Calls a better-auth endpoint over HTTP as the holder of `session`. */
-async function postAsSession(params: {
+/**
+ * Calls a better-auth endpoint over HTTP as the holder of `session`: a POST
+ * with `body`, or a GET without one.
+ */
+async function requestAsSession(params: {
   path: string;
   session: { token: string };
-  body: Record<string, unknown>;
+  body?: Record<string, unknown>;
 }) {
   const secret = process.env.ARCHESTRA_AUTH_SECRET as string;
   const signature = await makeSignature(params.session.token, secret);
   return auth.handler(
     new Request(`http://localhost:3000/api/auth${params.path}`, {
-      method: "POST",
+      method: params.body ? "POST" : "GET",
       headers: {
         "content-type": "application/json",
         origin: "http://localhost:3000",
         cookie: `archestra.session_token=${encodeURIComponent(`${params.session.token}.${signature}`)}`,
       },
-      body: JSON.stringify(params.body),
+      body: params.body && JSON.stringify(params.body),
     }),
   );
 }
+
+describe("organization invitations", () => {
+  test("a role inherited from a team allows listing invitations", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+    makeCustomRole,
+    makeInvitation,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "member" });
+    const role = await makeCustomRole(org.id, {
+      permission: withDerivedPermissions({ member: ["read", "create"] }),
+    });
+    const team = await TeamModel.create({
+      name: "User administrators",
+      organizationId: org.id,
+      createdBy: user.id,
+      roles: [role.role],
+    });
+    const session = await makeSession(user.id, {
+      activeOrganizationId: org.id,
+    });
+    const invitation = await makeInvitation(org.id, (await makeUser()).id);
+
+    const list = await requestAsSession({
+      path: `/organization/list-invitations?organizationId=${org.id}`,
+      session,
+    });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject([{ id: invitation.id }]);
+    const details = await requestAsSession({
+      path: "/organization/get-full-organization",
+      session,
+    });
+    expect(details.status).toBe(200);
+    expect(await details.json()).toMatchObject({
+      invitations: [{ id: invitation.id }],
+    });
+
+    await TeamModel.update(team.id, { roles: [] });
+    const afterRemoval = await requestAsSession({
+      path: "/organization/list-invitations",
+      session,
+    });
+    expect(afterRemoval.status).toBe(403);
+  });
+});
 
 describe("handleBeforeHook", () => {
   // Reset mock to default before each test for proper isolation
@@ -1485,7 +1541,7 @@ describe("handleAfterHook", () => {
       await openappaBatteriesService.recompile(organizationId);
       expect(await storedHostMembers(organizationId)).toEqual({});
 
-      const removed = await postAsSession({
+      const removed = await requestAsSession({
         path: "/organization/remove-member",
         session: await makeSession(admin.id, {
           activeOrganizationId: organizationId,
@@ -1500,7 +1556,7 @@ describe("handleAfterHook", () => {
       const invitation = await makeInvitation(organizationId, admin.id, {
         email: ana.email,
       });
-      const accepted = await postAsSession({
+      const accepted = await requestAsSession({
         path: "/organization/accept-invitation",
         session: await makeSession(ana.id),
         body: { invitationId: invitation.id },
@@ -1682,7 +1738,7 @@ describe("handleAfterHook", () => {
       await syncSystemRoleWithOrgPermissions(admin.id, organizationId);
       await openappaBatteriesService.recompile(organizationId);
 
-      const updated = await postAsSession({
+      const updated = await requestAsSession({
         path: "/admin/update-user",
         session: await makeSession(admin.id, {
           activeOrganizationId: organizationId,
@@ -1757,7 +1813,7 @@ describe("handleAfterHook", () => {
       await makeMember(bob.id, organizationId);
       await openappaBatteriesService.recompile(organizationId);
 
-      const deleted = await postAsSession({
+      const deleted = await requestAsSession({
         path: "/delete-user",
         session: await makeSession(ana.id),
         body: {},
@@ -3384,7 +3440,7 @@ describe("SSO provider registration", () => {
       activeOrganizationId: organization.id,
     });
 
-    const response = await postAsSession({
+    const response = await requestAsSession({
       path: "/sso/register",
       session,
       body: {

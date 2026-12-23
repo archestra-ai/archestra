@@ -280,19 +280,20 @@ pub(crate) fn rename(temporary: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Puts a temporary file in the place of the file at `path`, in one step
-/// that needs that file to be there. `false`: there is no file (it was
+/// that needs that file to be there. `false`: the file is gone (it was
 /// deleted, even a moment ago), none is made, and the temporary file is
-/// still there. [`rename`] makes the file again in that case, and no check
-/// before it can help: the file can be deleted after the check. A delete
-/// that meets the exchange itself can fail on macOS ("no such file"), and
-/// the file stays then; one that succeeded there is never undone.
+/// still there; the caller reads `path` again. [`rename`] makes the file
+/// again in that case, and no check before it can help: the file can be
+/// deleted after the check. A delete that meets the exchange itself can
+/// fail on macOS ("no such file"), and the file stays then; one that
+/// succeeded there is never undone.
 ///
 /// An error does not say that `path` still has its file: on Windows it can
 /// be under another name, which the error gives then ([`put_back`]).
 pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<bool> {
     match exchange(temporary, path)? {
         Exchange::Done => return Ok(true),
-        Exchange::NoFile => return Ok(false),
+        Exchange::Gone => return Ok(false),
         // Some file systems (a network folder) cannot do it: a check and a
         // rename are the best there is.
         Exchange::Unable(error) => {
@@ -309,8 +310,9 @@ pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<
 #[derive(Debug)]
 enum Exchange {
     Done,
-    /// There was no file to replace, and nothing changed.
-    NoFile,
+    /// The file to replace is gone, and what is at `path` now, nothing or a
+    /// new file, was left alone.
+    Gone,
     /// It cannot be done here, and nothing changed.
     Unable(io::Error),
 }
@@ -319,7 +321,7 @@ impl Exchange {
     /// After a failure that changed nothing.
     fn not_done(error: io::Error) -> Self {
         if error.kind() == io::ErrorKind::NotFound {
-            Self::NoFile
+            Self::Gone
         } else {
             Self::Unable(error)
         }
@@ -376,7 +378,7 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
         )
     };
     if replaced != FALSE {
-        let _ = fs::remove_file(&aside);
+        remove_aside(&aside);
         return Ok(Exchange::Done);
     }
     let error = io::Error::last_os_error();
@@ -387,32 +389,85 @@ fn exchange(temporary: &Path, path: &Path) -> io::Result<Exchange> {
     Ok(Exchange::not_done(error))
 }
 
+/// How often, and how long apart, a file that another program holds for a
+/// moment (a scanner) is tried again.
+#[cfg(any(windows, test))]
+const HELD_TRIES: usize = 5;
+#[cfg(any(windows, test))]
+const HELD_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// After a replace that moved the file of `path` to `aside` and then failed
 /// (`cause`): `path` is empty, and nobody deleted its file. Puts the file
 /// back, or puts `temporary` there when `aside` cannot be moved (a scanner
-/// holds it). When neither works for a moment, the error names `aside`,
-/// which keeps the file. It is never [`Exchange::NoFile`].
+/// holds it). A file that another program made at `path` meanwhile stays,
+/// and only that is [`Exchange::Gone`]. When nothing works for a moment,
+/// the error names `aside`, which keeps the file.
 #[cfg(any(windows, test))]
 fn put_back(temporary: &Path, path: &Path, aside: &Path, cause: io::Error) -> io::Result<Exchange> {
-    const TRIES: usize = 5;
-    const PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+    let is_taken = |error: &io::Error| error.kind() == io::ErrorKind::AlreadyExists;
     let mut tries = 0;
-    loop {
-        let Err(error) = rename(aside, path) else {
-            return Ok(Exchange::Unable(cause));
+    let end = loop {
+        let held = match rename_to_empty(aside, path) {
+            Ok(()) => return Ok(Exchange::Unable(cause)),
+            Err(error) if is_taken(&error) => break Exchange::Gone,
+            Err(error) => error,
         };
-        if rename(temporary, path).is_ok() {
-            let _ = fs::remove_file(aside);
-            return Ok(Exchange::Done);
+        match rename_to_empty(temporary, path) {
+            Ok(()) => break Exchange::Done,
+            Err(error) if is_taken(&error) => break Exchange::Gone,
+            Err(_) => {}
         }
         tries += 1;
-        if tries == TRIES {
+        if tries == HELD_TRIES {
             return Err(io::Error::other(format!(
-                "the file is now at {} and could not be put back: {error}",
+                "the file is now at {} and could not be put back: {held}",
                 aside.display()
             )));
         }
-        std::thread::sleep(PAUSE);
+        std::thread::sleep(HELD_PAUSE);
+    };
+    remove_aside(aside);
+    Ok(end)
+}
+
+/// [`rename`] that fails with `AlreadyExists` when there is a file at `to`.
+#[cfg(windows)]
+fn rename_to_empty(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::FALSE;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    use crate::bridge::win32::wide;
+
+    // SAFETY: both names are NUL-terminated and live for the call. With no
+    // flag it does not replace a file.
+    if unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), 0) } == FALSE {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The same for the tests of [`put_back`] on the other systems.
+#[cfg(all(unix, test))]
+fn rename_to_empty(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+/// Removes the old copy that a replace left at `aside`. It can hold secrets
+/// and no cleanup looks for it, so one that stays is logged.
+#[cfg(any(windows, test))]
+fn remove_aside(aside: &Path) {
+    let mut tries = 0;
+    while let Err(error) = fs::remove_file(aside) {
+        if error.kind() == io::ErrorKind::NotFound {
+            return;
+        }
+        tries += 1;
+        if tries == HELD_TRIES {
+            tracing::warn!(%error, file = %aside.display(), "an old copy of the file stays");
+            return;
+        }
+        std::thread::sleep(HELD_PAUSE);
     }
 }
 
@@ -540,9 +595,13 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).expect("read"), "new");
         assert_eq!(names(), std::slice::from_ref(&path));
 
-        // The system did it in one step, not with the check and the rename.
+        // The system does it in one step, not with the check and the rename.
+        // The temporary folder of a Unix may be on a file system that cannot.
         let temporary = write_temporary(&path, b"newer", 0o600).expect("temp");
         let end = exchange(&temporary, &path);
+        if cfg!(unix) && matches!(end, Ok(Exchange::Unable(_))) {
+            return;
+        }
         assert!(matches!(end, Ok(Exchange::Done)), "{end:?}");
         assert_eq!(fs::read_to_string(&path).expect("read"), "newer");
         assert_eq!(names(), std::slice::from_ref(&path));
@@ -574,13 +633,19 @@ mod tests {
         assert!(matches!(end, Ok(Exchange::Done)), "{end:?}");
         assert_eq!(text(&path), "new");
 
-        // Nothing can take the place (a folder with a file in it is there):
-        // an error that says where the file is, and the file stays there.
-        fs::remove_file(&path).expect("remove");
-        fs::create_dir(&path).expect("folder");
-        fs::write(path.join("b"), "").expect("write");
+        // An editor saved the file meanwhile: it stays, and is read again.
+        fs::write(&path, "saved").expect("write");
         fs::write(&aside, "old").expect("write");
         fs::write(&temporary, "new").expect("write");
+        let end = put_back(&temporary, &path, &aside, cause());
+        assert!(matches!(end, Ok(Exchange::Gone)), "{end:?}");
+        assert_eq!(text(&path), "saved");
+        assert!(!aside.exists());
+
+        // Neither can take the place (its folder is not there): an error
+        // that says where the file is, and the file stays there.
+        fs::write(&aside, "old").expect("write");
+        let path = dir.path().join("gone").join("a.json");
         let error = put_back(&temporary, &path, &aside, cause()).expect_err("no place");
         assert!(
             error.to_string().contains(&aside.display().to_string()),

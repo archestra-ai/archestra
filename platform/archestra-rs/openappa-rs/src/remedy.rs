@@ -652,6 +652,27 @@ pub(crate) fn with_presentation_offers(
     Ok(response)
 }
 
+/// What a remedy's outcome offers the call next: after a refusal, and after an authority gave no
+/// answer while a person can still decide.
+pub(crate) fn next_offers(outcome: &RemedyOutcome) -> Option<RemedyPresentation> {
+    match outcome {
+        RemedyOutcome::Declined { presentation } => Some(presentation.clone()),
+        RemedyOutcome::NoAnswer {
+            feedback,
+            offers,
+            review,
+            ..
+        } if !offers.is_empty() => Some(RemedyPresentation {
+            feedback: feedback.clone(),
+            outcomes: None,
+            offers: offers.clone(),
+            review: review.clone(),
+            display: Vec::new(),
+        }),
+        _ => None,
+    }
+}
+
 /// Records on a remedy's answer what the call is offered next: the offers, the reviews that a
 /// person can be asked, and the call itself. The next remedy finds its review here, as the first
 /// one finds it on the block of the call.
@@ -803,7 +824,7 @@ fn render_human_denial(presentation: &RemedyPresentation, act: &RemedyAct) -> Op
             |tool| format!("this call to {tool}"),
         );
     // The runtime records the denial on the call: proposed again in this
-    // session, the call gets no plan naming the reviewer.
+    // session, the call gets no plan that asks anyone, a script included.
     let mut text = format!(
         "[appa] Denied: the human reviewer refused {target}. It did not run and will not run. \
          Do not retry it or re-submit it with changed arguments or encoding to get another \
@@ -1721,6 +1742,8 @@ mod remedy_tests {
             RemedyOutcome::NoAnswer {
                 feedback: feedback.to_owned(),
                 retry: None,
+                offers: Vec::new(),
+                review: Vec::new(),
             },
             &owner(None),
             None,
@@ -1896,16 +1919,17 @@ mod stored_approved_output_tests {
 
 #[cfg(test)]
 mod review_tests {
-    use super::{review_in, with_next_offers};
+    use super::{next_offers, review_in, with_next_offers};
     use crate::operations::presentation_in;
-    use appa_runtime::api::{OfferedRemedy, RemedyPresentation};
+    use appa_runtime::api::{OfferedRemedy, RemedyOutcome, RemedyPresentation};
     use appa_runtime_api::Review;
     use serde_json::json;
 
-    /// A script refused the first offer, and the policy offers a person next. The remedy that
-    /// asks that person finds the review, and the call it is about, on the refused one's answer.
+    /// A script refused the first offer, or gave no answer, and the policy offers a person next.
+    /// The remedy that asks that person finds the review, and the call it is about, on the
+    /// script's outcome.
     #[test]
-    fn a_review_offered_after_a_refusal_names_the_blocked_call() {
+    fn a_review_offered_after_a_script_names_the_blocked_call() {
         let call = json!({ "tool": "mcp/desk/refund", "spelling": "desk__refund",
             "dispatch": "run_tool", "arguments": { "amount": 500 } });
         let block = (
@@ -1913,36 +1937,49 @@ mod review_tests {
             json!({ "offers": [{ "offer_id": "script" }] }),
         );
         let blocked = presentation_in([block.clone()], "script").unwrap();
-        let presentation = RemedyPresentation {
-            feedback: String::new(),
-            outcomes: None,
-            offers: vec![OfferedRemedy {
-                id: "person".to_owned(),
-                input_sanitizer: None,
-                returns: None,
-            }],
-            review: vec![Review {
-                offer: "person".to_owned(),
-                text: "approve?".to_owned(),
-                authority: Some("human-approval".to_owned()),
-                hint: Some("Check the order.".to_owned()),
-                scope: Some(Vec::new()),
-            }],
-            display: Vec::new(),
+        let offers = vec![OfferedRemedy {
+            id: "person".to_owned(),
+            input_sanitizer: None,
+            returns: None,
+        }];
+        let review = vec![Review {
+            offer: "person".to_owned(),
+            text: "approve?".to_owned(),
+            authority: Some("human-approval".to_owned()),
+            hint: Some("Check the order.".to_owned()),
+            scope: Some(Vec::new()),
+        }];
+        let refused = RemedyOutcome::Declined {
+            presentation: RemedyPresentation {
+                feedback: String::new(),
+                outcomes: None,
+                offers: offers.clone(),
+                review: review.clone(),
+                display: Vec::new(),
+            },
         };
-        let refused = (
-            json!({ "event": "remedy", "arguments": { "offer_id": "script" } }),
-            with_next_offers(json!({}), &presentation, &blocked).unwrap(),
-        );
+        let unanswered = RemedyOutcome::NoAnswer {
+            feedback: String::new(),
+            retry: None,
+            offers,
+            review,
+        };
+        for outcome in [refused, unanswered] {
+            let next = next_offers(&outcome).expect("the person is offered");
+            let answered = (
+                json!({ "event": "remedy", "arguments": { "offer_id": "script" } }),
+                with_next_offers(json!({}), &next, &blocked).unwrap(),
+            );
 
-        let review = review_in([refused.clone(), block.clone()], "person", "s").unwrap();
-        assert_eq!(review.tool.as_deref(), Some("mcp/desk/refund"));
-        assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
-        assert_eq!(review.hint.as_deref(), Some("Check the order."));
-        assert_eq!(review.scope.as_deref(), Some("[]"));
-        // The retry after the approval still uses the client's own names for the call.
-        let next = presentation_in([refused, block], "person").unwrap();
-        assert_eq!(next.context(), call);
+            let review = review_in([answered.clone(), block.clone()], "person", "s").unwrap();
+            assert_eq!(review.tool.as_deref(), Some("mcp/desk/refund"));
+            assert_eq!(review.arguments.as_deref(), Some(r#"{"amount":500}"#));
+            assert_eq!(review.hint.as_deref(), Some("Check the order."));
+            assert_eq!(review.scope.as_deref(), Some("[]"));
+            // The retry after the approval still uses the client's own names for the call.
+            let next = presentation_in([answered, block.clone()], "person").unwrap();
+            assert_eq!(next.context(), call);
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ use crate::eligibility::TeamFloor;
 use crate::fit::{Edit, LineRange, Spent};
 use crate::later_edit::{self, BlameCheck, CommitId, RangeBlame};
 use crate::partition::InsightId;
+use crate::policy::{PolicyDraft, PolicyRefusal, Replay};
 use crate::sink::{
     self, Base, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, Grounding,
     GroundingKind, HandoffBrief, IntentKey, LedgerTarget, OwnerId, ProposalDraft, Removal,
@@ -259,6 +260,9 @@ pub struct Facts {
     pub git: Vec<GitRun>,
     pub pending_handoff: Option<bool>,
     pub proposed_before: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub replay: Option<Replay>,
 }
 
 /// A tracked file read as a base: its text, why it cannot be one, or neither when it could not
@@ -314,6 +318,8 @@ pub enum Need {
         audience: Audience,
         fingerprint: sink::Fingerprint,
     },
+    /// `replay`: how the draft's traces go on the policy as it is and with the draft's rules.
+    Replay(PolicyDraft),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -693,6 +699,14 @@ impl Tools<'_> {
         .map_err(|rejected| Refusal::of(&rejected))?;
         self.check_later_edits(&routed, &context)?;
         self.check_repeats(&routed)?;
+        // Last: a replay takes seconds, and may ask a model.
+        if let Some(policy) = args.handoff.as_ref().and_then(|h| h.policy.as_ref()) {
+            let refusal = |e: PolicyRefusal| refused(e.code(), &e.to_string());
+            policy.check().map_err(refusal)?;
+            let facts = &self.request.facts;
+            let replay = (facts.replay.as_ref()).ok_or_else(|| Need::Replay(policy.clone()))?;
+            replay.judge().map_err(refusal)?;
+        }
 
         let destinations = std::iter::once(&routed.destination)
             .chain(routed.additional_files.iter().map(|f| &f.destination));

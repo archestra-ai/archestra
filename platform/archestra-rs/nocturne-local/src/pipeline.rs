@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use nocturne_core::corpus::{Day, PieceKey, Window};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::{EvidenceFile, InsightQuote, base_session};
-use nocturne_core::guidance::{Guidance, GuidanceRequest, guidance};
+use nocturne_core::guidance::{Guidance, GuidanceRequest, guidance, load_insights};
 use nocturne_core::host_tools::{Receipt, ToolScope};
 use nocturne_core::outcome::{self, CuratedScope, Decision, decisions, run_proposals};
 use nocturne_core::partition::InsightId;
@@ -42,6 +42,7 @@ use crate::local::{
     InputError, OWNER, PersonalSetup, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, bind_pieces,
     detect_repos, personal_setup, read_sessions_where, repo_skill_names, today,
 };
+use crate::policy::LocalPolicy;
 use crate::score::score_proposals;
 use crate::store::types::{LandedApply, NoChange};
 use crate::store::{Store, StoreError, new_id};
@@ -197,6 +198,7 @@ pub struct Counts {
     pub insights: usize,
     pub insights_problem: usize,
     pub insights_chore: usize,
+    pub insights_load: usize,
     pub scopes: usize,
     pub scope_failures: usize,
     pub resolve_abstained: usize,
@@ -600,7 +602,7 @@ async fn run_stages<L: Llm>(
     .await?;
     counts.entries = base.entries.len();
     if let Some(w) = &mut writer {
-        w.insights(&base, &grouped)?;
+        w.insights(&base.refs, &grouped)?;
     }
 
     let since = now.minus(config.sessions.window_days);
@@ -642,7 +644,7 @@ async fn run_stages<L: Llm>(
         landed = store.landed()?;
     }
     corpus.extend(failed);
-    let facts = RunFacts {
+    let mut facts = RunFacts {
         evidence: base.evidence,
         refs: base.refs,
         entries: base.entries,
@@ -662,6 +664,19 @@ async fn run_stages<L: Llm>(
             (repo.clone(), found)
         })
         .collect();
+    let known = match &store {
+        Some(store) => (store.grouper_history()?.stored.into_iter())
+            .map(|i| i.id)
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    let loads: Vec<_> = (guidance.iter())
+        .flat_map(|(repo, g)| load_insights(repo, &g.idle, &facts.entries, &known))
+        .collect();
+    if let Some(w) = &writer {
+        w.insights(&facts.refs, &loads)?;
+    }
+    facts.insights.extend(loads);
     let request = PlanRequest {
         org: OrgId("local".into()),
         run_day: now,
@@ -681,6 +696,7 @@ async fn run_stages<L: Llm>(
         match i.kind {
             InsightKind::Problem => counts.insights_problem += 1,
             InsightKind::Chore => counts.insights_chore += 1,
+            InsightKind::Load => counts.insights_load += 1,
         }
     }
     config.artifacts.write("insights.json", &insights);
@@ -705,6 +721,7 @@ async fn run_stages<L: Llm>(
         since,
         snapshots: &snapshots,
         guidance: &guidance,
+        policy: LocalPolicy::find(&config.home).map(Arc::new),
         personal: &personal,
         floor,
         writer: writer.as_ref(),
@@ -815,6 +832,7 @@ struct Curation<'a, L> {
     since: Day,
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
     guidance: &'a BTreeMap<CanonicalRepo, Guidance>,
+    policy: Option<Arc<LocalPolicy>>,
     personal: &'a PersonalSetup,
     floor: TeamFloor,
     writer: Option<&'a Writer>,
@@ -1296,6 +1314,9 @@ impl<L: Llm> Curation<'_, L> {
             context.rule_loads = Some(guidance.rules.clone());
             files.push(guidance.file.clone());
         }
+        // The policy is the team's: a person's own scope cannot propose rules for it.
+        let policy = repo.and(self.policy.as_ref());
+        files.extend(policy.iter().flat_map(|p| p.files()));
         let owners: Vec<OwnerId> = owners.into_iter().map(OwnerId).collect();
         if !owners.is_empty() {
             context.frozen = personal.frozen.clone();
@@ -1330,6 +1351,7 @@ impl<L: Llm> Curation<'_, L> {
             self.floor,
             snapshot.clone(),
             trajectory.map(|t| Arc::clone(t.writer.store())),
+            policy.cloned(),
             earlier.iter().map(|o| o.receipts.clone()).collect(),
         )));
         let dir = format!("curator/{}", slug(&scope_name(repo)));
@@ -1405,9 +1427,6 @@ impl<L: Llm> Curation<'_, L> {
         let server = AbortOnDrop(tokio::spawn(Arc::clone(&relay).serve(listener)));
 
         let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
-        let costliest = repo
-            .and_then(|r| self.guidance.get(r))
-            .map_or("", |g| g.costliest.as_str());
         let (org_instructions, personal_instructions) = config.steering.for_scope(repo);
         let into_object = |v: serde_json::Value| match v {
             serde_json::Value::Object(o) => o,
@@ -1430,7 +1449,7 @@ impl<L: Llm> Curation<'_, L> {
             repo_skill_names,
             org_instructions,
             personal_instructions,
-            system_prompt: curator_agent_system_prompt(scope) + costliest,
+            system_prompt: curator_agent_system_prompt(scope),
             model: config.models.curator.clone(),
             max_turns: config.curator_max_turns,
             timeout_secs: config.curator_timeout_secs,

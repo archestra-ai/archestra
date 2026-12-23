@@ -164,11 +164,6 @@
       "notNull": true
     },
     {
-      "name": "kind",
-      "type": "text",
-      "notNull": true
-    },
-    {
       "name": "description",
       "type": "text",
       "notNull": true
@@ -200,6 +195,11 @@
     },
     {
       "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "kind",
       "type": "text",
       "notNull": true
     }

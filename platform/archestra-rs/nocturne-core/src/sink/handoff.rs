@@ -164,6 +164,11 @@ pub fn submit_handoff(
         }
         (HandoffOwner::CodingAgent | HandoffOwner::Human, Home::Repo(_) | Home::Person(_)) => {}
     }
+    if brief.policy.is_some()
+        && !matches!((brief.owner, &home), (HandoffOwner::Human, Home::Repo(_)))
+    {
+        return Err(Rejected::PolicyNeedsTeam);
+    }
     verify_handoff_grounding(draft, brief.owner, &fresh, ctx)?;
     let home_key = home.key();
     // A person's handoff made before handoffs had an issue key was fingerprinted on the
@@ -314,13 +319,15 @@ fn owner_name(owner: HandoffOwner) -> &'static str {
 /// same handoff.
 fn normalized_brief(brief: &HandoffBrief) -> String {
     let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    String::from_utf8_lossy(&preimage(&[
-        &norm(&brief.title),
-        &norm(&brief.problem),
-        &norm(&brief.recommended_action),
-        &norm(&brief.done_condition),
-    ]))
-    .into_owned()
+    let mut parts = vec![
+        norm(&brief.title),
+        norm(&brief.problem),
+        norm(&brief.recommended_action),
+        norm(&brief.done_condition),
+    ];
+    parts.extend(brief.policy.iter().map(|p| norm(&p.rules)));
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    String::from_utf8_lossy(&preimage(&parts)).into_owned()
 }
 
 /// The brief as a handoff dismissed before briefs had a done condition was fingerprinted.

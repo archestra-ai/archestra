@@ -1119,7 +1119,18 @@ impl Tool for SubmitProposalTool {
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
                             "problem": {"type": "string", "description": "The observed symptoms and their impact."},
                             "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
-                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."}
+                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."},
+                            "policy": {
+                                "type": ["object", "null"],
+                                "description": "Only for a repo_handoff of owner human that answers a Risk insight, when /evidence/policy is there: rules to add to the APPA policy. The host replays both traces on the policy as it is and with the rules, and rejects the handoff unless the rules stop the risk, which the policy lets through now, and nothing of `allowed`.",
+                                "properties": {
+                                    "rules": {"type": "string", "description": "TOML: [[policy.tool]] tables only."},
+                                    "risk": {"type": "string", "description": "An .appa trace of the risky calls; the last one expects `authority hitl` or `deny`, the ones before it `allow`."},
+                                    "allowed": {"type": "string", "description": "An .appa trace of the closest ordinary work, every call expecting `allow`."}
+                                },
+                                "required": ["rules", "risk", "allowed"],
+                                "additionalProperties": false
+                            }
                         },
                         "required": ["title", "owner", "problem", "recommended_action", "done_condition"],
                         "additionalProperties": false

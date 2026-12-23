@@ -156,6 +156,15 @@ fn markdown(run: &RunResult, top: usize) -> String {
                 h.recommended_action.trim(),
                 h.done_condition.trim()
             );
+            if let Some(p) = &h.policy {
+                let _ = writeln!(
+                    md,
+                    "```toml\n{}\n```\n\nStopped now:\n\n```\n{}\n```\n\nStill allowed:\n\n```\n{}\n```\n",
+                    p.rules.trim(),
+                    p.risk.trim(),
+                    p.allowed.trim()
+                );
+            }
             continue;
         }
         push_diff(&mut md, &r.destination.to_string(), &r.edits);
@@ -187,6 +196,7 @@ fn push_insight(md: &mut String, i: &InsightSummary) {
     let kind = match i.kind {
         InsightKind::Problem => "problem",
         InsightKind::Chore => "chore",
+        InsightKind::Load => "load",
     };
     let _ = writeln!(
         md,

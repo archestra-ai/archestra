@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use nocturne_core::corpus::{Day, PieceKey, Window};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::{EvidenceFile, InsightQuote, base_session};
-use nocturne_core::guidance::{Guidance, GuidanceRequest, guidance, load_insights};
+use nocturne_core::guidance::{Guidance, GuidanceRequest, LoadRequest, guidance, load_insights};
 use nocturne_core::host_tools::{Receipt, ToolScope};
 use nocturne_core::outcome::{self, CuratedScope, Decision, decisions, run_proposals};
 use nocturne_core::partition::InsightId;
@@ -664,14 +664,23 @@ async fn run_stages<L: Llm>(
             (repo.clone(), found)
         })
         .collect();
-    let known = match &store {
+    let known: BTreeSet<InsightId> = match &store {
         Some(store) => (store.grouper_history()?.stored.into_iter())
             .map(|i| i.id)
             .collect(),
         None => BTreeSet::new(),
     };
     let loads: Vec<_> = (guidance.iter())
-        .flat_map(|(repo, g)| load_insights(repo, &g.idle, &facts.entries, &known))
+        .flat_map(|(repo, g)| {
+            let request = LoadRequest {
+                org: OrgId("local".into()),
+                repo: repo.clone(),
+                idle: g.idle.clone(),
+                entries: facts.entries.clone(),
+                known: known.clone(),
+            };
+            load_insights(&request, floor)
+        })
         .collect();
     if let Some(w) = &writer {
         w.insights(&facts.refs, &loads)?;

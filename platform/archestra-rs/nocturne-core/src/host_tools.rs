@@ -685,7 +685,7 @@ impl Tools<'_> {
 
         let before = self.ledger();
         let mut after = before.clone();
-        let routed = match &primary {
+        let mut routed = match &primary {
             Found::File(resolved) => sink::submit(
                 &draft,
                 resolved,
@@ -705,7 +705,10 @@ impl Tools<'_> {
             policy.check().map_err(refusal)?;
             let facts = &self.request.facts;
             let replay = (facts.replay.as_ref()).ok_or_else(|| Need::Replay(policy.clone()))?;
-            replay.judge().map_err(refusal)?;
+            let repository = replay.judge().map_err(refusal)?.map(str::to_owned);
+            if let Some(kept) = routed.handoff.as_mut().and_then(|h| h.policy.as_mut()) {
+                kept.repository = repository;
+            }
         }
 
         let destinations = std::iter::once(&routed.destination)

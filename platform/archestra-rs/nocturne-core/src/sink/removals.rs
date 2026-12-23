@@ -31,7 +31,9 @@ pub enum RemovalReason {
     /// The passage is about `names`, a path or a command the repository no longer has.
     Dead { names: String },
     /// `file` says it, in the words of `quote`, once the change is applied: a duplicate, or
-    /// text the change moves there.
+    /// text the change moves there. In the passage's own file `quote` stood before the change
+    /// too: a tighter wording drops facts nobody can check. Only a code sample may go for a
+    /// rule written for it.
     Stated { file: String, quote: String },
 }
 
@@ -119,11 +121,11 @@ pub(super) fn freed(
                 }
                 held
             }
-            RemovalReason::Stated { file, quote } => {
+            RemovalReason::Stated { file: at, quote } => {
                 let path = ctx
                     .checkout
                     .as_ref()
-                    .zip(RepoPath::parse(file))
+                    .zip(RepoPath::parse(at))
                     .map(|(c, path)| physical(c, path));
                 let states = path.as_ref().is_some_and(|path| {
                     let kept = || {
@@ -137,6 +139,13 @@ pub(super) fn freed(
                 });
                 if quote.trim().is_empty() || !states {
                     return Err(refused("that file does not have the quote, verbatim"));
+                }
+                let own = matches!(&file.destination, Destination::Repo { path: p, .. } if path.as_ref() == Some(p));
+                let before = file.base.text().replacen(text, "", 1);
+                if own && !is_code_sample(text) && !before.contains(quote.as_str()) {
+                    return Err(refused(
+                        "a shorter wording in the same file loses what it leaves out: move the passage to another file, or quote what the file already said elsewhere",
+                    ));
                 }
                 if !quoted.insert((path, quote.as_str())) {
                     return Err(refused("another removal already rests on this quote"));
@@ -168,6 +177,41 @@ pub(super) fn freed(
         freed += f64::from(earned.min(shrinks)) * ctx.weight.price(load);
     }
     Ok(freed)
+}
+
+/// The first file that gets smaller by more than the passages `removals` names in it.
+pub(super) fn unexplained(
+    draft: &ProposalDraft,
+    fresh: &Resolved,
+    others: &[(Resolved, &[Edit])],
+    after: &After,
+) -> Option<Rejected> {
+    (std::iter::once(fresh).chain(others.iter().map(|(other, _)| other))).find_map(|file| {
+        let Destination::Repo { path, .. } = &file.destination else {
+            return None;
+        };
+        let base = file.base.text();
+        let lost = estimate_tokens(base).saturating_sub(estimate_tokens(after.get(path)?));
+        let named: u32 = (draft.removals.iter())
+            .filter(|r| base.contains(r.text.as_str()))
+            // Each count rounds up by itself.
+            .map(|r| estimate_tokens(&r.text) + 1)
+            .sum();
+        (lost > named).then(|| Rejected::UnnamedRemoval {
+            file: file.destination.to_string(),
+            lost,
+            named,
+        })
+    })
+}
+
+/// Fenced code and nothing else.
+fn is_code_sample(text: &str) -> bool {
+    let text = text.trim();
+    let inside = text
+        .strip_prefix("```")
+        .and_then(|rest| rest.strip_suffix("```"));
+    inside.is_some_and(|code| code.contains('\n') && !code.contains("```"))
 }
 
 /// Whether the repository positively lacks what `value` names. A path may be written from any

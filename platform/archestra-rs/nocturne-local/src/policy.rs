@@ -76,6 +76,7 @@ impl LocalPolicy {
                     risk: c,
                     allowed: d,
                 },
+                repository: None,
             }
         }))
     }

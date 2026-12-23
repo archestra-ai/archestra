@@ -4,7 +4,6 @@ import type * as Wire from "@archestra/nocturne-rs/wire";
 import config from "@/config";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
-import type { CanonicalRepo } from "@/models/nocturne-canonical-repo";
 import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneTrajectoryModel from "@/models/nocturne-trajectory";
 import type {
@@ -22,27 +21,26 @@ import {
   runCuratorAgent,
 } from "../../../nocturne-curator-agent";
 import { NocturneModelFailed } from "../../../nocturne-llm";
-import { materializeRepoCheckout } from "../../../nocturne-repo-checkout";
 import {
   NocturneRunError,
   writeQueue,
   errorCode,
   errorName,
 } from "../../../nocturne-run-support";
-import { getNocturneRepoAccess } from "../../../nocturne-settings";
 import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
-import { publishScope } from "../publish";
+import { publishInsights, publishScope } from "../publish";
 import { proposalScorer } from "../score";
-import { type ScopeCheckout, shallowCommits, trackedFiles } from "./checkout";
+import { type ScopeCheckout, withScopeCheckout } from "./checkout";
 import { runFacts, windowStart, writeEvidence } from "./evidence";
 import { revalidateScopes } from "./feedback";
 import { historyFiles, pinHistory } from "./history";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { pinPending } from "./pending";
 import { planScopes } from "./plan";
+import { policyFiles } from "./policy";
 import {
   type CuratorProgress,
   curatorDependencies,
@@ -70,7 +68,9 @@ export async function curate(params: {
   const { run, state } = params;
   const checkpoint = () => run.checkpoint(state);
   if (!state.curator) {
-    state.curator = await planScopes({ run, state });
+    state.curator = await planScopes({ run, state, signal: params.signal });
+    // The plan may have added insights of its own to those people see.
+    await publishInsights({ run, state });
     await checkpoint();
   } else if (await revalidateScopes(run, state.curator)) {
     await checkpoint();
@@ -254,42 +254,23 @@ function failureWords(kind: string): string {
 async function curateScope(params: ScopeParams): Promise<void> {
   const { run, scope, save } = params;
   if (!scope.repo) return runScopeAgent(params, null);
-  const checkout = await materializeRepoCheckout({
-    organizationId: run.organizationId,
-    // The entries' canonical repo, as the core keyed the scope.
-    repo: scope.repo as CanonicalRepo,
-    settings: await getNocturneRepoAccess(run.organizationId),
-    commitSha: scope.checkout?.commitSha,
-    // No draft cites evidence older than the window: blame reads back to it.
-    historySince: new Date(`${windowStart(run)}T00:00:00Z`),
-  });
-  if (checkout.kind === "abstain") {
-    scope.outcome = { kind: "abstained", reason: checkout.reason };
-    logger.info(
-      { runId: run.runId, scope: scope.key, reason: checkout.reason },
-      "[nocturne] The curator abstains on a repository it cannot read",
-    );
-    await save();
-    return;
-  }
-  try {
-    if (scope.checkout?.commitSha !== checkout.commitSha) {
-      scope.checkout = { commitSha: checkout.commitSha };
-      await save();
-    }
-    await runScopeAgent(params, {
-      root: checkout.repoRoot,
-      commit: checkout.commitSha,
-      shallow: await shallowCommits(checkout.repoRoot),
-      index: nocturneCore.checkoutIndex({
-        repo: scope.repo,
-        files: await trackedFiles(checkout.repoRoot),
-      }),
-    });
-  } finally {
-    // The cache may evict the checkout once no scope reads it.
-    checkout.release();
-  }
+  const read = await withScopeCheckout(
+    { run, repo: scope.repo, commitSha: scope.checkout?.commitSha },
+    async (checkout) => {
+      if (scope.checkout?.commitSha !== checkout.commit) {
+        scope.checkout = { commitSha: checkout.commit };
+        await save();
+      }
+      await runScopeAgent(params, checkout);
+    },
+  );
+  if (read.kind === "used") return;
+  scope.outcome = { kind: "abstained", reason: read.reason };
+  logger.info(
+    { runId: run.runId, scope: scope.key, reason: read.reason },
+    "[nocturne] The curator abstains on a repository it cannot read",
+  );
+  await save();
 }
 
 // The agent explores as much as a scope needs. The longest it went between two decisions was 3 min.
@@ -438,6 +419,8 @@ async function startScopeAgent(
     ...files,
     ...history.files,
     ...(scope.guidance ? [scope.guidance.file] : []),
+    // The policy is the team's: a person's own scope cannot propose rules for it.
+    ...(repo ? await policyFiles(run.organizationId) : []),
   ]);
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
@@ -461,9 +444,7 @@ async function startScopeAgent(
       commit_sha: repo?.commit ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,
-      system_prompt:
-        curatorAgentSystemPrompt(repo ? "repo" : "personal") +
-        (scope.guidance?.costliest ?? ""),
+      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
       model: chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,

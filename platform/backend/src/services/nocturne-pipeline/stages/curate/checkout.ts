@@ -2,17 +2,64 @@ import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type * as Wire from "@archestra/nocturne-rs/wire";
-import { isolatedGitEnv } from "../../../nocturne-repo-checkout";
+import type { CanonicalRepo } from "@/models/nocturne-canonical-repo";
+import {
+  isolatedGitEnv,
+  materializeRepoCheckout,
+  type RepoAbstain,
+} from "../../../nocturne-repo-checkout";
 import { errorCode } from "../../../nocturne-run-support";
+import { getNocturneRepoAccess } from "../../../nocturne-settings";
+import { nocturneCore } from "../../core";
+import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
+import { windowStart } from "./evidence";
 
 /** A repository scope's checkout, as the core indexed it. */
 export type ScopeCheckout = Wire.PinnedCheckout & { root: string };
 
 /**
+ * Call `use` with the repository checked out at `commitSha`, else at its
+ * default branch's commit, and indexed; or say why it cannot be read. The
+ * cache may evict the checkout once `use` ends.
+ */
+export async function withScopeCheckout<T>(
+  params: { run: RunContext; repo: string; commitSha?: string },
+  use: (checkout: ScopeCheckout) => Promise<T>,
+): Promise<{ kind: "used"; value: T } | RepoAbstain> {
+  const { run, repo, commitSha } = params;
+  const checkout = await materializeRepoCheckout({
+    organizationId: run.organizationId,
+    // The entries' canonical repo, as the core keyed the scope.
+    repo: repo as CanonicalRepo,
+    settings: await getNocturneRepoAccess(run.organizationId),
+    commitSha,
+    // No draft cites evidence older than the window: blame reads back to it.
+    historySince: new Date(`${windowStart(run)}T00:00:00Z`),
+  });
+  if (checkout.kind === "abstain") return checkout;
+  try {
+    const value = await use({
+      root: checkout.repoRoot,
+      commit: checkout.commitSha,
+      shallow: await shallowCommits(checkout.repoRoot),
+      index: nocturneCore.checkoutIndex({
+        repo,
+        files: await trackedFiles(checkout.repoRoot),
+      }),
+    });
+    return { kind: "used", value };
+  } finally {
+    checkout.release();
+  }
+}
+
+/**
  * The checkout's tracked files: symlinks with their targets, and the text
  * of the files the core reads (`checkout::wants_text`: package scripts,
  * skills, rule files) when it is UTF-8 and no larger than a base may be.
+ *
+ * @public — exercised by checkout.test.ts
  */
 export async function trackedFiles(root: string): Promise<Wire.TrackedFile[]> {
   const listing = await git(root, ["ls-files", "-s", "-z"]);
@@ -79,6 +126,8 @@ export async function baseOf(
 /**
  * The commits at the checkout's shallow boundary: none for a full history
  * (no shallow file), null when they cannot be read.
+ *
+ * @public — exercised by nocturne-repo-checkout.test.ts
  */
 export async function shallowCommits(root: string): Promise<string[] | null> {
   try {

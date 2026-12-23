@@ -120,6 +120,14 @@ export const nocturneCore = {
   /** How often the repository's sessions loaded each of its rule files and skills. */
   guidance: (request: Wire.GuidanceRequest) =>
     parsed<Wire.Guidance>(napi.guidance(JSON.stringify(request))),
+  /** The rule sections a repository's sessions had no use for, as insights. */
+  loadInsights: (request: Wire.LoadRequest, teamPeople: number) =>
+    parsed<Wire.RunInsight[]>(
+      napi.loadInsights(JSON.stringify(request), teamPeople),
+    ),
+  /** A policy's text with a draft's rules before its own. */
+  policyWithRules: (policy: string, draft: Wire.PolicyDraft) =>
+    napi.policyWithRules(policy, JSON.stringify(draft)),
   /** The scope's earlier proposals people decided on, as files for its agent. */
   history: (request: Wire.HistoryRequest) =>
     parsed<Wire.History>(napi.history(JSON.stringify(request))),

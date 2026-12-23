@@ -6,7 +6,9 @@ import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneSettingsModel from "@/models/nocturne-settings";
 import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
+import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
+import { withScopeCheckout } from "./checkout";
 import { runFacts, windowStart } from "./evidence";
 import { landedProposals } from "./landed";
 import {
@@ -19,27 +21,42 @@ import {
 /**
  * The core's plan of the run's scopes (`nocturne_core::plan`), each pinned
  * with what only the host knows: its people's own setups, their steering and
- * the scope's landed proposals.
+ * the scope's landed proposals. The rule sections that sessions of a planned
+ * repository had no use for join the run's insights first.
  */
 export async function planScopes(params: {
   run: RunContext;
   state: CuratorStage;
+  signal: AbortSignal;
 }): Promise<CuratorProgress> {
   const { run, state } = params;
   const { organizationId } = run;
-  const plan = nocturneCore.curatorPlan(
-    {
-      org: organizationId,
-      run_day: run.now,
-      run: runFacts(state),
-      corpus: await NocturneRecordModel.findCorpusWindow({
-        organizationId,
-        since: windowStart(run),
-      }),
-      labels: await nocturneFeedback.badLabels(organizationId),
-    },
-    (await run.thresholds()).team_people,
-  );
+  const { team_people } = await run.thresholds();
+  const corpus = await NocturneRecordModel.findCorpusWindow({
+    organizationId,
+    since: windowStart(run),
+  });
+  const labels = await nocturneFeedback.badLabels(organizationId);
+  const planned = () =>
+    nocturneCore.curatorPlan(
+      {
+        org: organizationId,
+        run_day: run.now,
+        run: runFacts(state),
+        corpus,
+        labels,
+      },
+      team_people,
+    );
+  const first = planned();
+  const idle = await idleSections({
+    ...params,
+    corpus,
+    teamPeople: team_people,
+    repos: first.scopes.flatMap(({ repo }) => (repo === null ? [] : [repo])),
+  });
+  state.insights.push(...idle.insights);
+  const plan = idle.insights.length > 0 ? planned() : first;
   const steering =
     await NocturneSettingsModel.effectiveInstructions(organizationId);
   const scopes: ScopeProgress[] = [];
@@ -54,7 +71,8 @@ export async function planScopes(params: {
     }
     scopes.push({
       ...scope,
-      checkout: null,
+      // The commit whose rule files the insights are about.
+      checkout: idle.commits.get(scope.repo ?? "") ?? null,
       input: {
         ...scope.input,
         org_instructions: steering.organization,
@@ -77,6 +95,47 @@ export async function planScopes(params: {
 // === internal ===
 
 const PERSONAL_SKILL_ROOT = "~/.claude/skills";
+
+const CHECKOUT_CONCURRENCY = 6;
+
+/**
+ * What the sessions of each repository had in their context and no use for,
+ * as insights, with the commits read. One that cannot be read has none: its
+ * scope abstains later, with the reason.
+ */
+async function idleSections(params: {
+  run: RunContext;
+  state: CuratorStage;
+  signal: AbortSignal;
+  corpus: Wire.CorpusPiece[];
+  teamPeople: number;
+  repos: string[];
+}): Promise<{
+  insights: Wire.RunInsight[];
+  commits: Map<string, { commitSha: string }>;
+}> {
+  const { run, state, corpus, repos } = params;
+  const found = new Map<string, Wire.RunInsight[]>();
+  const commits = new Map<string, { commitSha: string }>();
+  await pool({
+    items: repos,
+    limit: CHECKOUT_CONCURRENCY,
+    signal: params.signal,
+    fn: async (repo) => {
+      await withScopeCheckout({ run, repo }, async ({ commit, index }) => {
+        commits.set(repo, { commitSha: commit });
+        const { idle } = nocturneCore.guidance({ repo, index, corpus });
+        const insights = nocturneCore.loadInsights(
+          { org: run.organizationId, repo, idle, entries: state.entries },
+          params.teamPeople,
+        );
+        found.set(repo, insights);
+      });
+    },
+  });
+  // In the plan's order, whichever checkout was read first.
+  return { insights: repos.flatMap((repo) => found.get(repo) ?? []), commits };
+}
 
 /**
  * A person's own setup as their `archestra` program uploaded it: the

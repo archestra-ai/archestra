@@ -968,6 +968,10 @@ pub enum Rejected {
         "a proposal for load insights alone must take load out of the setup: it adds {adds} tokens a session and takes out {frees}; name what goes in `removals`"
     )]
     LoadNotReduced { adds: i64, frees: i64 },
+    #[error(
+        "{file} gets {lost} tokens smaller, and `removals` names {named} of them: name each passage that goes, and leave the wording of the rest"
+    )]
+    UnnamedRemoval { file: String, lost: u32, named: u32 },
     #[error("insight {insight:?} is not one of this scope's")]
     UnknownInsight { insight: InsightId },
     #[error("piece {piece:?} is not evidence of a named insight")]
@@ -1787,6 +1791,9 @@ pub fn submit(
                 adds: adds.round() as i64,
                 frees: freed.round() as i64,
             });
+        }
+        if let Some(rejected) = removals::unexplained(draft, &fresh, &others, &after) {
+            return Err(rejected);
         }
     }
     let mut files = Vec::with_capacity(others.len());
@@ -4996,6 +5003,64 @@ mod tests {
             go(&cut(vec![])),
             Err(Rejected::LoadNotReduced { .. })
         ));
+        // Nor may more go than the reasons name.
+        let more = ProposalDraft {
+            edits: vec![Edit::Replace {
+                anchor: format!("{stale}\nThe end."),
+                with: String::new(),
+            }],
+            ..cut(paid(10).removals)
+        };
+        let half = stale[..stale.len() / 2].to_owned();
+        let named = Removal {
+            text: half,
+            because: dead(".agents/old/run.sh"),
+        };
+        assert!(matches!(
+            go(&ProposalDraft {
+                removals: vec![named],
+                ..more
+            }),
+            Err(Rejected::UnnamedRemoval { .. })
+        ));
+    }
+
+    #[test]
+    fn text_is_moved_or_a_duplicate_never_reworded_in_place() {
+        let mut ctx = ctx();
+        let (long, short) = (
+            "Deploys wait for the queue, and a ban holds until 2028.",
+            "Deploys wait.",
+        );
+        let sample = "```ts\nclass A {}\n```";
+        ctx.frozen[0] = frozen(
+            "AGENTS.md",
+            &format!("# Agents\n{long}\nUse a class.\n{sample}\n"),
+        );
+        let mut go = |old: &str, new: &str, quote: &str| {
+            let d = ProposalDraft {
+                edits: vec![Edit::Replace {
+                    anchor: old.into(),
+                    with: new.into(),
+                }],
+                removals: vec![Removal {
+                    text: old.into(),
+                    because: RemovalReason::Stated {
+                        file: "AGENTS.md".into(),
+                        quote: quote.into(),
+                    },
+                }],
+                ..draft(ChangeKind::Rule, repo_file("AGENTS.md"), vec![])
+            };
+            ctx.load_insights = d.insight_ids.iter().cloned().collect();
+            route(&d, &mut SinkLedger::default(), &ctx)
+        };
+        assert!(matches!(
+            go(long, short, short),
+            Err(Rejected::UnverifiedRemoval { .. })
+        ));
+        // The rule stays, its code sample may go.
+        assert!(go(sample, "Always.", "Use a class.").is_ok());
     }
 
     #[test]
@@ -5427,6 +5492,7 @@ mod tests {
                 rules: rules.into(),
                 risk: "expect deny".into(),
                 allowed: "expect allow".into(),
+                repository: None,
             })
         };
         let first = with(HandoffOwner::CodingAgent, rules("a")).unwrap();

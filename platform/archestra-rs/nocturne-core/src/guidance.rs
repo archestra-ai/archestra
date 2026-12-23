@@ -10,12 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::checkout::CheckoutIndex;
 use crate::corpus::{PieceKey, SkillKey};
+use crate::eligibility::TeamFloor;
 use crate::evidence::EvidenceFile;
 use crate::partition::InsightId;
 use crate::plan::{CorpusPiece, piece_id};
 use crate::rules::{RuleSection, SectionId};
 use crate::run::{RunEntry, RunInsight};
-use crate::sink::RepoPath;
+use crate::sink::{OrgId, RepoPath};
 use crate::weight::WeightConfig;
 use crate::{CanonicalRepo, EntryKind, InsightKind, sha256_hex};
 
@@ -65,9 +66,10 @@ impl IdleSection {
 
     /// The same for the same text of the same file, so a later run finds its earlier proposal.
     /// Shaped as a UUID, which is what the hosts keep.
-    fn insight_id(&self, repo: &CanonicalRepo) -> InsightId {
+    fn insight_id(&self, org: &OrgId, repo: &CanonicalRepo) -> InsightId {
         let named = format!(
-            "load\n{}\n{}\n{}",
+            "load\n{}\n{}\n{}\n{}",
+            org.0,
             repo.as_str(),
             self.path.as_str(),
             self.section.id.0
@@ -84,26 +86,45 @@ impl IdleSection {
     }
 }
 
-/// The idle sections of `repo` as insights: each rests on one task of every piece that had no use
-/// for it. `known` are the insights a host has from earlier runs.
-pub fn load_insights(
-    repo: &CanonicalRepo,
-    idle: &[IdleSection],
-    entries: &[RunEntry],
-    known: &BTreeSet<InsightId>,
-) -> Vec<RunInsight> {
-    let mut tasks: BTreeMap<PieceKey, &str> = BTreeMap::new();
+/// The sections of one repository to make insights of.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LoadRequest {
+    pub org: OrgId,
+    pub repo: CanonicalRepo,
+    pub idle: Vec<IdleSection>,
+    pub entries: Vec<RunEntry>,
+    /// The insights the host has from earlier runs, unless its store tells them apart itself.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub known: BTreeSet<InsightId>,
+}
+
+/// The idle sections as insights: each rests on one task of every piece that had no use for it.
+/// One of too few people for the team is none: only the team can change its rule files.
+pub fn load_insights(request: &LoadRequest, floor: TeamFloor) -> Vec<RunInsight> {
+    let LoadRequest {
+        org,
+        repo,
+        idle,
+        entries,
+        known,
+    } = request;
+    let mut tasks: BTreeMap<PieceKey, (&str, &str)> = BTreeMap::new();
     for e in entries.iter().filter(|e| e.entry.kind == EntryKind::Task) {
-        tasks.entry(e.piece()).or_insert(&e.entry.id);
+        tasks
+            .entry(e.piece())
+            .or_insert((&e.entry.id, &e.entry.person));
     }
     let insight = |s: &IdleSection| {
-        let entries: Vec<String> = (s.idle_in.iter())
+        let rests: Vec<_> = (s.idle_in.iter())
             .filter_map(|piece| tasks.get(piece))
-            .map(|id| (*id).to_owned())
             .collect();
-        let id = s.insight_id(repo);
+        let people: BTreeSet<&str> = rests.iter().map(|(_, person)| *person).collect();
+        let entries: Vec<String> = rests.iter().map(|(id, _)| (*id).to_owned()).collect();
+        let id = s.insight_id(org, repo);
         let existing = known.contains(&id);
-        (!entries.is_empty()).then(|| RunInsight {
+        (people.len() >= floor.people() as usize).then(|| RunInsight {
             kind: InsightKind::Load,
             what: format!("{} loads a section most sessions have no use for: {}", s.path.as_str(), s.section.opens),
             description: format!(
@@ -114,7 +135,8 @@ pub fn load_insights(
             added: entries.clone(),
             entries,
             existing,
-            revised: existing,
+            // Its counts are this run's, whichever run first made it.
+            revised: true,
             id,
         })
     };
@@ -459,7 +481,18 @@ mod tests {
             e
         };
         let entries = [task("a"), task("b"), task("c")];
-        let first = load_insights(&repo(), &idle, &entries, &BTreeSet::new());
+        let made = |org: &str, floor, known| {
+            let request = LoadRequest {
+                org: OrgId(org.into()),
+                repo: repo(),
+                idle: idle.clone(),
+                entries: entries.to_vec(),
+                known,
+            };
+            load_insights(&request, floor)
+        };
+        let one = TeamFloor::local(std::num::NonZeroU32::MIN);
+        let first = made("acme", one, BTreeSet::new());
         assert_eq!(first.len(), 5);
         assert_eq!(first[0].kind, InsightKind::Load);
         assert_eq!(
@@ -468,9 +501,12 @@ mod tests {
         );
         // A later run finds the same insight.
         let known = BTreeSet::from([first[0].id.clone()]);
-        let again = load_insights(&repo(), &idle, &entries, &known);
+        let again = made("acme", one, known);
         assert_eq!((&again[0].id, again[0].existing), (&first[0].id, true));
         assert!(!again[1].existing);
+        // Another organization's are its own, and one person is no team.
+        assert_ne!(made("other", one, BTreeSet::new())[0].id, first[0].id);
+        assert_eq!(made("acme", TeamFloor::hosted(2), BTreeSet::new()), []);
     }
 
     #[test]

@@ -44,6 +44,7 @@ import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
 import { handleNocturneRun } from "./nocturne-job";
+import { nocturneCore } from "./nocturne-pipeline/core";
 import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
 import { getNocturneSettings } from "./nocturne-settings";
 
@@ -275,6 +276,7 @@ type AgentBrief = {
   steering?: { organization?: string; personal?: string };
   rejected_feedback: Array<{ feedback: string | null }>;
   merged_proposals: Array<{ change: string; path: string | null }>;
+  pending_proposals?: Array<{ insight_ids: string[] }>;
   insights: Array<{
     insight_id: string;
     what: string;
@@ -429,9 +431,15 @@ function resolve(brief: AgentBrief, target: object = RULE_TARGET): AgentCall {
 /** Stands for {@link finishFor} of the turn in an agent script. */
 const FINISH: AgentCall = { name: "finish_curation", args: { skipped: [] } };
 
-/** Finishes with every insight the agent got no accepted proposal for. */
+/**
+ * Finishes with every insight the agent got no accepted proposal for; an open
+ * proposal on one stands.
+ */
 function finishFor({ brief, covered }: AgentTurn): AgentCall {
   const done = new Set(covered);
+  const pending = new Set(
+    (brief.pending_proposals ?? []).flatMap(({ insight_ids }) => insight_ids),
+  );
   return {
     name: "finish_curation",
     args: {
@@ -439,7 +447,9 @@ function finishFor({ brief, covered }: AgentTurn): AgentCall {
         .filter(({ insight_id }) => !done.has(insight_id))
         .map(({ insight_id }) => ({
           insight_id,
-          category: "not_actionable",
+          category: pending.has(insight_id)
+            ? "pending_stands"
+            : "not_actionable",
           detail: "no grounded change",
         })),
     },
@@ -2985,6 +2995,57 @@ describe("the Curator stage", () => {
     const dir = first.evidence?.dir ?? "";
     expect(JSON.stringify(model.bodies)).not.toContain(dir);
     expect(existsSync(dir)).toBe(false);
+  });
+
+  test("a rule section two people's sessions had no use for is an insight of its repository, one insight across runs", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    const text = "# Agents\n\nRun the tests with `make test`.\n";
+    const { sections } = nocturneCore.checkoutIndex({
+      repo: CANONICAL,
+      files: [{ path: "AGENTS.md", text }],
+    });
+    await nocturneTransaction((tx) =>
+      tx.update(schema.nocturneRecordsTable).set({
+        tasks: [
+          {
+            id: "t0",
+            did: "Shipped a release",
+            skill: null,
+            steps: "",
+            contentHash: sha256("Shipped a release"),
+          },
+        ],
+        loads: {
+          skills: [],
+          folders: ["~/app"],
+          sections: sections["AGENTS.md"].map(({ id }) => id),
+          used: [],
+        },
+      }),
+    );
+    const model = serveModel(undefined, () => [FINISH]);
+
+    expect(await runRow(await world.run())).toMatchObject({ status: "done" });
+
+    expect(model.turns[0].brief.insights).toHaveLength(2);
+    const loads = async () =>
+      (await db.select().from(schema.nocturneInsightsTable)).filter(
+        ({ kind }) => kind === "load",
+      );
+    const [first, ...others] = await loads();
+    expect(others).toEqual([]);
+    expect(first.noChange).toMatchObject({ category: "not_actionable" });
+    const entries = await db
+      .select()
+      .from(schema.nocturneInsightEntriesTable)
+      .where(eq(schema.nocturneInsightEntriesTable.insightId, first.id));
+    expect(entries.map(({ entryId }) => entryId)).toEqual(["t0", "t0", "t0"]);
+
+    await fourthSession(world);
+    await world.run();
+    expect((await loads()).map(({ id }) => id)).toEqual([first.id]);
   });
 
   test("a fact is a whole token outside lockfiles, and a rule that a doc states is no rule", async ({

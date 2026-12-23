@@ -565,6 +565,28 @@ assert.deepEqual(
     error: "The curator could not finish: 1 personal part: it ran out of time",
   },
 );
+const done = planned.entries.map((entry) => ({ ...entry, kind: "task" }));
+const idle = [
+  {
+    path: "AGENTS.md",
+    section: { id: "abc123", tokens: 400, opens: "# Release notes" },
+    loaded: 8,
+    used: 0,
+    idle_in: people.map(([userId]) => `s-${userId}`),
+  },
+];
+const [unused] = JSON.parse(
+  nocturne.loadInsights(
+    JSON.stringify({ org: "org-1", repo: REPO, idle, entries: done }),
+    2,
+  ),
+);
+assert.equal(unused.kind, "load");
+const amended = nocturne.policyWithRules(
+  "[policy]\nversion = 2\n",
+  JSON.stringify({ rules: '[[policy.tool]]\nname = "Bash"\n', risk: "", allowed: "" }),
+);
+assert.match(amended, /version = 2[\s\S]*name = "Bash"/);
 assert.throws(() => nocturne.scoreAsk("{}"), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 assert.throws(
   () =>

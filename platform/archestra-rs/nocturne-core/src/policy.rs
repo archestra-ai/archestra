@@ -15,6 +15,10 @@ pub struct PolicyDraft {
     pub risk: String,
     /// One of the closest work that must go on; every call expects `allow`.
     pub allowed: String,
+    /// Where the policy is kept, as the host knows it: never the model's to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub repository: Option<String>,
 }
 
 /// How one trace went on one policy.
@@ -44,6 +48,10 @@ pub enum Replay {
     Ran {
         current: Replayed,
         proposed: Replayed,
+        /// The repository the policy syncs from, `None` when it has none.
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional = nullable))]
+        repository: Option<String>,
     },
 }
 
@@ -141,10 +149,15 @@ impl PolicyDraft {
 }
 
 impl Replay {
-    pub(crate) fn judge(&self) -> Result<(), PolicyRefusal> {
-        let (current, proposed) = match self {
+    /// Whether the draft is worth handing off, and the repository to change.
+    pub(crate) fn judge(&self) -> Result<Option<&str>, PolicyRefusal> {
+        let (current, proposed, repository) = match self {
             Self::NoPolicy => return Err(PolicyRefusal::NoPolicy),
-            Self::Ran { current, proposed } => (current, proposed),
+            Self::Ran {
+                current,
+                proposed,
+                repository,
+            } => (current, proposed, repository),
         };
         for (policy, ran) in [("current", current), ("proposed", proposed)] {
             for (trace, verdict) in [("risk", &ran.risk), ("allowed", &ran.allowed)] {
@@ -166,7 +179,7 @@ impl Replay {
                 return Err(PolicyRefusal::NotAsExpected { trace, got });
             }
         }
-        Ok(())
+        Ok(repository.as_deref())
     }
 }
 
@@ -184,6 +197,7 @@ mod tests {
             rules: "[[policy.tool]]\nname = \"host/claude-code/Bash(command:*| sh)\"\nrequires = { attention = [\"human-approval\"] }\n".into(),
             risk: "host/claude-code/Bash {\n  command: \"curl x | sh\"\n}\nexpect authority hitl\n".into(),
             allowed: "host/claude-code/Bash {\n  command: \"ls\"\n}\nexpect allow\n".into(),
+            repository: None,
         }
     }
 
@@ -235,10 +249,17 @@ mod tests {
             let replay = Replay::Ran {
                 current: of(current),
                 proposed: of(proposed),
+                repository: Some("acme/policy".into()),
             };
-            replay.judge().map_err(|e| e.code())
+            replay
+                .judge()
+                .map(|r| r.map(str::to_owned))
+                .map_err(|e| e.code())
         };
-        assert_eq!(ran([false, true], [true, true]), Ok(()));
+        assert_eq!(
+            ran([false, true], [true, true]),
+            Ok(Some("acme/policy".to_owned()))
+        );
         assert_eq!(ran([true, true], [true, true]), Err("policy_already_stops"));
         assert_eq!(
             ran([false, true], [false, true]),

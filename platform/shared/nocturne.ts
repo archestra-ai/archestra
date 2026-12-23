@@ -71,9 +71,10 @@ export type NocturnePullRequestState = z.infer<
 /**
  * What an insight is about: a problem (a trigger, the failure, the fix that
  * worked) or a chore (a recurring task, how it is done, what could be
- * automated). `nocturne_core::evidence::InsightKind`.
+ * automated), or a load (a section of a rule file most sessions had no use
+ * for). `nocturne_core::evidence::InsightKind`.
  */
-export const NocturneInsightKindSchema = z.enum(["problem", "chore"]);
+export const NocturneInsightKindSchema = z.enum(["problem", "chore", "load"]);
 export type NocturneInsightKind = z.infer<typeof NocturneInsightKindSchema>;
 
 /** A representative task or problem of an insight, verbatim as it was grouped. */
@@ -539,7 +540,7 @@ export const NocturneLocalDiscoveriesSchema = z.object({
     z.object({
       id: z.string().uuid(),
       what: z.string(),
-      kind: z.enum(["problem", "chore"]),
+      kind: NocturneInsightKindSchema,
       /** The entries of sessions it groups. */
       entries: z.number().int(),
     }),
@@ -789,6 +790,22 @@ export const NocturneHandoffOwnerSchema = z.enum(["coding_agent", "human"]);
 export type NocturneHandoffOwner = z.infer<typeof NocturneHandoffOwnerSchema>;
 
 /**
+ * Rules for the organization's guardrails policy, each tried on it before the
+ * handoff was made: with them it stops `risk`, which it let through, and
+ * still lets `allowed` through.
+ */
+export const NocturnePolicyDraftSchema = z.object({
+  /** `[[policy.tool]]` tables, to stand before the policy's own. */
+  rules: z.string(),
+  /** An `.appa` trace of the risky calls. */
+  risk: z.string(),
+  /** An `.appa` trace of the ordinary work beside them. */
+  allowed: z.string(),
+  /** The repository the policy syncs from; null when it has none. */
+  repository: z.string().nullable().optional(),
+});
+
+/**
  * A problem no edit of the repo or of a person's setup fixes, written up for
  * a coding agent or a person to act on.
  */
@@ -799,6 +816,7 @@ export const NocturneHandoffSchema = z.object({
   recommended_action: z.string(),
   /** What anyone observes once the problem is gone; null for a brief made before briefs had one. */
   done_condition: z.string().nullable(),
+  policy: NocturnePolicyDraftSchema.nullable().optional(),
 });
 export type NocturneHandoff = z.infer<typeof NocturneHandoffSchema>;
 

@@ -1131,7 +1131,7 @@ impl Tool for SubmitProposalTool {
                     },
                     "removals": {
                         "type": ["array", "null"],
-                        "description": "Why each passage the edits take out may go; it pays for growth elsewhere. because dead: names is the path or command of the passage the repository no longer has. because stated: file has quote, verbatim, once the change is applied (a duplicate, or where the text moves to); the passage pays for no more than the quote is long. Leave the fields of the other reason out, empty or null.",
+                        "description": "Why each passage the edits take out may go; it pays for growth elsewhere. because dead: names is the path or command of the passage the repository no longer has. because stated: file has quote, verbatim, once the change is applied (a duplicate, or where the text moves to; never a shorter wording in the same file); the passage pays for no more than the quote is long. Leave the fields of the other reason out, empty or null.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1160,7 +1160,7 @@ impl Tool for SubmitProposalTool {
                                 "properties": {
                                     "rules": {"type": "string", "description": "TOML: [[policy.tool]] tables only."},
                                     "risk": {"type": "string", "description": "An .appa trace of the risky calls; the last one expects `authority hitl` or `deny`, the ones before it `allow`."},
-                                    "allowed": {"type": "string", "description": "An .appa trace of the closest ordinary work, every call expecting `allow`."}
+                                    "allowed": {"type": "string", "description": "An .appa trace of the closest ordinary work, the same tools with their usual arguments, every call expecting `allow`."}
                                 },
                                 "required": ["rules", "risk", "allowed"],
                                 "additionalProperties": false

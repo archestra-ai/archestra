@@ -215,6 +215,7 @@ impl ScopeHost {
                         Replay::Ran {
                             current: failed(),
                             proposed: failed(),
+                            repository: None,
                         }
                     }),
                     None => Replay::NoPolicy,

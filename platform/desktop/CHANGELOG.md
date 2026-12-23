@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.14](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.13...archestra-desktop-v0.5.14) (2026-12-23)
+
+
+### Features
+
+* **desktop:** connect Claude Desktop and ChatGPT on their own when they are new ([#12848](https://github.com/archestra-ai/archestra/issues/12848)) ([570e923](https://github.com/archestra-ai/archestra/commit/570e923c70de9a83838cbbc6e84347cc414136f1))
+
+
+### Bug Fixes
+
+* **desktop:** show Codex and ChatGPT as connected through one setup ([#12846](https://github.com/archestra-ai/archestra/issues/12846)) ([7799331](https://github.com/archestra-ai/archestra/commit/779933195a62fed4b0f333b312907ca47297bbb1))
+
 ## [0.5.13](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.12...archestra-desktop-v0.5.13) (2026-12-22)
 
 

@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "archestra_desktop"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "aws-lc-rs",
  "axum",

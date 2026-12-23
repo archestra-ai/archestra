@@ -191,6 +191,7 @@ export function RuntimeCredentialsSection({
             name={definition.name}
             description={definition.description}
             builtIn={definition.builtIn}
+            labels={definition.labels}
             icon={
               <RuntimeCredentialIcon
                 icon={runtimeCredentialIconOf(definition)}

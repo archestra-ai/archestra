@@ -10,6 +10,8 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useFilteredRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import NextAccountCredentialsPage from "./page";
 
+vi.mock("@/lib/organization.query");
+
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/app/_parts/use-credentials-page", () => ({

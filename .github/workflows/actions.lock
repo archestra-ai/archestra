@@ -11,14 +11,14 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
         - 'archestra-ai/.github@v1.50.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
         - 'google-github-actions/get-secretmanager-secrets@v3.0.0'
     '.github/workflows/build-agent-catalog-images.yml':
         - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db'
         - 'archestra-ai/.github@v1.50.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/build-base-mcp-server-docker-image.yml':
         - 'actions/checkout@v7.0.1'
@@ -42,13 +42,14 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        - 'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db'
         - 'archestra-ai/.github@v1.50.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/build-p4-shim-docker-image.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.50.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/build-platform-release-image.yml': []
     '.github/workflows/build-sandbox-base-docker-image.yml':
@@ -77,8 +78,9 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        - 'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db'
         - 'archestra-ai/.github@v1.50.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/docs-refresh.yml':
         - 'actions/checkout@v7.0.1'
@@ -87,9 +89,9 @@ workflows:
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'actions/upload-artifact@v7.0.2'
+        - 'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db'
         - 'archestra-ai/.github@v1.50.0'
         - 'archestra-ai/.github@v1.54.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'google-github-actions/get-secretmanager-secrets@v3.0.0'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'pnpm/action-setup@v6.1.1'
@@ -135,26 +137,29 @@ workflows:
         - 'archestra-ai/.github@v1.54.0'
     '.github/workflows/napi-dev-cache.yml':
         - 'actions/checkout@v7.0.1'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
     '.github/workflows/nightly-platform-image-byte-scan.yml':
         - 'actions/checkout@v7.0.1'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
     '.github/workflows/nightly-release-image-scan.yml':
         - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db'
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
         - 'archestra-ai/.github@v1.50.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
     '.github/workflows/nightly-releases.yml':
         - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
         - 'archestra-ai/.github@v1.50.0'
+        - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
     '.github/workflows/on-commits-to-main.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'archestra-ai/.github@v1.54.0'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'archestra-ai/.github@v2.2.0'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/on-pull-requests.yml':
@@ -177,11 +182,12 @@ workflows:
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        - 'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db'
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
         - 'archestra-ai/.github@8a50e04a391b58b54f5e3c896efb56e9b0d69d3d'
         - 'archestra-ai/.github@v1.50.0'
+        - 'archestra-ai/.github@v2.2.0'
         - 'daun/playwright-report-summary@v4.1.1'
-        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
         - 'helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376'
@@ -362,6 +368,13 @@ dependencies:
         repo_id: 1192166927
         uses:
             - 'archestra-ai/.github@99b17ffa24c69a6a7eb234de0e9ac266fb348320'
+    'archestra-ai/.github@2f31a9a701f4216a87bd0bced579bb9fe22622db':
+        ref: 'v2.2.0'
+        commit: 'sha1-2f31a9a701f4216a87bd0bced579bb9fe22622db'
+        owner_id: 216022683
+        repo_id: 1192166927
+        uses:
+            - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
     'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342':
         ref: 'v1.50.0'
         commit: 'sha1-4bdcab608c379908ba10ad970a9b4c4ad73be342'
@@ -435,6 +448,13 @@ dependencies:
         repo_id: 1192166927
         uses:
             - 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e'
+    'archestra-ai/.github@v2.2.0':
+        ref: 'v2.2.0'
+        commit: 'sha1-2f31a9a701f4216a87bd0bced579bb9fe22622db'
+        owner_id: 216022683
+        repo_id: 1192166927
+        uses:
+            - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
     'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':
         ref: 'v10.4.2'
         commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'

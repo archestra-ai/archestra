@@ -24,6 +24,8 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { RuntimeCredentialDefinition } from "@/lib/runtime-credentials.query";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
+vi.mock("@/lib/organization.query");
+
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
@@ -56,6 +58,7 @@ const credentials: RuntimeCredentialDefinition[] = Array.from(
     allowOrganization: index === 11,
     personalConfigured: false,
     organizationConfigured: index === 11,
+    labels: [],
   }),
 );
 

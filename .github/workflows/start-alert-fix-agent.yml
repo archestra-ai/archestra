@@ -51,6 +51,10 @@ on:
         description: A later run of the same workflow that passed (flaky-test, the retry).
         type: string
         default: ""
+      release_fixer_owns_main:
+        description: The Release Fixer agent fixes main's findings tonight (release-image-cves), so this run leaves them.
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       kind:
@@ -140,6 +144,7 @@ jobs:
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           PASSING_RUN_ID: ${{ inputs.passing_run_id }}
           SUBJECT: ${{ inputs.subject }}
+          RELEASE_FIXER_OWNS_MAIN: ${{ inputs.release_fixer_owns_main }}
           SLACK_CHANNEL: ${{ inputs.slack_channel }}
           SLACK_THREAD_TS: ${{ inputs.slack_thread_ts }}
           FAILED_JOBS_FILE: ${{ runner.temp }}/failed-jobs.json

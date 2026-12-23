@@ -55,7 +55,7 @@ jobs:
           fi
       - name: Log in to GHCR
         if: steps.diff.outputs.staging == 'true'
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -269,7 +269,7 @@ jobs:
       # Forks and the private mirror cannot write the public org's packages.
       - name: Log in to GHCR
         if: github.repository == 'archestra-ai/archestra'
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

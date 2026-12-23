@@ -6,7 +6,9 @@ import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
+import type { ProfileLabelsRef } from "@/components/agent-labels";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
@@ -115,9 +117,14 @@ export function RuntimeCredentialDefinitionDialog({
   const offersEveryone = recipients.data?.some(
     (recipient) => recipient.subject.type === "organization",
   );
+  const labelsRef = useRef<ProfileLabelsRef>(null);
   const form = useForm<DefinitionFormValues>({
     resolver: zodResolver(DefinitionFormSchema),
     defaultValues: {
+      labels: (definition?.labels ?? []).map(({ key, value }) => ({
+        key,
+        value,
+      })),
       name: definition?.name ?? initialValues?.name ?? "",
       kind: definition?.kind ?? initialKind ?? "secret",
       githubUrl: definition?.githubUrl ?? "https://api.github.com",
@@ -153,6 +160,7 @@ export function RuntimeCredentialDefinitionDialog({
   const pending = create.isPending || update.isPending;
 
   const save = async (values: DefinitionFormValues) => {
+    const labels = labelsRef.current?.saveUnsavedLabel() ?? values.labels;
     if (definition) {
       await permissionsSave.current?.();
       update.mutate(
@@ -175,6 +183,7 @@ export function RuntimeCredentialDefinitionDialog({
                 : null,
             description: values.description.trim(),
             icon: values.icon,
+            labels,
           },
         },
         { onSuccess: onClose },
@@ -201,6 +210,7 @@ export function RuntimeCredentialDefinitionDialog({
         icon: values.icon,
         allowPersonal: values.scope === "personal",
         allowOrganization: values.scope === "organization",
+        labels,
         initialGrants: initialGrants.map(({ subject, actions }) => ({
           subject,
           actions,
@@ -557,6 +567,15 @@ export function RuntimeCredentialDefinitionDialog({
     >
       <fieldset disabled={!!definition && !canUpdate} className="space-y-4">
         <Form {...form}>{fields}</Form>
+        <AdvancedLabelsSection
+          collapsible
+          defaultOpen={form.getValues("labels").length > 0}
+          ref={labelsRef}
+          labels={form.watch("labels")}
+          onLabelsChange={(labels) =>
+            form.setValue("labels", labels, { shouldDirty: true })
+          }
+        />
       </fieldset>
       {/* SPDX-SnippetBegin
           SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -592,6 +611,7 @@ const DefinitionFormSchema = z
       .regex(/[a-z0-9]/i, "Name must include a letter or number"),
     description: z.string().max(1_000),
     icon: z.string().nullable(),
+    labels: z.array(z.object({ key: z.string(), value: z.string() })),
     scope: z.enum(["personal", "organization"]),
     // A GitLab token is added from a Git setup; here it is only renamed.
     kind: z.enum(["secret", "github_app", "github_app_user", "gitlab_token"]),

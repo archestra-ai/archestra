@@ -5,9 +5,11 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import {
   AppEntityLabelModel,
+  CredentialDefinitionLabelModel,
   EnvironmentLabelModel,
   LimitLabelModel,
   McpCatalogEntityLabelModel,
+  ScheduleTriggerLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
   TeamEntityLabelModel,
@@ -17,10 +19,14 @@ import EnvironmentModel from "@/models/environment";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import LimitModel from "@/models/limit";
 import OrganizationModel from "@/models/organization";
+import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import appRoutes from "./app/app.routes";
 import environmentRoutes from "./environment";
 import limitsRoutes from "./limits";
+import projectRoutes from "./project/project.routes";
+import runtimeCredentialRoutes from "./runtime-credential/runtime-credential.routes";
+import scheduleTriggerRoutes from "./schedule-trigger";
 import serviceAccountRoutes from "./service-account";
 import skillShareRoutes from "./skill-share/skill-share.routes";
 import skillRoutes from "./skill/skill.routes";
@@ -31,7 +37,7 @@ vi.mock("@/observability");
 
 const LOCK = { key: "managed-by", value: "terraform" };
 
-type Method = "POST" | "PUT" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
  * The lock across object kinds, beyond agents (iac-managed-lock.route.test.ts).
@@ -89,6 +95,9 @@ describe("IaC-managed label lock across kinds", () => {
         appRoutes,
         environmentRoutes,
         limitsRoutes,
+        projectRoutes,
+        runtimeCredentialRoutes,
+        scheduleTriggerRoutes,
         serviceAccountRoutes,
         skillRoutes,
         skillShareRoutes,
@@ -295,6 +304,115 @@ describe("IaC-managed label lock across kinds", () => {
     });
   });
 
+  test("a credential: its settings and delete are locked, depositing its value is not", async () => {
+    const credential = await createRuntimeCredentialDefinition({
+      organizationId,
+      userId: adminUserId,
+      definition: {
+        key: "deploy-token",
+        name: "Deploy token",
+        description: "",
+        icon: null,
+        allowPersonal: false,
+        allowOrganization: true,
+      },
+    });
+    await CredentialDefinitionLabelModel.syncLabels(credential.id, [LOCK]);
+    const deposited = await asSession(
+      "PUT",
+      "/api/credentials/deploy-token/organization",
+      { value: "rotated-secret" },
+    );
+    expect(deposited.statusCode, deposited.body).toBe(200);
+    const listed = await asSession("GET", "/api/credentials");
+    expect(
+      listed.json().find(({ key }: { key: string }) => key === "deploy-token")
+        ?.labels,
+    ).toEqual([expect.objectContaining(LOCK)]);
+
+    await expectLockedThenAllowed({
+      labels: CredentialDefinitionLabelModel,
+      id: credential.id,
+      request: () =>
+        asSession("PATCH", "/api/credentials/deploy-token", {
+          name: "Renamed",
+        }),
+    });
+    await expectLockedThenAllowed({
+      labels: CredentialDefinitionLabelModel,
+      id: credential.id,
+      request: () => asSession("DELETE", "/api/credentials/deploy-token"),
+    });
+  });
+
+  test("a schedule: its edit, pause and delete are locked, running it is not", async ({
+    makeAgent,
+    makeScheduleTrigger,
+  }) => {
+    const agent = await makeAgent({ organizationId, agentType: "agent" });
+    const trigger = await makeScheduleTrigger({
+      organizationId,
+      agentId: agent.id,
+      actorUserId: adminUserId,
+    });
+    await ScheduleTriggerLabelModel.syncLabels(trigger.id, [LOCK]);
+    const read = await asSession("GET", `/api/schedule-triggers/${trigger.id}`);
+    expect(read.json().labels).toEqual([expect.objectContaining(LOCK)]);
+    const ran = await asSession(
+      "POST",
+      `/api/schedule-triggers/${trigger.id}/run-now`,
+    );
+    expect(ran.statusCode, ran.body).toBe(200);
+
+    for (const request of [
+      () =>
+        asSession("PUT", `/api/schedule-triggers/${trigger.id}`, {
+          name: "Renamed",
+        }),
+      () => asSession("POST", `/api/schedule-triggers/${trigger.id}/disable`),
+      () => asSession("POST", `/api/schedule-triggers/${trigger.id}/enable`),
+      () => asSession("DELETE", `/api/schedule-triggers/${trigger.id}`),
+    ]) {
+      await expectLockedThenAllowed({
+        labels: ScheduleTriggerLabelModel,
+        id: trigger.id,
+        request,
+      });
+    }
+  });
+
+  test("deleting a project is refused while it holds a managed schedule, the trash included", async ({
+    makeAgent,
+    makeScheduleTrigger,
+  }) => {
+    const agent = await makeAgent({ organizationId, agentType: "agent" });
+    const created = await asSession("POST", "/api/projects", {
+      name: "Reports",
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const projectId: string = created.json().id;
+    const trigger = await makeScheduleTrigger({
+      organizationId,
+      agentId: agent.id,
+      actorUserId: adminUserId,
+      projectId,
+    });
+    await ScheduleTriggerLabelModel.syncLabels(trigger.id, [LOCK]);
+
+    const refused = await asSession("DELETE", `/api/projects/${projectId}`);
+    expectLocked(refused);
+    expect(refused.json().error.message).toMatch(/schedule managed as code/);
+
+    // Deleted another way (the code's own delete), its purge is refused too.
+    await ScheduleTriggerLabelModel.syncLabels(trigger.id, []);
+    const deleted = await asSession("DELETE", `/api/projects/${projectId}`);
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    await ScheduleTriggerLabelModel.syncLabels(trigger.id, [LOCK]);
+    expectLocked(
+      await asSession("DELETE", `/api/projects/${projectId}/permanent`),
+    );
+  });
+
   test("a person cannot put the label on an object", async ({ makeTeam }) => {
     const team = await makeTeam(organizationId, adminUserId);
     expectLocked(
@@ -303,6 +421,15 @@ describe("IaC-managed label lock across kinds", () => {
     expectLocked(
       await asSession("POST", "/api/environments", {
         name: "sneaky",
+        labels: [LOCK],
+      }),
+    );
+    expectLocked(
+      await asSession("POST", "/api/credentials", {
+        key: "sneaky",
+        name: "Sneaky",
+        allowPersonal: false,
+        allowOrganization: true,
         labels: [LOCK],
       }),
     );

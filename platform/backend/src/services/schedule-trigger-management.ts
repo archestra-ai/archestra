@@ -1,12 +1,18 @@
 import { PROJECT_INSTRUCTIONS_MAX_LENGTH } from "@archestra/shared";
 import { z } from "zod";
 import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import {
   serviceAccountIdFromUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import logger from "@/logging";
-import { AgentModel, AgentTeamModel, ScheduleTriggerModel } from "@/models";
+import {
+  AgentModel,
+  AgentTeamModel,
+  ScheduleTriggerLabelModel,
+  ScheduleTriggerModel,
+} from "@/models";
 import {
   ApiError,
   type Project,
@@ -45,6 +51,12 @@ export async function createScheduleTriggerWithProject(params: {
       "Creating a scheduled project requires project:create.",
     );
   }
+  // Refused before the project exists, so a refusal leaves nothing behind.
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [],
+    labels: body.labels,
+  });
   // Validate before creating anything. The project service validates the name
   // and selected agent before inserting its private, caller-owned project.
   ScheduleTriggerConfigurationSchema.parse(body);
@@ -164,18 +176,26 @@ export async function createScheduleTrigger(params: {
       })
     : userId;
 
-  const name = body.name?.trim();
-  return ScheduleTriggerModel.create({
+  await assertScheduleLabelsWritable({
     organizationId,
-    ...(name ? { name } : { agentName }),
-    agentId,
-    projectId,
-    messageTemplate: body.messageTemplate,
-    cronExpression: body.cronExpression,
-    timezone: body.timezone,
-    enabled: body.enabled ?? true,
-    actorUserId,
+    currentIds: [],
+    labels: body.labels,
   });
+  const name = body.name?.trim();
+  return ScheduleTriggerModel.create(
+    {
+      organizationId,
+      ...(name ? { name } : { agentName }),
+      agentId,
+      projectId,
+      messageTemplate: body.messageTemplate,
+      cronExpression: body.cronExpression,
+      timezone: body.timezone,
+      enabled: body.enabled ?? true,
+      actorUserId,
+    },
+    body.labels,
+  );
 }
 
 export async function updateScheduleTrigger(params: {
@@ -184,12 +204,18 @@ export async function updateScheduleTrigger(params: {
   userId: string;
   organizationId: string;
 }) {
-  const { id, body, userId, organizationId } = params;
+  const { id, userId, organizationId } = params;
+  const { labels, ...body } = params.body;
   const existing = await findAccessibleScheduleTriggerOrThrow({
     id,
     userId,
     organizationId,
     access: "update",
+  });
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [existing.id],
+    labels,
   });
   const isAgentAdmin = await hasAnyAgentTypeAdminPermission({
     userId,
@@ -284,13 +310,31 @@ export async function updateScheduleTrigger(params: {
     });
   }
 
-  const updated = await ScheduleTriggerModel.update(id, body);
+  if (labels !== undefined)
+    await ScheduleTriggerLabelModel.syncLabels(existing.id, labels);
+  const updated =
+    Object.keys(body).length > 0
+      ? await ScheduleTriggerModel.update(id, body)
+      : await ScheduleTriggerModel.findById(id);
 
   if (!updated) {
     throw new ApiError(404, "Schedule trigger not found");
   }
 
   return updated;
+}
+
+function assertScheduleLabelsWritable(params: {
+  organizationId: string;
+  currentIds: string[];
+  labels: z.infer<typeof UpdateScheduleTriggerBodySchema>["labels"];
+}) {
+  return assertLabelsWritable({
+    organizationId: params.organizationId,
+    kind: "schedule",
+    currentIds: params.currentIds,
+    nextLabels: params.labels,
+  });
 }
 
 async function findMatchingScheduledProject(

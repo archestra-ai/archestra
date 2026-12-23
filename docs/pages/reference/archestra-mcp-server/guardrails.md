@@ -481,6 +481,11 @@ Required RBAC permission: None
 | `icon` | `string \| null` | No |  |
 | `allowPersonal` | `boolean` | No |  |
 | `allowOrganization` | `boolean` | No |  |
+| `labels` | `object[]` | No |  |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `initialGrants` | `object[]` | No |  |
 | `initialGrants[].subject` | `object` | Yes |  |
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
@@ -507,6 +512,11 @@ Required RBAC permission: None
 | `changes.githubAppCredentialKey` | `string \| null` | No |  |
 | `changes.description` | `string` | No |  |
 | `changes.icon` | `string \| null` | No |  |
+| `changes.labels` | `object[]` | No |  |
+| `changes.labels[].key` | `string` | Yes |  |
+| `changes.labels[].value` | `string` | Yes |  |
+| `changes.labels[].keyId` | `string` | No |  |
+| `changes.labels[].valueId` | `string` | No |  |
 
 
 ### delete_runtime_credential

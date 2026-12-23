@@ -23,7 +23,7 @@ import {
 import { type FixedRole, getFixedRole } from "@archestra/shared/fixed-roles";
 import { and, eq, getTableColumns, ilike, inArray, sql } from "drizzle-orm";
 import { LRUCacheManager } from "@/cache-manager";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
 import type { OrganizationRole } from "@/types";
 import RoleCompositionModel from "./role-composition";
@@ -692,6 +692,8 @@ class OrganizationRoleModel {
     name: string;
     description?: string | null;
     permission: Permissions;
+    /** Runs in the insert's transaction, e.g. to write the role's labels. */
+    onCreated?: (roleId: string, tx: Transaction) => Promise<void>;
   }): Promise<OrganizationRole> {
     const permission = OrganizationRoleModel.sanitizePermissions(
       params.permission,
@@ -701,17 +703,21 @@ class OrganizationRoleModel {
       "OrganizationRoleModel.create: inserting",
     );
 
-    const [result] = await db
-      .insert(schema.organizationRolesTable)
-      .values({
-        id: crypto.randomUUID(),
-        organizationId: params.organizationId,
-        role: params.role,
-        name: params.name,
-        description: params.description ?? null,
-        permission: JSON.stringify(permission),
-      })
-      .returning();
+    const result = await withDbTransaction(async (tx) => {
+      const [row] = await tx
+        .insert(schema.organizationRolesTable)
+        .values({
+          id: crypto.randomUUID(),
+          organizationId: params.organizationId,
+          role: params.role,
+          name: params.name,
+          description: params.description ?? null,
+          permission: JSON.stringify(permission),
+        })
+        .returning();
+      await params.onCreated?.(row.id, tx);
+      return row;
+    });
 
     return { ...result, permission, predefined: false };
   }

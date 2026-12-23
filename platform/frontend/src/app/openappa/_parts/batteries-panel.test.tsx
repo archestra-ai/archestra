@@ -804,17 +804,23 @@ test("the credentials section names each key, says whose it is and whether it is
   expect(within(section).getAllByRole("combobox")).toHaveLength(1);
 });
 
-test("where either key serves, the section says so and whose each one is", async () => {
-  const shared = "APPA_PROVIDER_GITHUB_TOKEN";
-  const own = "APPA_PROVIDER_GITHUB_OWN_TOKEN";
+test("where a shared key stands in for personal logins, the section shows only the shared key input without pills", async () => {
+  const shared = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
+  const own = "APPA_PROVIDER_GOOGLE_WORKSPACE_TOKEN";
   batteries = [
     {
       ...githubBattery(),
+      credentials: [shared],
       optionalCredentials: [shared],
       principalCredentials: [own],
       principalFallbacks: { [own]: shared },
       credentialNotes: [
-        { variable: own, label: "GitHub login", description: null },
+        { variable: own, label: "Google login", description: null },
+        {
+          variable: shared,
+          label: "Google service account key",
+          description: "Long upstream description.",
+        },
       ],
     },
   ];
@@ -823,20 +829,16 @@ test("where either key serves, the section says so and whose each one is", async
   const section = within(await entry("github")).getByRole("region", {
     name: "Credentials",
   });
-  expect(section).toHaveTextContent(
-    "At least one is required. If a person has their own GitHub login, the battery uses it. With only the shared key, the battery blocks more actions.",
-  );
+  expect(section).not.toHaveTextContent(/At least one is required/);
+  expect(section).not.toHaveTextContent(/Google login|Each person's own/);
+  expect(section).not.toHaveTextContent(/One for everyone|Required|Optional/);
   expect(
-    within(section).getByRole("link", { name: /^Learn more/ }),
-  ).toHaveAttribute(
-    "href",
-    "https://www.openappa.com/battery-github#credentials",
+    within(section).getByRole("combobox", {
+      name: "Google service account key",
+    }),
+  ).toHaveAccessibleDescription(
+    "Checks file permissions and workspace members across your Google Workspace.",
   );
-  expect(section).toHaveTextContent(
-    /GitHub login ?Each person's own ?Nothing to set here\. .*the MCP server this battery is attached to/,
-  );
-  expect(section).toHaveTextContent(new RegExp(`${shared} ?One for everyone`));
-  expect(section).not.toHaveTextContent(/Required|Optional/);
 });
 
 test("a battery that needs only each person's own key still says so", async () => {

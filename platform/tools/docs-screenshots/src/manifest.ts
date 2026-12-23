@@ -713,6 +713,55 @@ export const SHOTS: Shot[] = [
     route: () => "/openappa/batteries",
   },
   {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_add-credential",
+    route: () => "/settings/credentials",
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Add credential" })
+        .first()
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Choose icon" }).click();
+      await page.getByLabel("Search logos").fill("Google Drive");
+      await page
+        .getByRole("button", { name: /Google Drive/i })
+        .first()
+        .click();
+      await dialog.getByLabel("Name").fill("Google Workspace service account");
+      await dialog.getByRole("combobox", { name: "Provided by" }).click();
+      await page.getByRole("option", { name: "Organization" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_configure",
+    route: () => "/openappa/batteries?battery=google-workspace",
+    viewport: { width: 1440, height: 1100 },
+    prepare: async (page) => {
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("Google service account key").waitFor();
+      if (await dialog.getByText("Not attached to a server yet.").isVisible()) {
+        await dialog.getByRole("combobox", { name: "MCP server" }).click();
+        await page.getByRole("option", { name: /Google Drive/ }).click();
+        await dialog.getByRole("button", { name: "Attach" }).click();
+      }
+      await dialog.getByText("google_drive__*").waitFor();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_install-server",
+    route: () => "/mcp/registry",
+    prepare: async (page) => {
+      await page.getByRole("button", { name: "Install Google Drive" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/platform-openappa_policy",
     // The file workspace, which the Policy tab does not open yet.
     route: () => "/openappa/policy/workspace",

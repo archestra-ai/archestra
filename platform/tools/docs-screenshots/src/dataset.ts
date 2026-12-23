@@ -200,6 +200,7 @@ export const REMOTE_MCP_SERVERS = [
   { name: "PagerDuty", description: "Incidents, services, and on-call schedules", serverUrl: "https://mcp.pagerduty.com/mcp" },
   { name: "Atlassian", description: "Jira issues and Confluence pages", serverUrl: "https://mcp.atlassian.com/v1/mcp" },
   { name: "GitHub", description: "Repositories, issues, and pull requests", serverUrl: "https://api.githubcopilot.com/mcp/" },
+  { name: "Google Drive", description: "Search, read, and create Drive files", serverUrl: "https://drivemcp.googleapis.com/mcp/v1" },
   { name: "Slack", description: "Channels, messages, and threads", serverUrl: "https://mcp.slack.com/mcp" },
   // Token header sign-in, so its Install dialog asks for a key.
   {
@@ -221,6 +222,7 @@ export const REMOTE_MCP_SERVERS = [
 /** Catalog entries that reuse the icon of their public MCP catalog entry (`mcp-catalog/data/mcp-evaluations`). */
 export const MCP_CATALOG_ICONS: Record<string, string> = {
   GitHub: "githubcopilot__remote-mcp.json",
+  "Google Drive": "drivemcp__remote-mcp.json",
   Slack: "slack__remote-mcp.json",
 };
 

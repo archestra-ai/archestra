@@ -538,9 +538,9 @@ const CREDENTIAL_FAILURES: Record<CredentialFailure, string> = {
 const CONSUMER_ID = "openappa-helper-bridge";
 /** The helper's own execution budget inside the container. */
 const HELPER_EXEC_TIMEOUT_SECONDS = 4;
-/** Where an OpenAPPA command external reads the milliseconds it has to answer. */
 /** Names the person to a helper, as the runtime names them to a command external. */
 const PRINCIPAL_VARIABLE = "APPA_PRINCIPAL";
+/** Where an OpenAPPA command external reads the milliseconds it has to answer. */
 const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
 /**
  * Wall-clock budget for one helper consult, container materialization

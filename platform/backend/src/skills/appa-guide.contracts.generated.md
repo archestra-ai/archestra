@@ -1704,6 +1704,23 @@ If a command requires credentials, specify `token_env` with an environment varia
 
 OpenAPPA does not require credential variables to be present at policy load time; the process must handle missing credentials at runtime.
 
+### Session principal credentials
+
+A command can act for the [session principal](#session-principal). Two fields of its binding control this:
+
+| Field | Effect |
+|---|---|
+| `principal_token_env` | One variable name or a list. The command gets the credentials that the session principal supplied under these names. The command also gets `APPA_PRINCIPAL`. |
+| `principal = true` | The command gets `APPA_PRINCIPAL` only. |
+
+`APPA_PRINCIPAL` contains the email address of the session principal. Names in `principal_token_env` must start with `APPA_PROVIDER_`. A name must not be in `token_env` too.
+
+If the session has no principal, or the principal did not supply a credential, OpenAPPA does not start the command. The consult has no answer, and the call is refused. OpenAPPA does not use a variable of its own environment or a `token_env` credential instead.
+
+A person supplies a credential with `appa ui --battery <name> --principal <address>`. OpenAPPA keeps it in the credential store beside the root config, separately for each principal.
+
+In a battery, only the policy file of the `multi-user` target can contain these fields.
+
 ### The consult request
 
 Consult requests send a standardized JSON payload to external components across HTTP and local command transports:

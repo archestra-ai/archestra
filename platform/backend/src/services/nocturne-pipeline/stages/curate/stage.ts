@@ -233,7 +233,7 @@ function bounded(detail: string | null): string | null {
 function failureWords(kind: string): string {
   switch (kind) {
     case "timed_out":
-      return "it ran out of time";
+      return "it stopped making progress";
     case "model_failed":
       return "a model call failed";
     case "truncated":
@@ -461,7 +461,9 @@ async function startScopeAgent(
       commit_sha: repo?.commit ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,
-      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
+      system_prompt:
+        curatorAgentSystemPrompt(repo ? "repo" : "personal") +
+        (scope.guidance?.costliest ?? ""),
       model: chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,

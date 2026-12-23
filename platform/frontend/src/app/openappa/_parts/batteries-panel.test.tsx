@@ -100,6 +100,8 @@ const githubBattery = (installs: Install[] = []): Battery => ({
   scope: "catalogs",
   helpers: ["github_read_repo"],
   credentials: ["APPA_PROVIDER_GITHUB_TOKEN"],
+  optionalCredentials: [],
+  principalCredentials: [],
   setup: null,
   installs,
 });
@@ -118,11 +120,13 @@ const declaredGithub = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
       {
         variable: "APPA_PROVIDER_GITHUB_TOKEN",
         key: null,
+        optional: false,
         source: null,
         readers: ["github"],
       },
     ],
     helpers: ["github_read_repo"],
+    principalCredentials: [],
     ...fields,
   });
 /** A declared battery the enforced composition holds as it is declared, unless `served` says otherwise. */
@@ -515,6 +519,7 @@ test("binding a credential writes that variable alone", async () => {
   const retained = {
     variable: "APPA_SECOND_TOKEN",
     key: "retained-token",
+    optional: false,
     source: "binding" as const,
     readers: ["github"],
   };
@@ -539,6 +544,7 @@ test("binding a credential writes that variable alone", async () => {
                 {
                   variable: "APPA_PROVIDER_GITHUB_TOKEN",
                   key: "github-token",
+                  optional: false,
                   source: "binding",
                   readers: ["github"],
                 },
@@ -582,6 +588,7 @@ test("a variable another entry reads is never unset, and the row says so", async
           {
             variable: "APPA_PROVIDER_GITHUB_TOKEN",
             key: "github-token",
+            optional: false,
             source: "binding",
             readers: ["github", "acme"],
           },
@@ -748,6 +755,41 @@ test("a battery not yet included binds its credential without attaching a server
   expect(row).toHaveTextContent("Not attached to a server yet.");
 });
 
+test("a battery that uses each person's own account says so, and asks for its shared key as optional", async () => {
+  const shared = "APPA_PROVIDER_GITHUB_TOKEN";
+  const [credential] = declaredGithub().credentials;
+  batteries = [
+    {
+      ...githubBattery(),
+      optionalCredentials: [shared],
+      principalCredentials: ["APPA_PROVIDER_GITHUB_OWN_TOKEN"],
+    },
+  ];
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        status: "active",
+        credentials: [{ ...credential, optional: true }],
+        principalCredentials: ["APPA_PROVIDER_GITHUB_OWN_TOKEN"],
+      }),
+    ],
+  });
+  show();
+  const dialog = await entry("github");
+  expect(
+    within(dialog).getByRole("region", { name: "Personal accounts" }),
+  ).toHaveTextContent("Each person uses their own connection to this server.");
+  expect(
+    within(dialog).getByRole("combobox", {
+      name: /^APPA_PROVIDER_GITHUB_TOKEN ?Optional$/,
+    }),
+  ).toBeInTheDocument();
+  // Nobody is asked to bind a key for a variable each person supplies.
+  expect(
+    within(dialog).queryByRole("combobox", { name: /OWN_TOKEN/ }),
+  ).not.toBeInTheDocument();
+});
+
 test("the credentials section links to where credentials are set up", async () => {
   show();
   const row = await entry("github");
@@ -767,6 +809,8 @@ const jevBattery = (installs: Install[] = []): Battery => ({
   scope: "organization",
   helpers: ["jev-annotator.py"],
   credentials: ["APPA_PROVIDER_JEV_API_KEY"],
+  optionalCredentials: [],
+  principalCredentials: [],
   setup: null,
   installs,
 });
@@ -785,11 +829,13 @@ const declaredJev = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
       {
         variable: "APPA_PROVIDER_JEV_API_KEY",
         key: null,
+        optional: false,
         source: null,
         readers: ["jev"],
       },
     ],
     helpers: ["jev-annotator.py"],
+    principalCredentials: [],
     ...fields,
   });
 
@@ -1195,6 +1241,7 @@ test("a binding to a key the loaded credential list does not hold reads as missi
           {
             variable: "APPA_PROVIDER_GITHUB_TOKEN",
             key: "retired-token",
+            optional: false,
             source: "binding",
             readers: ["github"],
           },
@@ -1223,6 +1270,7 @@ test("a reader who cannot load credentials sees the bound key without a verdict 
           {
             variable: "APPA_PROVIDER_GITHUB_TOKEN",
             key: "github-token",
+            optional: false,
             source: "binding",
             readers: ["github"],
           },
@@ -1251,6 +1299,7 @@ test("a reader who can read credentials but not bind sees the bound credential b
           {
             variable: "APPA_PROVIDER_GITHUB_TOKEN",
             key: "github-token",
+            optional: false,
             source: "binding",
             readers: ["github"],
           },
@@ -1676,6 +1725,7 @@ test("a key the policy text sets is locked to the repository line", async () => 
           {
             variable: "APPA_PROVIDER_GITHUB_TOKEN",
             key: "github-token",
+            optional: false,
             source: "policy",
             readers: ["github"],
           },
@@ -1728,6 +1778,7 @@ test("a key the policy text sets outside GitHub sync points at the configuration
           {
             variable: "APPA_PROVIDER_GITHUB_TOKEN",
             key: "github-token",
+            optional: false,
             source: "policy",
             readers: ["github"],
           },

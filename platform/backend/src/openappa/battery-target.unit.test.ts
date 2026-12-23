@@ -17,13 +17,17 @@ const external = (command: string): BatteryExternal => ({
   kind: "annotators",
   name: "acme.visibility",
   command: ["python3", command],
-  tokenEnv: TOKEN,
+  tokenEnv: [TOKEN],
+  principalTokenEnv: [],
+  principal: false,
 });
 
 const multiUser: BatteryTargetView = {
   policy: "multi-user policy",
   credentials: [TOKEN, REGION],
   targetCredentials: [TOKEN],
+  optionalCredentials: [],
+  principalCredentials: [],
   externals: [external("visibility-multi-user.py")],
   annotators: ["acme.visibility"],
   routedAnnotators: ["acme.visibility"],
@@ -49,6 +53,8 @@ const baseOnly: DeployedBattery = {
   target: null,
   basePolicy: "base policy",
   credentials: [REGION],
+  optionalCredentials: [],
+  principalCredentials: [],
   externals: [],
   annotators: [],
   routedAnnotators: [],
@@ -69,11 +75,24 @@ describe("deployBattery", () => {
       target: { name: "multi-user", policy: "multi-user policy" },
       basePolicy: "base policy",
       credentials: [TOKEN, REGION],
+      optionalCredentials: [],
+      principalCredentials: [],
       externals: [external("visibility-multi-user.py")],
       annotators: ["acme.visibility"],
       routedAnnotators: ["acme.visibility"],
       setup: ["Create an app.", "Set its token."],
     } satisfies DeployedBattery);
+  });
+
+  test("only a credential the battery works without may stay unbound", () => {
+    const deploys = (unbound: string) =>
+      deployBattery({
+        battery: battery({ optionalCredentials: [TOKEN] }),
+        isBound: (variable) => variable !== unbound,
+        sandboxEnabled: true,
+      }).target?.name ?? null;
+    expect(deploys(TOKEN)).toBe("multi-user");
+    expect(deploys(REGION)).toBe(null);
   });
 
   test.each([

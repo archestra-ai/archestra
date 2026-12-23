@@ -13,7 +13,12 @@ export interface BatteryExternal {
   kind: string
   name: string
   command: Array<string>
-  tokenEnv?: string
+  /** The variables it reads that everyone shares. */
+  tokenEnv: Array<string>
+  /** The variables it reads with the value of the person the session acts for. */
+  principalTokenEnv: Array<string>
+  /** Whether it acts for that person, with or without their credential. */
+  principal: boolean
 }
 
 export interface BatteryFileInput {
@@ -63,6 +68,10 @@ export interface BatteryTargetView {
   credentials: Array<string>
   /** The variables the target policy itself reads, without the base's. */
   targetCredentials: Array<string>
+  /** The `credentials` the battery works without. */
+  optionalCredentials: Array<string>
+  /** The variables each person supplies their own value for, apart from `credentials`. */
+  principalCredentials: Array<string>
   externals: Array<BatteryExternal>
   annotators: Array<string>
   routedAnnotators: Array<string>

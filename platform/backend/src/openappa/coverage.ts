@@ -285,6 +285,8 @@ class OpenAppaCoverageService {
         include: battery.include,
         namespaces: battery.namespaces,
         credentials: battery.credentials,
+        optionalCredentials: battery.optionalCredentials,
+        principalCredentials: battery.principalCredentials,
         benefit: battery.benefit,
         setup: battery.setup,
         newlyCovered: wouldGovern(battery.files, serverTools),

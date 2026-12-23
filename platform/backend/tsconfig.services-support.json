@@ -117,7 +117,6 @@
     "src/services/oauth-client-credentials.ts",
     "src/services/oauth-client-providers.ts",
     "src/services/oauth-client-revocation.ts",
-    "src/services/oauth-refresh-classification.ts",
     "src/services/oauth-refresh-replay.ts",
     "src/services/oauth-revocation-rate-limit.ts",
     "src/services/oauth-service-account.ts",

@@ -904,6 +904,70 @@ describe("a battery with targets", () => {
     });
   });
 
+  test("a battery is ready while only the credential it works without is unbound", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Acme prod",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "acme_prod__list",
+      rawName: "list",
+    });
+    config.daggerRuntime.enabled = true;
+    const { entry } = await uploadTargetedAcme({
+      organizationId,
+      userId,
+      optional: true,
+    });
+    await declare({
+      organizationId,
+      userId,
+      content: root(entry, ["acme_prod"]),
+    });
+    const { batteries } =
+      await openappaBatteriesService.policyDeclarations(organizationId);
+    expect(batteries.find(({ name }) => name === "acme")).toMatchObject({
+      status: "active",
+      composed: true,
+      credentials: [{ variable: ACME_TOKEN, key: null, optional: true }],
+    });
+    const { content, lastError } =
+      await openappaBatteriesService.recompile(organizationId);
+    expect(lastError).toBeNull();
+    // The target's own rule composes, not the base alone.
+    expect(content).toContain("acme.visibility");
+
+    // Once bound, losing its value leaves the battery's rules in force too.
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: ACME_TOKEN,
+      key: "acme-token",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "acme-token",
+    });
+    const after = await openappaBatteriesService.recompile(organizationId);
+    expect(after.content).toContain("acme.visibility");
+    expect(
+      (
+        await openappaBatteriesService.policyDeclarations(organizationId)
+      ).batteries.find(({ name }) => name === "acme"),
+    ).toMatchObject({ status: "active", composed: true });
+  });
+
   test("the remedies and audience views read a deployed target's rule in place of the base rule it shadows", async ({
     makeOrganization,
     makeUser,
@@ -1484,6 +1548,8 @@ command = ["python3", "check.py"]
 async function uploadTargetedAcme(params: {
   organizationId: string;
   userId: string;
+  /** Whether the target works without its credential. */
+  optional?: boolean;
 }) {
   const empty = "[policy]\nversion = 2\n";
   return openappaBatteriesService.uploadPackage({
@@ -1499,6 +1565,7 @@ policy = "single-user.toml"
 
 [battery.targets.multi-user]
 policy = "multi-user.toml"
+${params.optional ? `optional_credentials = ["${ACME_TOKEN}"]` : ""}
 `,
       },
       {

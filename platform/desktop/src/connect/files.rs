@@ -385,6 +385,16 @@ pub(crate) fn rename_over_existing(temporary: &Path, path: &Path) -> io::Result<
     rename(temporary, path).map(|()| true)
 }
 
+/// Whether [`rename_over_existing`] can fail with the file at another name
+/// ([`put_back`]): only on Windows.
+pub(crate) fn replace_can_stop_halfway() -> bool {
+    #[cfg(test)]
+    if tests::REPLACE_FAILS.get() {
+        return true;
+    }
+    cfg!(windows)
+}
+
 /// What [`exchange`] did.
 #[derive(Debug)]
 enum Exchange {

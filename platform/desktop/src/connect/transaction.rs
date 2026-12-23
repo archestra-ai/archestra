@@ -450,6 +450,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             stats: &self.stats,
             progress: self.engine.progress,
             set_aside: &self.set_aside,
+            journal: Some((self.engine.env.home(), &self.app.client_id)),
             before_change,
         }
     }

@@ -112,6 +112,7 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
             stats: &stats,
             progress: engine.progress,
             set_aside: &RefCell::default(),
+            journal: None,
             before_change: &go_on,
         },
         env: engine.env,

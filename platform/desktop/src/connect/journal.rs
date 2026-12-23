@@ -151,6 +151,15 @@ pub(crate) fn load(home: &Path, client_id: &str) -> Result<Option<Journal>, Jour
 }
 
 impl Journal {
+    /// Whether a rollback of this journal edits `file`. A command, and the
+    /// undo of one, may leave a file as it is.
+    pub(crate) fn puts_back(&self, file: &Path) -> bool {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.before.as_ref())
+            .any(|before| !before.is_command() && before.files().iter().any(|named| named == file))
+    }
+
     pub(crate) fn save(&self, home: &Path) -> io::Result<()> {
         let path = journal_path(home, &self.client_id);
         let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;

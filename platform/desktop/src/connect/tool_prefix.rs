@@ -166,6 +166,7 @@ fn sync_locked(
             stats: &stats,
             progress: engine.progress,
             set_aside: &RefCell::default(),
+            journal: None,
             before_change: &go_on,
         };
         let outcome = edit::json_edit(

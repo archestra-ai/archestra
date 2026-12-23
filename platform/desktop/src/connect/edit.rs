@@ -27,7 +27,11 @@
 //! On Windows that rename can fail halfway, or its process can die in it,
 //! and the file is then at another name. Every edit puts such a file back
 //! before 1 (`finish_replaces`): nothing reads it as deleted, least of all
-//! the undo of the run that failed.
+//! the undo of the run that failed. Something must come back to the file for
+//! that. The journal does: a rollback, or the next run, edits each file that
+//! it names. An edit of a file that no journal names (a tidy, the sweep of a
+//! leftover, an undo with nothing to put back) uses the plain rename there,
+//! which fails with the file in its place.
 
 use std::cell::RefCell;
 use std::fs;
@@ -38,6 +42,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use super::files::{self, LinkError, Snapshot};
+use super::journal;
 use super::json_text::{Document, JsonError};
 use super::lock::{DirLock, LockError, LockStats};
 use super::progress::{Line, Progress};
@@ -142,8 +147,21 @@ pub(crate) struct EditCx<'a> {
     /// Files from before that could not go back to their names, each a
     /// sentence that says where it is: another program made a new one.
     pub set_aside: &'a RefCell<Vec<String>>,
+    /// The home folder and the app of the run whose journal has the entries
+    /// of these edits. `None`: they keep no journal.
+    pub journal: Option<(&'a Path, &'a str)>,
     /// Runs after the journal entry and before the change.
     pub before_change: &'a dyn Fn() -> Result<(), StepError>,
+}
+
+impl EditCx<'_> {
+    /// Whether a rollback comes back to `file`, in this run or the next: the
+    /// journal on the disk names it now.
+    fn comes_back_to(&self, file: &Path) -> bool {
+        self.journal.is_some_and(|(home, app)| {
+            matches!(journal::load(home, app), Ok(Some(journal)) if journal.puts_back(file))
+        })
+    }
 }
 
 /// One edit of `file`. `compute` gets the fresh read and the folders this
@@ -159,6 +177,8 @@ pub(crate) fn edit<T>(
 ) -> Result<T, StepError> {
     // A link to a file that was moved away names no file.
     finish_replaces(cx, &files::end_of_links(file), lock)?;
+    // The journal has the name that the setup knows the file by.
+    let named = file;
     let file = files::real_path(file).map_err(|error| match error {
         LinkError::Dangling { target } => StepError::DanglingLink {
             link: file.to_path_buf(),
@@ -205,7 +225,12 @@ pub(crate) fn edit<T>(
                 Some(files::write_temporary(&file, &bytes, mode).map_err(&io_error)?)
             }
         };
-        let placed = place(cx, &file, lock, &snapshot, temporary.as_deref());
+        let replace = if files::replace_can_stop_halfway() && !cx.comes_back_to(named) {
+            Replace::Rename
+        } else {
+            Replace::OneStep
+        };
+        let placed = place(cx, &file, lock, &snapshot, temporary.as_deref(), replace);
         if !matches!(placed, Ok(true))
             && let Some(temporary) = &temporary
         {
@@ -234,6 +259,18 @@ pub(crate) fn edit<T>(
             file.display()
         )));
     }
+}
+
+/// How [`place`] replaces a file that is there. A new file is always renamed
+/// to its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Replace {
+    /// [`files::rename_over_existing`]: a file that was deleted right after
+    /// the check does not come back.
+    OneStep,
+    /// [`files::rename`]: a deleted file can come back, but the file is
+    /// always at its name.
+    Rename,
 }
 
 /// Takes the lock of `file`.
@@ -295,6 +332,7 @@ fn place(
     lock: LockKind,
     snapshot: &Snapshot,
     temporary: Option<&Path>,
+    replace: Replace,
 ) -> Result<bool, StepError> {
     let io_error = StepError::io(file);
     let _guard = hold(cx, file, lock)?;
@@ -308,10 +346,10 @@ fn place(
         hook(file);
     }
     match temporary {
-        Some(temporary) if snapshot.bytes.is_some() => {
+        Some(temporary) if snapshot.bytes.is_some() && replace == Replace::OneStep => {
             return files::rename_over_existing(temporary, file).map_err(&io_error);
         }
-        // The edit makes the file.
+        // The edit makes the file, or nothing would come back to it.
         Some(temporary) => files::rename(temporary, file).map_err(&io_error)?,
         None => match fs::remove_file(file) {
             Ok(()) => {}

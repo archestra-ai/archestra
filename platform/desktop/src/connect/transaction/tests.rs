@@ -1429,6 +1429,75 @@ fn a_file_from_before_that_cannot_go_back_is_named() {
     }
 }
 
+/// The tidy after a disconnect has no journal, and nothing says when it
+/// fails: a file that a replace moved away for good would be lost without a
+/// word. It uses no replace that can stop halfway, so the file is there.
+#[test]
+fn the_tidy_after_a_disconnect_leaves_no_file_at_another_name() {
+    for (set, file, rel) in [
+        ("jsonSet", settings_file(), ".claude/settings.json"),
+        (
+            "tomlSet",
+            file("codexHome", "config.toml"),
+            ".codex/config.toml",
+        ),
+    ] {
+        let home = Home::new();
+        home.write(".codex/config.toml", "model = \"gpt-5\"\n");
+        let before = home.tree();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        let key = |id: &str| json!({"id": id, "type": set, "file": file, "at": ["made", id], "value": "1"});
+        // The parent that the first setup made is still in use when the
+        // disconnect takes its key out: it goes with the tidy.
+        run.connect(&plan(json!([key("a")]))).expect("connect");
+        run.connect(&plan_with("s2", json!([key("b"), key("a")])))
+            .expect("again");
+        let edits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = edits.clone();
+        run.hooks.after_rename = Some(Arc::new(move |_: &Path| {
+            // Both keys are out. The next edit is the tidy.
+            if counted.fetch_add(1, Ordering::SeqCst) == 1 {
+                REPLACE_FAILS.set(true);
+                REFUSED_MOVES.set(usize::MAX);
+            }
+        }));
+        run.disconnect().expect("disconnect");
+        REPLACE_FAILS.set(false);
+        REFUSED_MOVES.set(0);
+        assert!(home.file(rel).exists(), "{set}: the file is gone");
+        assert_eq!(edits.load(Ordering::SeqCst), 3, "{set}");
+        assert_eq!(home.tree(), before, "{set}");
+    }
+}
+
+/// The person emptied a list that the setup had made: the undo takes the
+/// empty list away and has nothing to put back, so the journal does not
+/// name the file. No rollback would come back for it.
+#[test]
+fn an_undo_that_journals_nothing_leaves_no_file_at_another_name() {
+    let home = Home::new();
+    let before = home.tree();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(json!([
+        {"id": "l", "type": "jsonListAdd", "file": settings_file(), "at": ["made"], "values": ["x"]}
+    ])))
+    .expect("connect");
+    home.edit_json(".claude/settings.json", &["made"], Some(json!([])));
+    REPLACE_FAILS.set(true);
+    REFUSED_MOVES.set(usize::MAX);
+    let outcome = run.disconnect();
+    REPLACE_FAILS.set(false);
+    REFUSED_MOVES.set(0);
+    assert!(
+        home.file(".claude/settings.json").exists(),
+        "the file is gone: {outcome:?}"
+    );
+    outcome.expect("disconnect");
+    assert_eq!(home.tree(), before);
+}
+
 #[test]
 fn a_writer_that_saves_an_older_copy_is_seen_by_the_read_back() {
     let home = Home::new();

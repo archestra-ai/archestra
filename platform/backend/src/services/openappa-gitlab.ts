@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import type { GitAccess } from "@/git-hosts/git-access";
 import { gitClient } from "@/git-hosts/git-access";
 import {
@@ -103,10 +104,10 @@ class OpenAppaGitlab {
         )
         .map((entry) => entry.path)
         .sort();
-      if (paths.length > MAX_POLICY_TESTS)
+      if (paths.length > OPENAPPA_VALIDATIONS_MAX)
         throw new ApiError(
           400,
-          `Choose a test directory with at most ${MAX_POLICY_TESTS} .appa files`,
+          `Choose a test directory with at most ${OPENAPPA_VALIDATIONS_MAX} .appa files`,
         );
       if (paths.length === 0 && !params.allowEmpty)
         throw new ApiError(
@@ -587,7 +588,6 @@ async function deleteBranch(params: {
 const POLICY_MAX_BYTES = 1024 * 1024;
 const POLICY_TEST_MAX_BYTES = 65536;
 const POLICY_TESTS_MAX_BYTES = 524288;
-const MAX_POLICY_TESTS = 32;
 
 /** GitLab failures become API errors that name what went wrong. */
 async function withGitlabErrors<T>(fn: () => Promise<T>): Promise<T> {

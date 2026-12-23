@@ -257,6 +257,76 @@ test("confirmed publication offers a return action without opening the diff", ()
   expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
 });
 
+const attachValidation = {
+  path: "traces/docs-microsoft-learn.appa",
+  content: "# Text from the docs server is not trusted\nappa/do_something {}\n",
+};
+
+test("a preview shows the validations the change adds, how each replayed, and those it removes", () => {
+  render(
+    <OpenAppaPolicyChange
+      output={{
+        structuredContent: {
+          ...saved,
+          stage: "preview",
+          after: "starter with a battery",
+          validationFiles: [
+            attachValidation,
+            { ...attachValidation, path: "traces/wiki-notion.appa" },
+          ],
+          validations: [
+            { path: attachValidation.path, status: "passed" },
+            { path: "traces/wiki-notion.appa", status: "cannot_run" },
+            { path: "traces/saved-before.appa", status: "passed" },
+          ],
+          removedValidations: ["traces/old-battery.appa"],
+        },
+      }}
+    />,
+  );
+  expect(screen.getAllByText("Adds the validation")).toHaveLength(2);
+  expect(
+    screen.getByText(attachValidation.path).parentElement,
+  ).toHaveTextContent("Passed");
+  expect(
+    screen.getByText("traces/wiki-notion.appa").parentElement,
+  ).toHaveTextContent("Could not run");
+  expect(
+    screen.getAllByText(/Text from the docs server is not trusted/),
+  ).toHaveLength(2);
+  expect(
+    screen.getByText("traces/old-battery.appa").parentElement,
+  ).toHaveTextContent("Removes the validation");
+  expect(screen.queryByText("traces/saved-before.appa")).toBeNull();
+});
+
+test.each([
+  [{ run: { files: [{ status: "passed" }] } }, "validation passed", true],
+  [{ run: { files: [{ status: "failed" }] } }, "validation failed", false],
+  [{ run: null, runError: "busy" }, "validation could not run", false],
+])(
+  "a policy saved with a validation reports how it ran: %o",
+  (ran, detail, good) => {
+    render(
+      withQueries(
+        <OpenAppaPolicyCompletion
+          output={{
+            structuredContent: {
+              ...saved,
+              validationFiles: [attachValidation],
+              ...ran,
+            },
+          }}
+        />,
+      ),
+    );
+    expect(screen.getByText(new RegExp(detail))).toBeVisible();
+    expect(
+      screen.getByText("Saved revision 1").className.includes("emerald"),
+    ).toBe(good);
+  },
+);
+
 test.each([
   { ...saved, enforcement: { enabled: false } },
   { ...saved, effective: { error: "Composition failed", batteries: [] } },

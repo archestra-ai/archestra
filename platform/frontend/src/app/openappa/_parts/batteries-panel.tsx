@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileCode,
   FolderGit2,
+  Info,
   KeyRound,
   Loader2,
   Pencil,
@@ -91,6 +92,7 @@ import {
   useAppaGithubSync,
   useAppaSelfService,
 } from "@/lib/openappa-github-sync.query";
+import { useOpenAppaPolicyTests } from "@/lib/openappa-policy-tests.query";
 import {
   type RuntimeCredentialDefinition,
   useCanUseEveryCredential,
@@ -643,6 +645,8 @@ function BatteryDialog({
       !organizationWide &&
       editable.size > 0 &&
       (included?.source ?? summary?.source) !== "upload");
+  // The server this dialog attached last, for the offer to check it.
+  const [attached, setAttached] = useState<string | null>(null);
   const [staged, setStaged] = useState<StagedChanges>(NOTHING_STAGED);
   const stagedChanges = stagedBatteryChanges(staged, battery);
   // A server's editor saves through one tool call, which changes a bounded
@@ -954,6 +958,15 @@ function BatteryDialog({
               these changes to change more.
             </p>
           )}
+          {attached !== null && governed.has(attached) && (
+            <ValidateAttachedNotice
+              battery={battery}
+              server={{ id: attached, name: catalogName(attached) }}
+              prefix={
+                servers.find(({ catalogId }) => catalogId === attached)?.target
+              }
+            />
+          )}
           {summary && (writable || staging) && (
             <AttachServerPicker
               batteryName={summary.name}
@@ -978,7 +991,12 @@ function BatteryDialog({
                       onAttach: (catalogId, onSuccess) =>
                         create.mutate(
                           { batteryName: row.name, catalogId },
-                          { onSuccess },
+                          {
+                            onSuccess: () => {
+                              setAttached(catalogId);
+                              onSuccess();
+                            },
+                          },
                         ),
                     }
                   : {
@@ -1611,6 +1629,44 @@ function CredentialOptionLabel({
       <RuntimeCredentialIcon icon={icon} className="size-4" size={16} />
       <span className="truncate">{name}</span>
     </span>
+  );
+}
+
+/** After a direct attach: the assistant writes and runs the server's validation. */
+function ValidateAttachedNotice({
+  battery,
+  server,
+  prefix,
+}: {
+  battery: ReturnType<typeof launchBattery>;
+  server: { id: string; name: string };
+  /** What the server's tools are named under in a validation. */
+  prefix: string | undefined;
+}) {
+  const { data: saved } = useOpenAppaPolicyTests(true);
+  const checked = saved?.files.some(({ content }) =>
+    content.includes(`mcp/${prefix}/`),
+  );
+  if (!saved || checked) return null;
+  return (
+    <InlineNotice
+      variant="info"
+      action={
+        <OpenAppaChatButton
+          batteryChange={{ promptKey: "validateBattery", battery, server }}
+          permissions={{ guardrailsPolicy: ["update"] }}
+          variant="outline"
+          size="xs"
+        >
+          <span>Write validation</span>
+        </OpenAppaChatButton>
+      }
+    >
+      <Info />
+      <span className="font-medium">
+        No validation checks {server.name} yet
+      </span>
+    </InlineNotice>
   );
 }
 

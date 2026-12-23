@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { githubPolicyTestVersion } from "@/openappa/policy-test-hashes";
@@ -556,12 +557,11 @@ class OpenAppaPolicyTestsModel {
       .from(runs)
       .where(eq(runs.organizationId, organizationId))
       .orderBy(desc(runs.createdAt), desc(runs.id))
-      .limit(RECENT_RUNS + MAX_SAVED_FILES);
+      .limit(RECENT_RUNS + OPENAPPA_VALIDATIONS_MAX);
   }
 }
 
 const RECENT_RUNS = 20;
-const MAX_SAVED_FILES = 32;
 
 /**
  * Runs past the newest 20, except the newest run holding each saved file's

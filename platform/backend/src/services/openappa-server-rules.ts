@@ -37,8 +37,13 @@ import {
   withRequester,
   withServerRulesFolderIncluded,
 } from "@/openappa/policy-text";
+import { serverValidationsRefusal } from "@/openappa/validation-inspection";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { policyDiff } from "@/services/guardrails-policy-proposal";
+import {
+  attachValidationPath,
+  validationsForChange,
+} from "@/services/openappa-attach-validations";
 import {
   githubFetch,
   githubJson,
@@ -70,6 +75,7 @@ import {
   syncAppaGithubPolicy,
 } from "@/services/openappa-github-sync";
 import { withOpenAppaLease } from "@/services/openappa-leases";
+import { replaySavedValidations } from "@/services/openappa-policy-tests";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 
@@ -316,14 +322,36 @@ export async function previewServerBatteryChange(
 ) {
   const change = await checkedBatteryChange(params);
   const autoMerge = autoMergeActive(change.source);
+  const { validations } = change;
+  const needsValidation = validations?.needed ?? [];
+  // Its own validations alone: another server's may name what this user may
+  // not see.
+  const replayed = validations?.added.length
+    ? await replaySavedValidations({
+        organizationId: params.organizationId,
+        userId: params.userId,
+        proposedPolicy: {
+          content: change.after,
+          expectedRevision: change.revision,
+        },
+        suite: {
+          collection: validations.collection,
+          files: validations.added,
+        },
+      })
+    : null;
   return {
     stage: "preview" as const,
     delivery: "pull_request" as const,
     ...change.view,
+    ...(needsValidation.length > 0 ? { needsValidation } : {}),
+    ...(replayed ? { validations: replayed } : {}),
     autoMerge,
     instruction: !change.view.valid
       ? "The change does not validate; tell the user why, from errors, and stop."
-      : `If this is the change the user asked for, say in one sentence what it does to agents, then call propose_guardrails_server_rules_change now with the same battery and expectedCommit and a plain summary. The user is shown this preview's diff and asked to approve that call before it runs, so do not ask them in text as well. ${autoMerge ? "Auto-merge is on: once approved, the pull request merges by itself when its checks pass." : "Once approved, the pull request opens for the user to merge."}`,
+      : needsValidation.length > 0
+        ? "Do not propose this yet. No validation checks the servers in `needsValidation` under this battery. For each entry write one validation of the battery's main promise for that server, from its `rules`, as **Validate an attached battery** in the appa-guide skill's references/validation.md says: it may call only that server's tools and appa/do_something. Then preview again with the same battery and expectedCommit, and each server's file as its `validation`."
+        : `If this is the change the user asked for, say in one sentence what it does to agents, then call propose_guardrails_server_rules_change now with the same battery, its validations included, the same expectedCommit and a plain summary that says what each validation checks. The user is shown this preview's diff and asked to approve that call before it runs, so do not ask them in text as well. ${autoMerge ? "Auto-merge is on: once approved, the pull request merges by itself when its checks pass." : "Once approved, the pull request opens for the user to merge."}`,
   };
 }
 
@@ -337,6 +365,9 @@ export async function proposeServerBatteryChange(
   const change = await checkedBatteryChange(params);
   if (!change.view.valid)
     throw new ApiError(400, change.view.errors.join("\n"));
+  const { added = [], removed = [] } = change.validations ?? {};
+  const pathList = (paths: string[]) =>
+    listedNames(paths.map((path) => `\`${path}\``));
   const requester = await UserModel.getById(params.userId);
   const [first] = change.servers;
   const names = listedNames(change.servers.map(({ server }) => server.name));
@@ -357,6 +388,14 @@ export async function proposeServerBatteryChange(
     "",
     `Requested in ${archestraMcpBranding.appName} by ${requester?.name ?? "a user"}${requester?.email ? ` (${requester.email})` : ""}, who may edit ${await ownersAsNamedFor({ organizationId: params.organizationId, userId: params.userId, servers: owners })} in the MCP registry.`,
     `This changes \`${change.source.path}\` only in which batteries govern the tools of ${names}. It applies once merged and pulled by Git sync.`,
+    ...(added.length > 0
+      ? [
+          `It adds ${pathList(added.map((file) => file.path))}, which ${added.length > 1 ? "check" : "checks"} what the battery decides there.`,
+        ]
+      : []),
+    ...(removed.length > 0
+      ? [`It removes ${pathList(removed)} with the battery.`]
+      : []),
   ].join("\n");
   // A server's branch: the policy check holds the change to the servers the
   // requester may edit, every one it touches, and auto-merge takes it as it
@@ -367,7 +406,11 @@ export async function proposeServerBatteryChange(
     title,
     message: requester ? withRequester(title, requester.email) : title,
     body,
-    files: [{ path: change.source.path, content: change.after }],
+    files: [
+      { path: change.source.path, content: change.after },
+      ...added,
+      ...removed.map((path) => ({ path, content: null })),
+    ],
     head,
   });
   const autoMerge = autoMergeActive(change.source);
@@ -391,8 +434,10 @@ type ServerBatteryChange = {
   catalogId: string;
   battery: string;
   change: BatteryStep;
+  /** The `.appa` validation of the battery on this server, saved with an attach. */
+  validation?: string;
   /** More servers the same pull request attaches the battery to, or detaches it from. */
-  others?: { catalogId: string; change: BatteryStep }[];
+  others?: { catalogId: string; change: BatteryStep; validation?: string }[];
   expectedCommit: string;
 };
 
@@ -400,7 +445,11 @@ type ServerBatteryChange = {
 async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
   const source = await requireSource(params.organizationId);
   const steps = [
-    { catalogId: params.catalogId, change: params.change },
+    {
+      catalogId: params.catalogId,
+      change: params.change,
+      validation: params.validation,
+    },
     ...(params.others ?? []),
   ];
   if (new Set(steps.map((step) => step.catalogId)).size !== steps.length)
@@ -409,6 +458,7 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
   const servers: {
     server: Awaited<ReturnType<typeof serverFor>>;
     change: BatteryStep;
+    validation?: string;
   }[] = [];
   for (const step of steps) {
     const server = await serverFor(
@@ -420,7 +470,12 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
         403,
         `You may change ${server.name}'s batteries only if you may edit ${server.needs(unseenServers("you"))} in the MCP registry`,
       );
-    servers.push({ server, change: step.change });
+    if (step.validation !== undefined && step.change !== "attach")
+      throw new ApiError(
+        400,
+        `Detaching the battery from ${server.name} takes no validation: the one it has goes with it.`,
+      );
+    servers.push({ server, change: step.change, validation: step.validation });
   }
   if (source.sourceCommit !== params.expectedCommit)
     throw new ApiError(
@@ -443,6 +498,15 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
     organizationId: params.organizationId,
     previous: root.content,
   });
+  const validations = validation.valid
+    ? await batteryValidations({
+        organizationId: params.organizationId,
+        battery: params.battery,
+        before: root.content,
+        after,
+        servers,
+      })
+    : null;
   const [first, ...others] = servers;
   const diff = policyDiff({ before: root.content, after, path: source.path });
   // A server's editor needs no permission to read the organization's policy:
@@ -460,6 +524,8 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
     servers: servers as [(typeof servers)[number], ...typeof servers],
     source,
     after,
+    revision: root.revision,
+    validations,
     view: {
       mcpServer: { id: first.server.id, name: first.server.name },
       battery: params.battery,
@@ -477,8 +543,61 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
       after: shown.after,
       ...diff,
       ...validation,
+      ...(validations?.added.length
+        ? { validationFiles: validations.added }
+        : {}),
+      ...(validations?.removed.length
+        ? { removedValidations: validations.removed }
+        : {}),
     },
   };
+}
+
+/** The validations a battery change saves and removes, each about its own server alone. */
+async function batteryValidations(params: {
+  organizationId: string;
+  battery: string;
+  before: string;
+  after: string;
+  servers: { server: { prefix: string }; validation?: string }[];
+}) {
+  const { organizationId, battery, before, after, servers } = params;
+  const suite = await validationsForChange({
+    organizationId,
+    // A server's editor needs no access to the repository's credential:
+    // Archestra reads the validations and shows them only their own.
+    userId: null,
+    before,
+    after,
+    added: (directory) =>
+      servers.flatMap(({ server, validation }) =>
+        validation === undefined
+          ? []
+          : [
+              {
+                path: attachValidationPath({
+                  directory,
+                  battery,
+                  server: server.prefix,
+                }),
+                content: validation,
+              },
+            ],
+      ),
+  });
+  if (!suite) return null;
+  const prefixes = new Set(servers.map(({ server }) => server.prefix));
+  const refused = await serverValidationsRefusal(suite.added, prefixes);
+  if (refused) throw new ApiError(400, refused);
+  // One that calls another server's tools is not theirs to remove.
+  const removed: string[] = [];
+  for (const file of suite.collection.files)
+    if (
+      suite.removed.includes(file.path) &&
+      (await serverValidationsRefusal([file], prefixes)) === null
+    )
+      removed.push(file.path);
+  return { ...suite, removed };
 }
 
 /**
@@ -2018,7 +2137,8 @@ async function openGithubPull(params: {
   /** The commit message: the title, and who asked. */
   message: string;
   body: string;
-  files: ChangedFile[];
+  /** Each file as the change leaves it; null content deletes it. */
+  files: { path: string; content: string | null }[];
   head: string;
 }) {
   const { source } = params;
@@ -2038,11 +2158,11 @@ async function openGithubPull(params: {
     method: "POST",
     body: {
       base_tree: checkedSha(commit.tree?.sha),
-      tree: params.files.map((file) => ({
-        path: file.path,
+      tree: params.files.map(({ path, content }) => ({
+        path,
         mode: "100644",
         type: "blob",
-        content: file.content,
+        ...(content === null ? { sha: null } : { content }),
       })),
     },
   });

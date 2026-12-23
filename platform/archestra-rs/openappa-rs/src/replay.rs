@@ -25,7 +25,8 @@ use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
     "f37427fc44430242fcaabc87baa89b96c3a3b241:archestra-live-v4";
-const MAX_FILES: usize = 32;
+/// `OPENAPPA_VALIDATIONS_MAX` in `shared/openappa-validations.ts` is the same limit.
+const MAX_FILES: usize = 128;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 /// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.
 const MAX_POLICY_BYTES: usize = 2 * 1024 * 1024;
@@ -56,7 +57,7 @@ struct File {
 
 fn validate_files(files: &[File], max_file_bytes: usize, max_bytes: usize) -> Result<(), String> {
     if files.len() > MAX_FILES {
-        return Err("At most 32 scenario files are supported".into());
+        return Err(format!("At most {MAX_FILES} scenario files are supported"));
     }
     let mut paths = HashSet::new();
     let mut bytes = 0;
@@ -94,7 +95,9 @@ impl Request {
             return Err("Effective policy exceeds 2 MiB".into());
         }
         if request.files.is_empty() || request.files.len() > MAX_FILES {
-            return Err("Replay needs between 1 and 32 scenario files".into());
+            return Err(format!(
+                "Replay needs between 1 and {MAX_FILES} scenario files"
+            ));
         }
         validate_files(&request.files, MAX_FILE_BYTES, 1024 * 1024)?;
         Ok(request)
@@ -1282,7 +1285,7 @@ mod tests {
     fn inspection_caps_utf8_bytes_and_file_count() {
         for files in [
             serde_json::json!([{"path":"large.appa","content":"é".repeat(32769)}]),
-            serde_json::json!((0..33).map(|index| serde_json::json!({"path":format!("{index}.appa"),"content":""})).collect::<Vec<_>>()),
+            serde_json::json!((0..=MAX_FILES).map(|index| serde_json::json!({"path":format!("{index}.appa"),"content":""})).collect::<Vec<_>>()),
             serde_json::json!((0..9).map(|index| serde_json::json!({"path":format!("{index}.appa"),"content":"x".repeat(65536)})).collect::<Vec<_>>()),
         ] {
             assert!(inspect(&serde_json::json!({"files":files}).to_string()).is_err());

@@ -5,6 +5,7 @@ import {
   getGithubWebOrigin,
   gitHostFromUrl,
   isBuiltInCatalogId,
+  OPENAPPA_VALIDATIONS_MAX,
   parseFullToolName,
   TimeInMs,
 } from "@archestra/shared";
@@ -70,6 +71,7 @@ import {
   type RepositoryBatteries,
 } from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
+import { serverValidationsRefusal } from "@/openappa/validation-inspection";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
@@ -2762,8 +2764,12 @@ async function judgeGithubPull(params: {
         reason: `${appName} checks who may change each file in a pull request of up to ${MAX_PULL_FILES} files. Split this one.`,
       },
     };
+  const suite = await OpenAppaPolicyTestsModel.find(source.organizationId);
+  const validationFolder =
+    suite?.directory || source.validationDirectory || VALIDATION_DIRECTORY;
   const governed = governedFiles(
     source,
+    validationFolder,
     changed.flatMap((file) =>
       [file.filename, file.previous_filename].filter(
         (path): path is string => typeof path === "string",
@@ -2860,11 +2866,15 @@ async function judgeGithubPull(params: {
     });
     if (!permissions.guardrailsPolicy?.includes("update")) {
       // A server's editor may change the policy file only to attach or
-      // detach a bundled battery for servers they may edit, from a server's
-      // branch, while self-service is in force.
+      // detach a bundled battery for servers they may edit, with validations
+      // of those servers alone, from a server's branch, while self-service is
+      // in force.
+      const validations = policyFiles.filter((path) => path !== source.path);
       const batteries =
-        policyFiles.length === 1 &&
-        policyFiles[0] === source.path &&
+        policyFiles.includes(source.path) &&
+        validations.every((path) =>
+          isValidationFile(source, validationFolder, path),
+        ) &&
         isServerRulesBranch(params.ref ?? "") &&
         selfServiceActive(
           await OpenAppaGithubSyncModel.find(source.organizationId),
@@ -2873,6 +2883,7 @@ async function judgeGithubPull(params: {
               ...params,
               userId,
               email,
+              validations,
               prefixes:
                 prefixes ?? (await catalogToolPrefixes(source.organizationId)),
             })
@@ -2903,8 +2914,9 @@ async function judgeGithubPull(params: {
 /**
  * Whether a member without the permission to update guardrails may make a
  * pull request's change to the policy file: false when it only attaches or
- * detaches bundled batteries for MCP servers they may edit, else the refusal
- * to post. Null for a read that failed for now.
+ * detaches bundled batteries for MCP servers they may edit, with validations
+ * that call those servers' tools alone, else the refusal to post. Null for a
+ * read that failed for now.
  */
 async function batteryChangeRefusal(params: {
   source: PolicySource;
@@ -2913,6 +2925,8 @@ async function batteryChangeRefusal(params: {
   branch: string;
   userId: string;
   email: string;
+  /** The validations the pull request changes with the policy file. */
+  validations: string[];
   prefixes: Awaited<ReturnType<typeof catalogToolPrefixes>>;
 }): Promise<PullOutcome | false | null> {
   const { source, base, prefixes } = params;
@@ -2947,11 +2961,22 @@ async function batteryChangeRefusal(params: {
   }
   let before: string | null;
   let after: string | null;
+  // Each validation as it was and as it becomes, whichever of the two exist.
+  let validations: { path: string; content: string }[];
+  const versionsOf = (path: string) =>
+    Promise.all(
+      [mergeBase, params.head].map((commit) =>
+        githubFileAt({ base, token, commit, path }),
+      ),
+    );
   try {
-    [before, after] = await Promise.all([
-      githubFileAt({ base, token, commit: mergeBase, path: source.path }),
-      githubFileAt({ base, token, commit: params.head, path: source.path }),
-    ]);
+    [before = null, after = null] = await versionsOf(source.path);
+    const files = await Promise.all(params.validations.map(versionsOf));
+    validations = params.validations.flatMap((path, index) =>
+      (files[index] ?? []).flatMap((content) =>
+        content === null ? [] : [{ path, content }],
+      ),
+    );
   } catch (err) {
     logger.warn(
       { organizationId: source.organizationId, repo: source.repo, err },
@@ -3029,6 +3054,10 @@ async function batteryChangeRefusal(params: {
         )} in the MCP registry`,
       );
   }
+  for (const file of validations) {
+    const refused = await serverValidationsRefusal([file], change.prefixes);
+    if (refused) return refuse(refused);
+  }
   return false;
 }
 
@@ -3039,21 +3068,12 @@ async function batteryChangeRefusal(params: {
  */
 function governedFiles(
   source: PolicySource,
+  validationFolder: string,
   paths: string[],
 ): Array<{ path: string; prefix: string | null }> {
   const folder = repositoryPath(source, "");
-  const validations = repositoryPath(
-    source,
-    source.validationDirectory || "traces",
-  );
   const within = (path: string, parent: string) =>
     parent === "" || path === parent || path.startsWith(`${parent}/`);
-  // Sync reads the `.appa` files directly in the validations folder and
-  // nothing else there: a README beside them is not the policy's.
-  const validation = (path: string) =>
-    path.startsWith(`${validations}/`) &&
-    path.endsWith(".appa") &&
-    !path.slice(validations.length + 1).includes("/");
   const servers = serverRulesFolderOf(source);
   const batteries = repositoryPath(source, REPOSITORY_BATTERIES_FOLDER);
   const seen = new Set<string>();
@@ -3067,11 +3087,29 @@ function governedFiles(
       path === source.path ||
       (within(path, folder) && path.endsWith(".toml")) ||
       path.startsWith(`${batteries}/`) ||
-      validation(path)
+      isValidationFile(source, validationFolder, path)
     )
       return [{ path, prefix: null }];
     return [];
   });
+}
+
+/**
+ * Whether a file is a validation: a `.appa` file directly in the validations
+ * folder, which sync reads from the repository's root, or in the folder of
+ * that name beside the policy file. A README beside them is not the policy's.
+ */
+function isValidationFile(
+  source: PolicySource,
+  validationFolder: string,
+  path: string,
+): boolean {
+  return [validationFolder, repositoryPath(source, validationFolder)].some(
+    (folder) =>
+      path.startsWith(`${folder}/`) &&
+      path.endsWith(".appa") &&
+      !path.slice(folder.length + 1).includes("/"),
+  );
 }
 
 /**
@@ -4107,6 +4145,8 @@ async function commitSetupFiles(params: {
 }
 /** Where the template keeps policy validations; also the default elsewhere. */
 const VALIDATION_DIRECTORY = "traces";
+/** How many validation files are read from GitHub at once. */
+const VALIDATION_READ_CONCURRENCY = 8;
 
 /** Read direct .appa files at the supplied pinned commit; no ref drift or writeback. */
 export async function loadAppaGithubPolicyTests(params: {
@@ -4223,10 +4263,10 @@ export async function loadAppaGithubPolicyTests(params: {
       return [file.path];
     })
     .sort();
-  if (paths.length > 32)
+  if (paths.length > OPENAPPA_VALIDATIONS_MAX)
     throw new ApiError(
       400,
-      "Choose a test directory with at most 32 .appa files",
+      `Choose a test directory with at most ${OPENAPPA_VALIDATIONS_MAX} .appa files`,
     );
   if (paths.length === 0 && !params.allowEmpty)
     throw new ApiError(
@@ -4235,8 +4275,15 @@ export async function loadAppaGithubPolicyTests(params: {
     );
   const files: { path: string; content: string }[] = [];
   let bytes = 0;
-  for (const path of paths) {
-    const content = await read(path, true, 65536);
+  const contents = await mapWithConcurrency(
+    paths,
+    VALIDATION_READ_CONCURRENCY,
+    (path) => read(path, true, 65536),
+  );
+  for (const [index, path] of paths.entries()) {
+    const loaded = contents[index];
+    if (loaded?.status !== "fulfilled") throw loaded?.reason;
+    const content = loaded.value;
     bytes += Buffer.byteLength(content);
     if (bytes > 524288)
       throw new ApiError(

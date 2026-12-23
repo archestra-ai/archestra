@@ -527500,7 +527500,7 @@
                 "type": "object",
                 "properties": {
                   "files": {
-                    "maxItems": 32,
+                    "maxItems": 128,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -527847,7 +527847,7 @@
                       ]
                     },
                     "files": {
-                      "maxItems": 32,
+                      "maxItems": 128,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -528156,7 +528156,7 @@
                 "type": "object",
                 "properties": {
                   "files": {
-                    "maxItems": 32,
+                    "maxItems": 128,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -528208,7 +528208,7 @@
                       ]
                     },
                     "files": {
-                      "maxItems": 32,
+                      "maxItems": 128,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -528519,7 +528519,7 @@
                 "type": "object",
                 "properties": {
                   "files": {
-                    "maxItems": 32,
+                    "maxItems": 128,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -529497,7 +529497,7 @@
                 "type": "object",
                 "properties": {
                   "files": {
-                    "maxItems": 32,
+                    "maxItems": 128,
                     "type": "array",
                     "items": {
                       "type": "object",

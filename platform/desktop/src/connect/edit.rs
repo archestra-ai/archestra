@@ -23,7 +23,13 @@
 //! what it had. The edit goes back to 1 then and finds no file: a setup
 //! makes a new one with its own change alone, and its undo entry says so;
 //! an undo mostly has nothing left to do.
+//!
+//! On Windows that rename can fail halfway, or its process can die in it,
+//! and the file is then at another name. Every edit puts such a file back
+//! before 1 (`finish_replaces`): nothing reads it as deleted, least of all
+//! the undo of the run that failed.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -133,6 +139,9 @@ pub(crate) struct EditCx<'a> {
     pub hooks: &'a Hooks,
     pub stats: &'a Arc<LockStats>,
     pub progress: &'a dyn Progress,
+    /// Files from before that could not go back to their names, each a
+    /// sentence that says where it is: another program made a new one.
+    pub set_aside: &'a RefCell<Vec<String>>,
     /// Runs after the journal entry and before the change.
     pub before_change: &'a dyn Fn() -> Result<(), StepError>,
 }
@@ -148,6 +157,8 @@ pub(crate) fn edit<T>(
     mut journal: impl FnMut(&T) -> Result<(), StepError>,
     holds: impl Fn(Option<&[u8]>, &T) -> bool,
 ) -> Result<T, StepError> {
+    // A link to a file that was moved away names no file.
+    finish_replaces(cx, &files::end_of_links(file), lock)?;
     let file = files::real_path(file).map_err(|error| match error {
         LinkError::Dangling { target } => StepError::DanglingLink {
             link: file.to_path_buf(),
@@ -171,11 +182,6 @@ pub(crate) fn edit<T>(
         created = files::missing_folders(&parent);
         fs::create_dir_all(&parent).map_err(&io_error)?;
     }
-    let lock_path = match lock {
-        LockKind::Claude => Some(with_suffix(&file, ".lock")),
-        LockKind::Archestra => Some(with_suffix(&file, ".archestra-lock")),
-        LockKind::None => None,
-    };
     let mut runs = 0;
     loop {
         runs += 1;
@@ -199,20 +205,15 @@ pub(crate) fn edit<T>(
                 Some(files::write_temporary(&file, &bytes, mode).map_err(&io_error)?)
             }
         };
-        let placed = place(
-            cx,
-            &file,
-            lock_path.as_deref(),
-            &snapshot,
-            temporary.as_deref(),
-        );
+        let placed = place(cx, &file, lock, &snapshot, temporary.as_deref());
         if !matches!(placed, Ok(true))
             && let Some(temporary) = &temporary
         {
             // Nothing of this try stays beside the file.
-            let _ = fs::remove_file(temporary);
+            files::drop_temporary(temporary);
         }
         if !placed? {
+            finish_replaces(cx, &file, lock)?;
             continue;
         }
         if temporary.is_some() {
@@ -235,6 +236,54 @@ pub(crate) fn edit<T>(
     }
 }
 
+/// Takes the lock of `file`.
+fn hold(cx: &EditCx<'_>, file: &Path, lock: LockKind) -> Result<Option<DirLock>, StepError> {
+    let path = match lock {
+        LockKind::Claude => with_suffix(file, ".lock"),
+        LockKind::Archestra => with_suffix(file, ".archestra-lock"),
+        LockKind::None => return Ok(None),
+    };
+    DirLock::acquire(
+        &path,
+        cx.timings.edit_lock_wait,
+        cx.timings.edit_lock_stale,
+        Some(cx.stats.clone()),
+    )
+    .map(Some)
+    .map_err(|error| match error {
+        LockError::Busy(_) => StepError::Locked {
+            file: file.to_path_buf(),
+        },
+        LockError::Io { source, .. } => StepError::io(file)(source),
+    })
+}
+
+/// Puts `file` back when a replace on Windows left it at another name
+/// ([`files::unfinished_replaces`]). An error says where it is, and the
+/// next edit of the file tries again. When another program made a new file
+/// at the name, both stay, and the person hears where the one from before
+/// is.
+fn finish_replaces(cx: &EditCx<'_>, file: &Path, lock: LockKind) -> Result<(), StepError> {
+    if files::unfinished_replaces(file).is_empty() {
+        return Ok(());
+    }
+    let _guard = hold(cx, file, lock)?;
+    // Listed again: the run that had the lock can have put it back.
+    for temporary in files::unfinished_replaces(file) {
+        let stays = files::finish_replace(file, &temporary).map_err(StepError::io(file))?;
+        if let Some(aside) = stays {
+            let text = format!(
+                "Another program made a new {} while archestra changed it. The file from before is at {}.",
+                file.display(),
+                files::plain(&aside)
+            );
+            cx.progress.line(Line::Warn(text.clone()));
+            cx.set_aside.borrow_mut().push(text);
+        }
+    }
+    Ok(())
+}
+
 /// The part of an edit that holds the file's lock: the check that the file
 /// is still the bytes `snapshot` read, then the rename of `temporary` over
 /// it (or, with no temporary file, its removal). `false`: the file changed
@@ -243,28 +292,12 @@ pub(crate) fn edit<T>(
 fn place(
     cx: &EditCx<'_>,
     file: &Path,
-    lock_path: Option<&Path>,
+    lock: LockKind,
     snapshot: &Snapshot,
     temporary: Option<&Path>,
 ) -> Result<bool, StepError> {
     let io_error = StepError::io(file);
-    let _guard = match lock_path {
-        Some(path) => Some(
-            DirLock::acquire(
-                path,
-                cx.timings.edit_lock_wait,
-                cx.timings.edit_lock_stale,
-                Some(cx.stats.clone()),
-            )
-            .map_err(|error| match error {
-                LockError::Busy(_) => StepError::Locked {
-                    file: file.to_path_buf(),
-                },
-                LockError::Io { source, .. } => io_error(source),
-            })?,
-        ),
-        None => None,
-    };
+    let _guard = hold(cx, file, lock)?;
     if let Some(hook) = &cx.hooks.before_rename {
         hook(file);
     }

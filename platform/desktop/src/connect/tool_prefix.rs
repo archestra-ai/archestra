@@ -28,6 +28,7 @@
 //! `settings.json` changed, so a run that stops halfway leaves nothing that
 //! a disconnect would miss.
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -164,6 +165,7 @@ fn sync_locked(
             hooks: &engine.options.hooks,
             stats: &stats,
             progress: engine.progress,
+            set_aside: &RefCell::default(),
             before_change: &go_on,
         };
         let outcome = edit::json_edit(

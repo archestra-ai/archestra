@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::connect::command::CommandOutput;
+use crate::connect::files::tests::{REFUSED_MOVES, REPLACE_FAILS};
 use crate::connect::json_text::Document;
 use crate::connect::progress::Recorder;
 use crate::connect::undo::Undo;
@@ -1233,6 +1234,199 @@ fn a_file_deleted_right_before_a_disconnects_rename_stays_deleted() {
     assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
     assert!(outcome.receipt.is_none());
     assert_eq!(home.tree(), after);
+}
+
+/// A disconnect that has one of the person's own values to give back. What
+/// the setup had taken out goes into a new file, alone. What the setup had
+/// written over is gone with the file: it is listed, and no file is made.
+#[test]
+fn a_disconnect_gives_back_a_key_it_took_out_when_the_file_was_deleted() {
+    let taken_out = json!([
+        {"id": "r", "type": "jsonRemove", "file": settings_file(), "at": ["env", "ANTHROPIC_API_KEY"]}
+    ]);
+    let written_over = json!([
+        {"id": "o", "type": "jsonSet", "file": settings_file(), "at": ["env", "OTHER"], "value": "2"}
+    ]);
+    for (steps, left_alone, end) in [
+        (
+            taken_out,
+            vec![],
+            Some(json!({"env": {"ANTHROPIC_API_KEY": "sk-user"}})),
+        ),
+        (written_over, vec!["env.OTHER"], None),
+    ] {
+        let home = Home::new();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.connect(&plan(steps)).expect("connect");
+        run.hooks.after_check = deletes_the_settings_after_the_check();
+        let outcome = run.disconnect().expect("disconnect");
+        let left: Vec<&str> = outcome
+            .left_alone
+            .iter()
+            .map(|left| left.key.as_str())
+            .collect();
+        assert_eq!(left, left_alone);
+        let now = home
+            .file(".claude/settings.json")
+            .exists()
+            .then(|| home.json(".claude/settings.json"));
+        assert_eq!(now, end);
+    }
+}
+
+/// What a replace on Windows can leave: the file of `settings.json` is at
+/// the old name of the edit's temporary file, and another program saved
+/// `new` at the name since. Once.
+fn moves_the_settings_away(new: &'static str) -> Option<FileHook> {
+    let once = AtomicBool::new(false);
+    Some(Arc::new(move |path: &Path| {
+        if !path.ends_with("settings.json") || once.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let temporary = std::fs::read_dir(path.parent().expect("folder"))
+            .expect("read")
+            .map(|entry| entry.expect("entry").path())
+            .find(|path| path.to_string_lossy().ends_with(".archestra-tmp"))
+            .expect("the temporary file of the edit");
+        let mut aside = temporary.into_os_string();
+        aside.push(".old");
+        std::fs::rename(path, aside).expect("move");
+        std::fs::write(path, new).expect("another program");
+    }))
+}
+
+/// The files beside `settings.json` whose name starts with its own, each
+/// with its text.
+fn beside_the_settings(home: &Home) -> Vec<(String, String)> {
+    home.tree()
+        .into_iter()
+        .filter_map(|(name, bytes)| {
+            let name = name.strip_prefix(".claude/settings.json.")?.to_owned();
+            Some((name, String::from_utf8(bytes?).expect("text")))
+        })
+        .collect()
+}
+
+fn a_key() -> Plan {
+    plan(json!([
+        {"id": "a", "type": "jsonSet", "file": settings_file(), "at": ["env", "A"], "value": "1"}
+    ]))
+}
+
+/// Another program held the file while the edit replaced it, and let go
+/// since: the rollback puts the file back, so the message is right to say
+/// so.
+#[test]
+fn a_rollback_puts_back_a_file_that_a_failed_replace_moved_away() {
+    let home = Home::new();
+    let before = home.tree();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    REPLACE_FAILS.set(true);
+    REFUSED_MOVES.set(2 * files::HELD_TRIES);
+    let error = run.connect(&a_key()).expect_err("held");
+    assert_eq!(REFUSED_MOVES.get(), 0);
+    let ConnectError::Failed {
+        message, rollback, ..
+    } = error
+    else {
+        panic!("{error}");
+    };
+    assert!(rollback.is_complete(), "{rollback:?}");
+    assert!(
+        message.ends_with("Everything archestra changed for Claude Code was put back."),
+        "{message}"
+    );
+    assert_eq!(home.tree(), before);
+}
+
+/// The other program still holds the file at the rollback: the message
+/// says where the file is and claims nothing, the journal stays, and the
+/// next run puts everything back. The same for a disconnect.
+#[test]
+fn a_file_that_stays_moved_away_is_named_and_put_back_by_the_next_run() {
+    for disconnect in [false, true] {
+        let home = Home::new();
+        let claude = FakeClaude::new(&home);
+        let run = Run::new(&home, &claude);
+        if disconnect {
+            run.connect(&a_key()).expect("connect");
+        }
+        let before = home.tree();
+        REPLACE_FAILS.set(true);
+        REFUSED_MOVES.set(usize::MAX);
+        let (message, rollback) = if disconnect {
+            match run.disconnect().expect_err("held") {
+                DisconnectError::Failed { message, put_back } => (message, put_back),
+                error => panic!("{error}"),
+            }
+        } else {
+            match run.connect(&a_key()).expect_err("held") {
+                ConnectError::Failed {
+                    message, rollback, ..
+                } => (message, *rollback),
+                error => panic!("{error}"),
+            }
+        };
+        REFUSED_MOVES.set(0);
+        assert_eq!(rollback.not_put_back.len(), 1, "{rollback:?}");
+        assert!(message.contains(".archestra-tmp.old"), "{message}");
+        assert!(message.contains("at its next run"), "{message}");
+        assert!(!home.file(".claude/settings.json").exists());
+        assert!(journal::journal_path(home.path(), "claude-code").exists());
+
+        let engine = run.engine();
+        let session = engine.open(app()).expect("open");
+        let recovered = session.recovered().expect("recovered");
+        assert!(recovered.rollback.is_complete(), "{:?}", recovered.rollback);
+        drop(session);
+        assert_eq!(home.tree(), before, "disconnect: {disconnect}");
+    }
+}
+
+/// Another program saved a new file at the name meanwhile: it stays, and so
+/// does the file from before. The person hears where that one is, and a
+/// rollback does not say that everything is back.
+#[test]
+fn a_file_from_before_that_cannot_go_back_is_named() {
+    for fault in [false, true] {
+        let home = Home::new();
+        let claude = FakeClaude::new(&home);
+        let mut run = Run::new(&home, &claude);
+        run.hooks.before_rename = moves_the_settings_away(r#"{"theme":"light"}"#);
+        run.hooks.fault = fault.then_some(Stop {
+            step: 0,
+            at: StopAt::AfterChange,
+        });
+        let connected = run.connect(&a_key());
+        assert!(
+            run.progress.text().contains(".archestra-tmp.old"),
+            "{}",
+            run.progress.text()
+        );
+        let mut end = json!({"theme": "light"});
+        if fault {
+            let error = connected.expect_err("fault");
+            let ConnectError::Failed {
+                message, rollback, ..
+            } = error
+            else {
+                panic!("{error}");
+            };
+            assert!(!rollback.is_complete(), "{rollback:?}");
+            assert!(!message.contains("Everything"), "{message}");
+            assert!(message.contains(".archestra-tmp.old"), "{message}");
+        } else {
+            connected.expect("connect");
+            end["env"] = json!({"A": "1"});
+        }
+        assert_eq!(home.json(".claude/settings.json"), end);
+        let beside = beside_the_settings(&home);
+        assert_eq!(beside.len(), 1, "{beside:?}");
+        assert!(beside[0].0.ends_with(".archestra-tmp.old"), "{beside:?}");
+        assert_eq!(beside[0].1, SETTINGS);
+    }
 }
 
 #[test]

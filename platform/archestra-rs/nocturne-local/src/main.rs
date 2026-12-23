@@ -102,8 +102,8 @@ struct RunArgs {
     /// Model turns per curator scope
     #[arg(long, default_value = "200")]
     curator_max_turns: NonZeroUsize,
-    /// Seconds per curator scope
-    #[arg(long, default_value = "2400")]
+    /// Seconds a curator scope may go without deciding one more insight
+    #[arg(long, default_value = "1200")]
     curator_timeout: NonZeroU64,
     /// A decision model to triage each piece before the Miner and score each routed proposal;
     /// without one no decision call is made

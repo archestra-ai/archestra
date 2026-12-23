@@ -111,6 +111,7 @@ pub struct CuratorInput {
     #[serde(default = "default_max_turns")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub max_turns: NonZeroUsize,
+    /// Seconds the agent may go without accounting for one more insight.
     #[serde(default = "default_timeout_secs")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub timeout_secs: NonZeroU64,
@@ -143,7 +144,7 @@ fn default_max_turns() -> NonZeroUsize {
 }
 
 fn default_timeout_secs() -> NonZeroU64 {
-    NonZeroU64::new(2400).expect("2400 is non-zero")
+    NonZeroU64::new(1200).expect("1200 is non-zero")
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -356,7 +357,7 @@ mod tests {
     fn decodes_valid_input_with_defaults() {
         let input: CuratorInput = serde_json::from_value(valid_input()).unwrap();
         assert_eq!(input.max_turns.get(), 200);
-        assert_eq!(input.timeout_secs.get(), 2400);
+        assert_eq!(input.timeout_secs.get(), 1200);
         assert!(input.evidence_dir.is_none());
         assert_eq!(input.insights[0].insight_id, InsightId("i-1".into()));
         assert_eq!(input.insights[0].detail["title"], "flaky test");

@@ -1405,6 +1405,9 @@ impl<L: Llm> Curation<'_, L> {
         let server = AbortOnDrop(tokio::spawn(Arc::clone(&relay).serve(listener)));
 
         let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
+        let costliest = repo
+            .and_then(|r| self.guidance.get(r))
+            .map_or("", |g| g.costliest.as_str());
         let (org_instructions, personal_instructions) = config.steering.for_scope(repo);
         let into_object = |v: serde_json::Value| match v {
             serde_json::Value::Object(o) => o,
@@ -1427,7 +1430,7 @@ impl<L: Llm> Curation<'_, L> {
             repo_skill_names,
             org_instructions,
             personal_instructions,
-            system_prompt: curator_agent_system_prompt(scope),
+            system_prompt: curator_agent_system_prompt(scope) + costliest,
             model: config.models.curator.clone(),
             max_turns: config.curator_max_turns,
             timeout_secs: config.curator_timeout_secs,

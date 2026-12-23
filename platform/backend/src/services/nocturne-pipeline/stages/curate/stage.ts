@@ -233,7 +233,7 @@ function bounded(detail: string | null): string | null {
 function failureWords(kind: string): string {
   switch (kind) {
     case "timed_out":
-      return "it ran out of time";
+      return "it stopped making progress";
     case "model_failed":
       return "a model call failed";
     case "truncated":
@@ -292,9 +292,9 @@ async function curateScope(params: ScopeParams): Promise<void> {
   }
 }
 
-// The agent explores as much as a scope needs; the wall clock allows 200 turns at ~12 s each.
+// The agent explores as much as a scope needs. The longest it went between two decisions was 3 min.
 const AGENT_MAX_TURNS = 200;
-const AGENT_TIMEOUT_SECS = 2400;
+const AGENT_TIMEOUT_SECS = 1200;
 
 type ScopeParams = {
   run: RunContext;
@@ -461,7 +461,9 @@ async function startScopeAgent(
       commit_sha: repo?.commit ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,
-      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
+      system_prompt:
+        curatorAgentSystemPrompt(repo ? "repo" : "personal") +
+        (scope.guidance?.costliest ?? ""),
       model: chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,

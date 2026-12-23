@@ -693,6 +693,61 @@ fn serve_by(
     })
 }
 
+/// Four insights, one decided by each turn, each turn `turn_takes` long, with a limit of 2 s.
+fn decide_slowly(turn_takes: std::time::Duration) -> std::process::Output {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let mut turn = 0;
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relay = serve_by(
+        UnixListener::bind(&socket).unwrap(),
+        std::sync::Arc::clone(&ended),
+        move |_| {
+            std::thread::sleep(turn_takes);
+            turn += 1;
+            let (name, arguments) = match turn {
+                1..=4 => (
+                    "skip_insights",
+                    json!({"skipped": [{"insight_id": format!("i-{turn}"), "category": "not_actionable", "detail": "d"}]}),
+                ),
+                _ => ("finish_curation", json!({})),
+            };
+            json!({"content": "", "toolCalls": [{"id": format!("c{turn}"), "name": name, "arguments": arguments}], "usage": {"inputTokens": 1, "outputTokens": 1}})
+        },
+    );
+    let mut config = input(
+        &socket,
+        dir.path(),
+        "0123456789abcdef0123456789abcdef01234567",
+    );
+    for key in ["repo_root", "canonical_repo", "commit_sha"] {
+        config[key] = Value::Null;
+    }
+    config["insights"] = json!([1, 2, 3, 4].map(|n| json!({"insight_id": format!("i-{n}")})));
+    config["max_turns"] = json!(10);
+    config["timeout_secs"] = json!(2);
+    let output = run_agent(&config);
+    ended.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The relay cannot answer an agent that stopped itself.
+    let relayed = relay.join();
+    if output.status.success() {
+        relayed.unwrap();
+    }
+    output
+}
+
+#[test]
+fn the_limit_is_on_the_time_without_a_decision_not_on_the_whole_scope() {
+    let working = decide_slowly(std::time::Duration::from_millis(700));
+    assert!(
+        working.status.success(),
+        "{}",
+        String::from_utf8_lossy(&working.stderr)
+    );
+    let stuck = decide_slowly(std::time::Duration::from_secs(4));
+    assert_eq!(stuck.status.code(), Some(3));
+}
+
 #[test]
 fn subagents_of_one_turn_work_in_lanes_of_their_own_with_the_same_tools() {
     let dir = tempfile::tempdir().unwrap();

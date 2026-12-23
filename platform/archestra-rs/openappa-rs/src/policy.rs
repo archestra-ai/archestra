@@ -454,8 +454,11 @@ fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> R
     Ok(())
 }
 
+/// The rule for a company whose new files are private until somebody shares them.
+const NEW_FILES_PRIVATE: &str = "new files: private";
+
 /// A root may repeat the battery's account check to give it a `hint`: the
-/// organization's rules for sensitivity labels, with the mark that a `review`
+/// organization's rules for sensitivity labels and new files, with the mark that a `review`
 /// rule asks for. The other checks get both, so a rule covers a file however
 /// Claude touches it.
 fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
@@ -503,9 +506,9 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
         .ok_or(format!("Add the label rules to {rules_check} as its hint."))?
         .to_owned();
     for line in hint.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if !is_label_rule(line) {
+        if line != NEW_FILES_PRIVATE && !is_label_rule(line) {
             return Err(format!(
-                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. This line is not one: {line}"
+                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. If your company keeps new files private, write \"{NEW_FILES_PRIVATE}\". This line is not one of these: {line}"
             ));
         }
     }
@@ -1888,11 +1891,13 @@ permits = {{ audience_missing = ["public"] }}
             )
         };
         assert!(without("label A: blocked").is_ok());
+        assert!(without("new files: private\\nlabel A: self").is_ok());
         assert!(without("label A: review").is_err_and(|error| error.contains("to marks")));
         for bad in [
             "label AbC1: private",
             "label Confidential: self please",
             "AbC1: self",
+            "new files: public",
         ] {
             assert!(
                 compose(&ruled(bad), &batteries).is_err_and(|error| error.contains(bad)),

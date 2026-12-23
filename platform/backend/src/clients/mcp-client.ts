@@ -92,7 +92,7 @@ import {
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
-import { runsOnCheckedConnection } from "@/openappa/personal-connection";
+import { connectionRefusal } from "@/openappa/personal-connection";
 import {
   discoverOAuthEndpoints,
   refreshOAuthToken,
@@ -1292,19 +1292,22 @@ class McpClient {
       const { secrets, secretId, serverState, oauthRefreshErrorRecorded } =
         secretsResult;
 
-      if (
-        catalogItem.organizationId &&
-        !(await runsOnCheckedConnection({
-          organizationId: catalogItem.organizationId,
-          catalogId: catalogItem.id,
-          mcpServerId: targetMcpServerId,
-          userId: tokenAuth?.userId,
-        }))
-      ) {
+      const refusal = await connectionRefusal({
+        // A server from before organizations has none of its own.
+        organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+        catalogId: catalogItem.id,
+        mcpServerId: targetMcpServerId,
+        userId: tokenAuth?.userId,
+        chatId: tokenAuth?.source ? undefined : options?.conversationId,
+      });
+      if (refusal) {
         return this.createErrorResult({
           toolCall,
           owner,
-          error: `Nothing ran. Guardrails checks ${mcpServerName} calls with the user's own account, and this call would use a different one. Tell the user to connect their own account to ${mcpServerName} in MCP Registry, then ask again.`,
+          error:
+            refusal === "shared-chat"
+              ? `Nothing ran. ${mcpServerName} results are for the user alone, and this is not a private chat. Tell the user to ask again in a chat that is not shared and not in a project.`
+              : `Nothing ran. Guardrails checks ${mcpServerName} calls with the user's own account, and this call would use a different one. Tell the user to connect their own account to ${mcpServerName} in MCP Registry, then ask again.`,
           mcpServerName,
           authInfo,
           encryptedChatContent,

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import ConversationModel from "@/models/conversation";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import { deployedFromRow } from "./battery-target";
@@ -12,33 +14,63 @@ export async function checkedWithPersonalKey(params: {
   return (await personalChecks(params)).length > 0;
 }
 
+export type ConnectionRefusal = "other-connection" | "shared-chat";
+
 /**
- * Whether a call may run on this connection. A battery that checks with a
+ * Why a call may not run on this connection, or null. A battery that checks with a
  * person's own key speaks for that person's connection alone. On a team's
  * connection the same call can reach other data and other people: a new file
  * that the check calls private would land where the whole team reads. A person
  * without a connection of their own may use another one only where a shared key
- * checks their calls, and that check knows no account is theirs.
+ * checks their calls, and that check knows no account is theirs. The check
+ * also calls a result private to that person, so it must not land in a chat
+ * that other people read.
  */
-export async function runsOnCheckedConnection(params: {
-  organizationId: string;
+export async function connectionRefusal(params: {
+  organizationId: string | null | undefined;
   catalogId: string;
   mcpServerId: string;
   userId: string | undefined;
-}): Promise<boolean> {
-  const { catalogId, mcpServerId, userId } = params;
+  /** The chat that shows the result, for a call from the product's own chat. */
+  chatId?: string;
+}): Promise<ConnectionRefusal | null> {
+  const { organizationId, catalogId, mcpServerId, userId, chatId } = params;
   // With Guardrails off, nothing checks the call.
-  if (!(await GuardrailsDeploymentModel.isEnabled())) return true;
-  const checks = await personalChecks(params);
-  if (checks.length === 0) return true;
-  if (!userId) return false;
+  if (!(await GuardrailsDeploymentModel.isEnabled())) return null;
+  // Batteries belong to an organization.
+  if (!organizationId) return null;
+  const checks = await personalChecks({ organizationId, catalogId });
+  if (checks.length === 0) return null;
+  if (!userId) return "other-connection";
   const own = await personalConnection({ catalogId, userId });
-  return own
+  const checked = own
     ? own.id === mcpServerId
     : checks.every(({ servesEveryone }) => servesEveryone);
+  if (!checked) return "other-connection";
+  if (chatId && !(await isPrivateChat({ chatId, userId, organizationId })))
+    return "shared-chat";
+  return null;
 }
 
 // === Internal ===
+
+/** Whether only this person reads the chat. */
+async function isPrivateChat(params: {
+  chatId: string;
+  userId: string;
+  organizationId: string;
+}): Promise<boolean> {
+  const { chatId, userId, organizationId } = params;
+  if (!z.uuid().safeParse(chatId).success) return false;
+  const chat = await ConversationModel.getOwnedMeta({
+    id: chatId,
+    userId,
+    organizationId,
+  });
+  return (
+    !!chat && chat.origin === "user" && !chat.projectId && !chat.shareVisibility
+  );
+}
 
 /** The batteries that check a server's calls with a person's own key. */
 async function personalChecks(params: {

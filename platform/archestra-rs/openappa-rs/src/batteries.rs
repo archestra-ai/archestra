@@ -239,6 +239,17 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
     // anywhere.
     let ruled = ruled_namespaces(std::iter::once(&document).chain(target_document));
     let externals = helper_externals(&document)?;
+    // The host reads who acts for a person from the multi-user file. In the base, nobody would be
+    // told that the script gets their key, and the limits below would not apply.
+    if let Some(external) = externals
+        .iter()
+        .find(|external| external.principal || !external.principal_token_env.is_empty())
+    {
+        return Err(format!(
+            "battery {}: {} acts for each person, so it belongs in the policy file of [battery.targets.multi-user], not in {}",
+            package.name, external.name, battery.base
+        ));
+    }
     if let Some((_, target)) = &target {
         let personal = helper_externals(target)?
             .into_iter()
@@ -253,7 +264,7 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
                 package.name, external.name
             ));
         }
-        if !governs_tools && !personal.is_empty() {
+        if ruled.is_empty() && !personal.is_empty() {
             return Err(format!(
                 "battery {} asks for each person's own key but has no rule for an MCP server's tools, and the key comes from their connection to that server",
                 package.name
@@ -820,6 +831,31 @@ mod tests {
         assert!(two.unwrap_err().contains("more than one key"));
         let nowhere = uploaded(&files("", one));
         assert!(nowhere.unwrap_err().contains("connection to that server"));
+    }
+
+    /// A battery for many people only can name its base as the target's file. Its script would
+    /// still get each person's key, and nothing in the host would say so.
+    #[test]
+    fn a_battery_that_asks_for_personal_keys_in_its_base_is_refused() {
+        for acting in [
+            "principal_token_env = \"APPA_PROVIDER_ACME_TOKEN\"",
+            "principal = true",
+        ] {
+            let base = format!(
+                "[policy]\nversion = 2\n[[policy.annotator]]\nname = \"acme.own\"\nranks = [\"suspicious\"]\naudiences = [\"self\"]\n[[policy.tool]]\nname = \"mcp/acme/read\"\nannotator = \"acme.own\"\n[externals.annotators.\"acme.own\"]\ncommand = [\"python3\", \"look.py\"]\n{acting}\n"
+            );
+            let files = [
+                (MANIFEST_FILE, "schema = 1\nname = \"acme\"\ndescription = \"Acme rules\"\n[battery]\npolicy = \"appa.toml\"\nhosts = [\"claude-code\"]\nhelpers = [\"look.py\"]\n[battery.targets.multi-user]\npolicy = \"appa.toml\"\n".to_owned()),
+                ("appa.toml", base),
+                ("look.py", "print('{}')\n".to_owned()),
+            ]
+            .map(|(path, text)| BatteryFile {
+                path: path.to_owned(),
+                text,
+            });
+            let refused = uploaded(&files).unwrap_err();
+            assert!(refused.contains("belongs in the policy file"), "{refused}");
+        }
     }
 
     /// A target's personal, shared and optional variables reach the host apart, and the

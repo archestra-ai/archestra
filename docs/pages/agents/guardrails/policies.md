@@ -40,15 +40,6 @@ Some batteries call an API to decide, for example to check if a repository is pu
 
 ![The Batteries tab listing the batteries that ship with Archestra, with their status and servers](/docs/automated_screenshots/platform-openappa_batteries.webp)
 
-### Write Your Own Battery
-
-If the built-in batteries don't support your case, you can write your own:
-
-1. Connect [Git sync](/docs/agents/guardrails/git-sync). The `batteries/` folder in this repository is reserved: Archestra loads batteries from it.
-2. Install the [`appa-battery` skill](https://www.openappa.com/write-a-battery) in your coding agent.
-3. Ask the agent to write a battery for your MCP server, and put it in the `batteries/` folder.
-4. After Git sync, the battery appears on the **Batteries** tab, like the built-in ones. Attach it to your MCP server there.
-
 <a id="validations"></a>
 
 ## Validating the Policy

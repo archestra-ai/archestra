@@ -1460,6 +1460,26 @@ jobs:
           fi
           echo "The code runtime is live."
 
+      # The entrypoint lifts the node image's limits on kindnet (see
+      # remove_kindnet_limits). A failed patch only logs a warning, so without
+      # this step the network freezes they cause would come back unnoticed.
+      - name: Assert the embedded network agent runs without limits
+        run: |
+          pods=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
+            -n kube-system get pods -l app=kindnet -o name)
+          if [ -z "${pods}" ]; then
+            echo "FAILED: no kindnet pod found"
+            exit 1
+          fi
+          limits=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
+            -n kube-system get pods -l app=kindnet -o jsonpath='{.items[*].spec.containers[*].resources.limits}')
+          if [ -n "${limits}" ]; then
+            echo "FAILED: kindnet still has resource limits: ${limits}"
+            docker logs archestra-quickstart --tail=200 2>&1 || true
+            exit 1
+          fi
+          echo "kindnet has no resource limits."
+
       - name: Create e2e test env file
         run: |
           # Use 127.0.0.1 instead of localhost to avoid IPv6 issues with Docker

@@ -6,19 +6,14 @@ import {
 } from "@/agents/a2a-executor";
 import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { hasAnyAgentTypeAdminPermission } from "@/auth";
 import { personUserId } from "@/auth/service-account-user-id";
-import { actorFromUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
   A2ATaskModel,
   ActiveChatRunModel,
   AgentModel,
-  AgentTeamModel,
   ScheduleTriggerModel,
   ScheduleTriggerRunModel,
-  ServiceAccountModel,
-  UserModel,
 } from "@/models";
 import { metrics } from "@/observability";
 import { productAnalytics } from "@/observability/product-analytics";
@@ -33,6 +28,7 @@ import {
   recordRunConversationError,
 } from "@/services/scheduled-run-conversation";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
+import { assertActorMayRun } from "@/task-queue/trigger-actor-check";
 import type { Conversation, TaskHandlerContext } from "@/types";
 import { hasUnavailableScheduleReview } from "./schedule-review-outcome";
 
@@ -119,48 +115,13 @@ export async function handleScheduleTriggerRunExecution(
   try {
     // The actor is a person or a service account; `actor.id` is its principal
     // id either way, which the permission checks below take.
-    const principal = actorFromUserId(trigger.actorUserId);
-    if (principal.kind === "serviceAccount") {
-      const serviceAccount = await ServiceAccountModel.findById(
-        principal.id,
-        trigger.organizationId,
-      );
-      if (!serviceAccount) {
-        throw new Error("Scheduled trigger actor no longer exists");
-      }
-      if (serviceAccount.disabled) {
-        throw new Error(
-          "Scheduled trigger actor is a disabled service account",
-        );
-      }
-    } else {
-      const user = await UserModel.getById(principal.id);
-      if (!user) {
-        throw new Error("Scheduled trigger actor no longer exists");
-      }
-      if (user.softDeleted) {
-        throw new Error(
-          "Scheduled trigger actor was deactivated in the identity provider",
-        );
-      }
-    }
-    const actor = { id: trigger.actorUserId };
-    const userIsAgentAdmin = await hasAnyAgentTypeAdminPermission({
-      userId: actor.id,
+    const principal = await assertActorMayRun({
+      actorUserId: trigger.actorUserId,
       organizationId: trigger.organizationId,
-    });
-
-    const hasAgentAccess = await AgentTeamModel.userHasAgentAccess({
-      userId: actor.id,
       agentId: trigger.agentId,
-      isAgentAdmin: userIsAgentAdmin,
-      action: "use",
+      label: "Scheduled trigger",
     });
-    if (!hasAgentAccess) {
-      throw new Error(
-        "Scheduled trigger actor no longer has access to the target agent",
-      );
-    }
+    const actor = { id: trigger.actorUserId };
 
     if (!triggerAgent) {
       throw new Error("Scheduled trigger target agent no longer exists");

@@ -62,6 +62,7 @@ export { default as ConversationCompactionModel } from "./conversation-compactio
 export { default as ConversationEnabledToolModel } from "./conversation-enabled-tool";
 export { default as CreatedByModel, lookupCreator } from "./created-by";
 export {
+  CredentialDefinitionLabelModel,
   EnvironmentLabelModel,
   KbFileLabelModel,
   KnowledgeBaseConnectorLabelModel,
@@ -72,8 +73,10 @@ export {
   OauthClientLabelModel,
   PluginLabelModel,
   ProjectLabelModel,
+  ScheduleTriggerLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
+  SlackAgentBotLabelModel,
   VirtualApiKeyLabelModel,
 } from "./entity-labels";
 export { default as EnvironmentModel } from "./environment";
@@ -198,3 +201,5 @@ export { default as UserOnboardingSeenItemModel } from "./user-onboarding-seen-i
 export { default as UserTokenModel } from "./user-token";
 export { default as VerificationModel } from "./verification";
 export { default as VirtualApiKeyModel } from "./virtual-api-key";
+export { default as WebhookTriggerModel } from "./webhook-trigger";
+export { default as WebhookTriggerDeliveryModel } from "./webhook-trigger-delivery";

@@ -51,6 +51,7 @@ import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { AgentSchedulesSection } from "@/components/scheduled-tasks/agent-schedules-section";
+import { AgentWebhookTriggersSection } from "@/components/webhook-triggers/agent-webhook-triggers-section";
 import { useAgentRuns } from "@/lib/agent-runtime.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
@@ -466,6 +467,13 @@ export function AgentPage({
                   runBlock={runBlock}
                   agentId={agent.id}
                   agentName={agent.name}
+                />
+              )}
+
+              {!isBuiltIn && !isGone && (
+                <AgentWebhookTriggersSection
+                  agentId={agent.id}
+                  canEdit={canEdit}
                 />
               )}
 

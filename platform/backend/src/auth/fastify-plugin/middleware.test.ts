@@ -508,6 +508,42 @@ describe("Authnz", () => {
       }
     });
 
+    test("lets a sender post to a webhook trigger, and nothing else there", async () => {
+      const id = "00000000-0000-4000-8000-000000000001";
+      const delivery = {
+        url: `/api/webhooks/triggers/${id}`,
+        method: "POST",
+        headers: {},
+        routeOptions: MATCHED_ROUTE,
+      } as FastifyRequest;
+      const reply = {
+        status: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+      } as unknown as FastifyReply;
+      await authnz.handle(delivery, reply);
+      expect(reply.status).not.toHaveBeenCalled();
+
+      for (const [method, url] of [
+        ["GET", `/api/webhooks/triggers/${id}`],
+        ["GET", "/api/webhook-triggers"],
+        ["POST", "/api/webhook-triggers"],
+        ["PATCH", `/api/webhook-triggers/${id}`],
+      ]) {
+        await expect(
+          authnz.handle(
+            {
+              url,
+              method,
+              headers: {},
+              routeOptions: MATCHED_ROUTE,
+            } as FastifyRequest,
+            reply,
+          ),
+          `${method} ${url}`,
+        ).rejects.toThrow("Unauthenticated");
+      }
+    });
+
     test("should NOT skip auth for incoming email setup endpoint (legacy)", async () => {
       const mockRequest = {
         url: "/api/webhooks/incoming-email/setup",

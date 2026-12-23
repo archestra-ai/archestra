@@ -278,7 +278,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -430,7 +430,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ !matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -989,7 +989,7 @@ jobs:
         run: ./platform/scripts/e2e-lite.sh up
 
       - name: Configure embedded Kind registry cache
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1163,7 +1163,7 @@ jobs:
       - name: Configure embedded Kind registry cache (OpenAPPA)
         if: ${{ steps.openappa-stack.outcome == 'success' }}
         continue-on-error: true
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1349,7 +1349,7 @@ jobs:
           echo "All services are ready!"
 
       - name: Configure embedded Kind registry cache
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1459,6 +1459,26 @@ jobs:
             exit 1
           fi
           echo "The code runtime is live."
+
+      # The entrypoint lifts the node image's limits on kindnet (see
+      # remove_kindnet_limits). A failed patch only logs a warning, so without
+      # this step the network freezes they cause would come back unnoticed.
+      - name: Assert the embedded network agent runs without limits
+        run: |
+          pods=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
+            -n kube-system get pods -l app=kindnet -o name)
+          if [ -z "${pods}" ]; then
+            echo "FAILED: no kindnet pod found"
+            exit 1
+          fi
+          limits=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
+            -n kube-system get pods -l app=kindnet -o jsonpath='{.items[*].spec.containers[*].resources.limits}')
+          if [ -n "${limits}" ]; then
+            echo "FAILED: kindnet still has resource limits: ${limits}"
+            docker logs archestra-quickstart --tail=200 2>&1 || true
+            exit 1
+          fi
+          echo "kindnet has no resource limits."
 
       - name: Create e2e test env file
         run: |
@@ -1710,7 +1730,8 @@ jobs:
           report-file: platform/e2e-tests/results.json
           job-summary: true
 
-  # Retry failed nightly jobs once before alerting.
+  # Retry failed nightly jobs once before alerting. Quiet when the Release
+  # Fixer agent takes main tonight: it fixes the failure before it releases.
   notify:
     name: Report a nightly failure
     needs:
@@ -1727,14 +1748,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
-      actions: read # List the failed jobs of this run.
+      actions: read # List the failed jobs of this run and tonight's release run.
+      contents: read # Check out the scripts.
       id-token: write # Read the #alerts webhook or bot token from Secret Manager.
+      pull-requests: read # Read main's release PR and its queue state.
     outputs:
       channel: ${{ steps.alert.outputs.channel }}
       ts: ${{ steps.alert.outputs.ts }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # When the Release Fixer agent takes main's release candidate later
+      # tonight (nightly-releases.yml), it fixes main's failures too.
+      - name: Ask whether Release Fixer takes main tonight
+        id: release-fixer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
+          RELEASE_FIXER_ENABLED: ${{ vars.RELEASE_FIXER_GCP_SERVICE_ACCOUNT }}
+        run: python3 .github/scripts/release-fixer.py owns-main
+
       - name: Post to #alerts
         id: alert
+        if: steps.release-fixer.outputs.owned != 'true'
         uses: $/.github/actions/post-failure-alert
         with:
           summary: "The nightly Platform E2E run on main failed again after retry."
@@ -1744,7 +1784,7 @@ jobs:
           github-token: ${{ github.token }}
 
   # Hands the alert to the CI Fixer agent, which replies in the alert's thread
-  # with its pull request. Only when the alert went out as a bot post: a
+  # with its pull request. Only when an alert went out, as a bot post: a
   # webhook post has no thread to reply in.
   fix:
     name: Start the CI Fixer agent

@@ -42,6 +42,7 @@ const PAUSED_REASON_LABELS: Record<
   agent_changed: "An agent changed",
   federated_credentials_changed: "Who can sign in as it changed",
   schedules_changed: "A schedule that runs as it changed",
+  webhook_triggers_changed: "A webhook trigger that runs as it changed",
   service_account_has_api_keys: "It has API keys",
   user_lost_agent_access: "You can no longer use an agent",
   user_inactive: "Your account is inactive",
@@ -56,7 +57,8 @@ const COLUMN = {
 
 /**
  * Service accounts that ask to act on your behalf, shown only when one does.
- * Approving covers the agents, sign-ins and schedules listed, as they are now.
+ * Approving covers the agents, sign-ins, schedules and webhook triggers
+ * listed, as they are now.
  */
 export function DelegationsSection() {
   const { data: delegations } = useMyDelegations();
@@ -93,7 +95,7 @@ export function DelegationsSection() {
               <Th>Service account</Th>
               <Th className={COLUMN.agents}>Agents</Th>
               <Th className={COLUMN.signsInAs}>Signs in as</Th>
-              <Th className={COLUMN.schedules}>Schedules</Th>
+              <Th className={COLUMN.schedules}>Triggers</Th>
               <Th className="w-[128px]">
                 <span className="sr-only">Actions</span>
               </Th>
@@ -147,19 +149,27 @@ export function DelegationsSection() {
                     <Td className={COLUMN.schedules}>
                       <LinkList
                         empty="None"
-                        items={delegation.schedules.map((schedule) => ({
-                          id: schedule.id,
-                          label: schedule.name,
-                          hint: (
-                            <span>
-                              <code>{schedule.cronExpression}</code>{" "}
-                              {schedule.timezone}
-                            </span>
-                          ),
-                          href: schedule.projectId
-                            ? `/projects/${schedule.projectId}/schedules/${schedule.id}`
-                            : undefined,
-                        }))}
+                        items={[
+                          ...delegation.schedules.map((schedule) => ({
+                            id: schedule.id,
+                            label: schedule.name,
+                            hint: (
+                              <span>
+                                <code>{schedule.cronExpression}</code>{" "}
+                                {schedule.timezone}
+                              </span>
+                            ),
+                            href: schedule.projectId
+                              ? `/projects/${schedule.projectId}/schedules/${schedule.id}`
+                              : undefined,
+                          })),
+                          ...delegation.webhookTriggers.map((trigger) => ({
+                            id: trigger.id,
+                            label: trigger.name,
+                            hint: <span>Webhook trigger</span>,
+                            href: `/agents/${trigger.agentId}`,
+                          })),
+                        ]}
                       />
                     </Td>
                     <Td actions className="pr-4">

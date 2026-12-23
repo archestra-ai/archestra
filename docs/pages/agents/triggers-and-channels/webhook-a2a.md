@@ -1,5 +1,5 @@
 ---
-title: Webhook (A2A)
+title: A2A API
 description: Call an agent over HTTP with the A2A protocol
 order: 1
 ---
@@ -8,6 +8,8 @@ order: 1
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run an agent from your own code. Every agent has an HTTP endpoint. Send it a message, and read the reply. It speaks [A2A](https://a2a-protocol.org/) 1.0, so A2A SDKs and other agent platforms work too.
+
+To start an agent from another app's webhook, use a [webhook trigger](/docs/agents/triggers-and-channels/webhook-triggers) instead: most apps can sign a webhook, but can't send your token.
 
 To start, open the agent's **A2A** tab. It shows the endpoint, your token, and `curl` examples for that agent.
 

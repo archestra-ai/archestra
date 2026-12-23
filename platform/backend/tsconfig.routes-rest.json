@@ -109,6 +109,8 @@
     "src/routes/oauth-client-federated-credential/oauth-client-federated-credential.routes.ts",
     "src/routes/service-account-delegation/service-account-delegation.routes.ts",
     "src/routes/service-account-federated-credential/service-account-federated-credential.routes.ts",
+    "src/routes/webhook-trigger/webhook-trigger-ingress.routes.ts",
+    "src/routes/webhook-trigger/webhook-trigger.routes.ts",
     "src/routes/workload-identity-provider/workload-identity-provider.routes.ts",
     "src/routes/service-account.ts",
     "src/routes/session/session.routes.ts",

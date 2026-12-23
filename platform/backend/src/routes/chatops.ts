@@ -53,6 +53,7 @@ import {
 import { isRateLimited } from "@/agents/utils";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
@@ -62,6 +63,7 @@ import {
   ChatOpsConfigModel,
   InvitationModel,
   OrganizationModel,
+  SlackAgentBotLabelModel,
   UserModel,
 } from "@/models";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
@@ -70,6 +72,7 @@ import {
   MS_TEAMS_GENERATED_IMAGE_PATH,
   MS_TEAMS_SIGN_IN_PATH,
 } from "@/routes/route-paths";
+import { assertSlackAgentBotNotManaged } from "@/services/iac-managed-children";
 import { assertMessagingChannelAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { fileStore } from "@/skills-sandbox/file-store";
@@ -85,6 +88,7 @@ import {
   constructResponseSchema,
   createSortingQuerySchema,
   type IncomingChatMessage,
+  LabelWithDetailsSchema,
   MsTeamsChatOpsConfigViewSchema,
   SlackChatOpsConfigViewSchema,
   type SlackDbConfig,
@@ -846,7 +850,9 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
  * image from a URL and cannot take its bytes. Public: the signed token names
  * the one file it serves, its owner and an expiry.
  */
-const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (fastify) => {
+export const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (
+  fastify,
+) => {
   fastify.get(
     `${MS_TEAMS_GENERATED_IMAGE_PATH}/:token`,
     {
@@ -2331,6 +2337,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) => {
       const bots = await ChatOpsConfigModel.getSlackAgentBots();
       const main = await ChatOpsConfigModel.getSlackConfig();
+      const labels = await SlackAgentBotLabelModel.getLabelsForMany(
+        bots.map((bot) => bot.agentId),
+      );
       const creatorNames = await UserModel.getNamesByIds([
         ...new Set(
           [...bots, ...(main ? [main] : [])].flatMap(
@@ -2378,6 +2387,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
               : null,
             /** Why Slack refused the last name or icon update. */
             identitySyncError: bot.identitySyncError ?? null,
+            labels: labels.get(bot.agentId) ?? [],
           };
         }),
       );
@@ -2508,6 +2518,8 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
+      // No code declared this bot, so labels left from a removed one go.
+      await SlackAgentBotLabelModel.syncLabels(agentId, []);
       const isNewBot = await ChatOpsConfigModel.saveSlackAgentBot({
         ...main,
         agentId,
@@ -2555,6 +2567,12 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           appId: z.string().max(256).optional(),
           connectionMode: ChatOpsConnectionModeSchema.optional(),
           appLevelToken: z.string().max(512).optional(),
+          labels: z
+            .array(LabelWithDetailsSchema)
+            .optional()
+            .describe(
+              "Key/value labels for the bot. Given, they replace its labels.",
+            ),
         }),
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
@@ -2577,7 +2595,17 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const existing = (await ChatOpsConfigModel.getSlackAgentBots()).find(
         (bot) => bot.agentId === agentId,
       );
-      const body = request.body;
+      const { labels, ...body } = request.body;
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId,
+      });
+      await assertLabelsWritable({
+        organizationId: request.organizationId,
+        kind: "slackAgentBot",
+        currentIds: existing ? [agentId] : [],
+        nextLabels: labels,
+      });
       const merged = {
         ...existing,
         agentId,
@@ -2609,6 +2637,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
 
+      // Before the bot is saved, so it is never out without its lock. A new
+      // bot also clears what a removed one left.
+      if (labels !== undefined || !existing)
+        await SlackAgentBotLabelModel.syncLabels(agentId, labels ?? []);
       if (await ChatOpsConfigModel.saveSlackAgentBot(merged)) {
         await grantAgentChannelTools(merged.agentId);
       }
@@ -2660,9 +2692,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
       // Existing apps become managed like the ones Archestra creates.
-      const migrated = await slackAppFactory.migrateExistingApps(
-        request.user.id,
-      );
+      const migrated = await slackAppFactory.migrateExistingApps({
+        userId: request.user.id,
+        organizationId: request.organizationId,
+      });
       return reply.send({ success: true, migrated });
     },
   );
@@ -2691,7 +2724,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       try {
         return reply.send({
-          migrated: await slackAppFactory.migrateExistingApps(request.user.id),
+          migrated: await slackAppFactory.migrateExistingApps({
+            userId: request.user.id,
+            organizationId: request.organizationId,
+          }),
         });
       } catch (error) {
         throw new ApiError(400, errorMessage(error));
@@ -2745,6 +2781,11 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ) {
         throw new ApiError(404, "Agent not found");
       }
+      // A new app replaces the agent's bot, which the code may own.
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId,
+      });
       try {
         return reply.send(
           await slackAppFactory.createAgentApp({
@@ -2851,7 +2892,12 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!bot) {
         throw new ApiError(404, "This agent has no Slack bot");
       }
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId: request.params.agentId,
+      });
       await ChatOpsConfigModel.deleteSlackAgentBot(request.params.agentId);
+      await SlackAgentBotLabelModel.syncLabels(request.params.agentId, []);
       await chatOpsManager.reinitialize();
       // An app Archestra created goes from Slack too, so it does not linger in
       // the workspace's channels.
@@ -3487,6 +3533,7 @@ const SlackAgentBotSummarySchema = z.object({
   connected: z.boolean(),
   botUserId: z.string().nullable(),
   teamId: z.string().nullable(),
+  labels: z.array(LabelWithDetailsSchema),
 });
 
 async function getProviderInfo(

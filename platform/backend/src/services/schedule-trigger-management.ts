@@ -1,12 +1,15 @@
 import { PROJECT_INSTRUCTIONS_MAX_LENGTH } from "@archestra/shared";
 import { z } from "zod";
 import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
-import {
-  serviceAccountIdFromUserId,
-  serviceAccountUserId,
-} from "@/auth/service-account-user-id";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
-import { AgentModel, AgentTeamModel, ScheduleTriggerModel } from "@/models";
+import {
+  AgentModel,
+  AgentTeamModel,
+  ScheduleTriggerLabelModel,
+  ScheduleTriggerModel,
+} from "@/models";
 import {
   ApiError,
   type Project,
@@ -21,13 +24,12 @@ import {
   normalizeCronExpression,
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
-import {
-  mayRunWithOrganizationCredentials,
-  organizationCredentialKeys,
-} from "./agent-runtime/credentials";
 import { projectService } from "./project";
 import { findAccessibleScheduleTriggerOrThrow } from "./schedule-trigger-access";
-import { requireCredentialAuthority } from "./service-account";
+import {
+  requireMayChangeActorRun,
+  requireServiceAccountActor,
+} from "./trigger-actor";
 
 /** The chat/ChatOps shortcut: a private project supplies instructions and run history. */
 export async function createScheduleTriggerWithProject(params: {
@@ -45,6 +47,12 @@ export async function createScheduleTriggerWithProject(params: {
       "Creating a scheduled project requires project:create.",
     );
   }
+  // Refused before the project exists, so a refusal leaves nothing behind.
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [],
+    labels: body.labels,
+  });
   // Validate before creating anything. The project service validates the name
   // and selected agent before inserting its private, caller-owned project.
   ScheduleTriggerConfigurationSchema.parse(body);
@@ -164,18 +172,26 @@ export async function createScheduleTrigger(params: {
       })
     : userId;
 
-  const name = body.name?.trim();
-  return ScheduleTriggerModel.create({
+  await assertScheduleLabelsWritable({
     organizationId,
-    ...(name ? { name } : { agentName }),
-    agentId,
-    projectId,
-    messageTemplate: body.messageTemplate,
-    cronExpression: body.cronExpression,
-    timezone: body.timezone,
-    enabled: body.enabled ?? true,
-    actorUserId,
+    currentIds: [],
+    labels: body.labels,
   });
+  const name = body.name?.trim();
+  return ScheduleTriggerModel.create(
+    {
+      organizationId,
+      ...(name ? { name } : { agentName }),
+      agentId,
+      projectId,
+      messageTemplate: body.messageTemplate,
+      cronExpression: body.cronExpression,
+      timezone: body.timezone,
+      enabled: body.enabled ?? true,
+      actorUserId,
+    },
+    body.labels,
+  );
 }
 
 export async function updateScheduleTrigger(params: {
@@ -184,12 +200,18 @@ export async function updateScheduleTrigger(params: {
   userId: string;
   organizationId: string;
 }) {
-  const { id, body, userId, organizationId } = params;
+  const { id, userId, organizationId } = params;
+  const { labels, ...body } = params.body;
   const existing = await findAccessibleScheduleTriggerOrThrow({
     id,
     userId,
     organizationId,
     access: "update",
+  });
+  await assertScheduleLabelsWritable({
+    organizationId,
+    currentIds: [existing.id],
+    labels,
   });
   const isAgentAdmin = await hasAnyAgentTypeAdminPermission({
     userId,
@@ -235,28 +257,14 @@ export async function updateScheduleTrigger(params: {
     (body.agentId ?? existing.agentId) !== existing.agentId ||
     (body.messageTemplate ?? existing.messageTemplate) !==
       existing.messageTemplate;
-  if (changesRun && userId !== existing.actorUserId) {
-    // What a service account's schedule runs is what the account does.
-    const actorServiceAccountId = serviceAccountIdFromUserId(
-      existing.actorUserId,
-    );
-    if (actorServiceAccountId) {
-      await requireCredentialAuthority({
-        userId,
-        organizationId,
-        id: actorServiceAccountId,
-      });
-    }
-    const agent = await AgentModel.findById(body.agentId ?? existing.agentId);
-    if (
-      organizationCredentialKeys(agent?.runtime).length > 0 &&
-      !(await mayRunWithOrganizationCredentials({ organizationId, userId }))
-    ) {
-      throw new ApiError(
-        403,
-        "Only admins can change what another person's scheduled task runs on this Agent, because it uses an organization credential.",
-      );
-    }
+  if (changesRun) {
+    await requireMayChangeActorRun({
+      userId,
+      organizationId,
+      actorUserId: existing.actorUserId,
+      agentId: body.agentId ?? existing.agentId,
+      kind: "scheduled task",
+    });
   }
 
   const cronExpression = body.cronExpression ?? existing.cronExpression;
@@ -284,13 +292,31 @@ export async function updateScheduleTrigger(params: {
     });
   }
 
-  const updated = await ScheduleTriggerModel.update(id, body);
+  if (labels !== undefined)
+    await ScheduleTriggerLabelModel.syncLabels(existing.id, labels);
+  const updated =
+    Object.keys(body).length > 0
+      ? await ScheduleTriggerModel.update(id, body)
+      : await ScheduleTriggerModel.findById(id);
 
   if (!updated) {
     throw new ApiError(404, "Schedule trigger not found");
   }
 
   return updated;
+}
+
+function assertScheduleLabelsWritable(params: {
+  organizationId: string;
+  currentIds: string[];
+  labels: z.infer<typeof UpdateScheduleTriggerBodySchema>["labels"];
+}) {
+  return assertLabelsWritable({
+    organizationId: params.organizationId,
+    kind: "schedule",
+    currentIds: params.currentIds,
+    nextLabels: params.labels,
+  });
 }
 
 async function findMatchingScheduledProject(
@@ -333,40 +359,4 @@ async function findMatchingScheduledProject(
     trigger.enabled === (body.enabled ?? true)
     ? trigger
     : null;
-}
-
-/**
- * A schedule that runs as a service account acts as it, so creating one takes
- * what issuing the account a credential takes, and the account itself must be
- * able to use the agent. Returns the actor's principal id.
- */
-async function requireServiceAccountActor(params: {
-  userId: string;
-  organizationId: string;
-  serviceAccountId: string;
-  agentId: string;
-}): Promise<string> {
-  const { userId, organizationId, serviceAccountId, agentId } = params;
-  await requireCredentialAuthority({
-    userId,
-    organizationId,
-    id: serviceAccountId,
-  });
-  const actorUserId = serviceAccountUserId(serviceAccountId);
-  const canUse = await AgentTeamModel.userHasAgentAccess({
-    userId: actorUserId,
-    agentId,
-    isAgentAdmin: await hasAnyAgentTypeAdminPermission({
-      userId: actorUserId,
-      organizationId,
-    }),
-    action: "use",
-  });
-  if (!canUse) {
-    throw new ApiError(
-      400,
-      "The service account must have access to the selected agent",
-    );
-  }
-  return actorUserId;
 }

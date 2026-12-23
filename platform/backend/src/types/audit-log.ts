@@ -195,6 +195,13 @@ export const AuditEventNameSchema = z.enum([
   "scheduleTrigger.updated",
   "scheduleTrigger.deleted",
   "scheduleTrigger.triggered",
+  "webhookTrigger.created",
+  "webhookTrigger.updated",
+  "webhookTrigger.deleted",
+  // Written by the delivery worker, not by a route
+  // (services/webhook-trigger-audit.ts): a delivery that started a run, or
+  // failed to start one.
+  "webhookTrigger.delivered",
   "serviceAccount.created",
   "serviceAccount.updated",
   "serviceAccount.deleted",

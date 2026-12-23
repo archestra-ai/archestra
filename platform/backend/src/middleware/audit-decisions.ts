@@ -51,6 +51,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 
 /**
@@ -720,6 +721,22 @@ export const AUDIT_DECISIONS = {
   virtualApiKeyLabelsTable: {
     audited: false,
     reason: "join: virtual API key × label; parent (virtual API key) audited",
+  },
+  credentialDefinitionLabelsTable: {
+    audited: false,
+    reason: "join: credential × label; parent (credential) audited",
+  },
+  organizationRoleLabelsTable: {
+    audited: false,
+    reason: "join: custom role × label; parent (role) audited",
+  },
+  scheduleTriggerLabelsTable: {
+    audited: false,
+    reason: "join: schedule × label; parent (schedule) audited",
+  },
+  slackAgentBotLabelsTable: {
+    audited: false,
+    reason: "join: Slack agent bot × label; parent (chatops config) audited",
   },
   mcpCatalogTeamsTable: {
     audited: false,
@@ -1458,6 +1475,12 @@ export const AUDIT_DECISIONS = {
   resourceNameClaimsTable: {
     audited: false,
     reason: "kept by migration 0668; no code reads or writes it",
+  },
+  webhookTriggersTable: { audited: true, model: WebhookTriggerModel },
+  webhookTriggerDeliveriesTable: {
+    audited: false,
+    reason:
+      "delivery log written by senders' signed requests and the worker; the worker audits each delivery that starts a run or fails to (webhookTrigger.delivered)",
   },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 

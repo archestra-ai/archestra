@@ -128,6 +128,14 @@ export const RouteId = {
   GetScheduleTriggerRuns: "getScheduleTriggerRuns",
   GetScheduleTriggerRun: "getScheduleTriggerRun",
   CreateScheduleTriggerRunConversation: "createScheduleTriggerRunConversation",
+  GetWebhookTriggers: "getWebhookTriggers",
+  CreateWebhookTrigger: "createWebhookTrigger",
+  GetWebhookTrigger: "getWebhookTrigger",
+  UpdateWebhookTrigger: "updateWebhookTrigger",
+  DeleteWebhookTrigger: "deleteWebhookTrigger",
+  EnableWebhookTrigger: "enableWebhookTrigger",
+  DisableWebhookTrigger: "disableWebhookTrigger",
+  GetWebhookTriggerDeliveries: "getWebhookTriggerDeliveries",
 
   // Agent Tool Routes
   AssignToolToAgent: "assignToolToAgent",

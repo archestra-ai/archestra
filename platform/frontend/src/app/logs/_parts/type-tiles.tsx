@@ -15,7 +15,7 @@ import { MobileTypeTiles } from "./type-tiles-mobile";
 /**
  * The type switcher: one tile per log type with its count, its problems and a
  * sparkline. Clicking a tile shows that type; clicking the chosen tile again
- * goes back to every type. One row of five on a wide container; two-line rows
+ * goes back to every type. One row on a wide container; two-line rows
  * (`MobileTypeTiles`) below that.
  */
 export function TypeTiles({
@@ -49,8 +49,8 @@ export function TypeTiles({
           onPick={onPick}
         />
       </div>
-      {/* Wide: one row of five tiles. */}
-      <div className="hidden grid-cols-5 gap-2 pt-0.5 pb-1 @3xl:grid">
+      {/* Wide: one row, a tile per type. */}
+      <div className="hidden grid-cols-4 gap-2 pt-0.5 pb-1 @3xl:grid">
         {SOURCES.map((s) => {
           const n = counts[s.id];
           const bad = problems[s.id];

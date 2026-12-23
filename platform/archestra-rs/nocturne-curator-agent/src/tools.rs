@@ -19,8 +19,9 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::ipc::{
-    CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, ResolveTargetArgs,
-    ResolveTargetResult, SkipReason, Skipped, SubmitProposalArgs, SubmitProposalResult,
+    CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, PendingProposal,
+    ResolveTargetArgs, ResolveTargetResult, SkipReason, Skipped, SubmitProposalArgs,
+    SubmitProposalResult,
 };
 use crate::model_args::{ModelResolveTargetArgs, ModelSubmitProposalArgs};
 use crate::relay::{HostLink, lock};
@@ -243,6 +244,29 @@ pub struct InsightSummary {
     pub evidence_file: Option<String>,
 }
 
+/// The insights of the scope, and those an open proposal of an earlier run answers.
+struct ScopeInsights {
+    all: BTreeSet<InsightId>,
+    pending: BTreeSet<InsightId>,
+}
+
+impl ScopeInsights {
+    /// A skip says what becomes of the open proposal, or it would stay in front of people with
+    /// nobody having decided so.
+    fn check(&self, skipped: &Skipped) -> Result<(), FinishRefusal> {
+        let id = &skipped.insight_id;
+        let of_pending = matches!(
+            skipped.category,
+            SkipReason::PendingStands | SkipReason::WithdrawPending
+        );
+        match (self.pending.contains(id), of_pending) {
+            (true, false) => Err(FinishRefusal::PendingLeftOpen(id.clone())),
+            (false, true) => Err(FinishRefusal::NothingPending(id.clone())),
+            (true, true) | (false, false) => Ok(()),
+        }
+    }
+}
+
 /// Deterministic progress ledger reconstructed from replayed tool calls.
 #[derive(Default)]
 struct CuratorLedger {
@@ -270,20 +294,20 @@ impl CuratorLedger {
         self.covered.contains(id) || self.skipped.contains_key(id)
     }
 
-    /// Atomically validates `entries` against `known_insights` and `self.covered`, then commits
+    /// Atomically validates `entries` against `known` and `self.covered`, then commits
     /// them into `self.skipped`. Returns `(accepted_count, newly_added_count)`.
     /// When `drop_invalid` is true (last-turn salvage), invalid entries are dropped instead of
     /// failing the batch.
     fn record_skips(
         &mut self,
         entries: Vec<Skipped>,
-        known_insights: &BTreeSet<InsightId>,
+        known: &ScopeInsights,
         drop_invalid: bool,
     ) -> Result<(usize, usize), FinishRefusal> {
         let mut staged: BTreeMap<InsightId, Skipped> = BTreeMap::new();
         for skipped in entries {
             let id = &skipped.insight_id;
-            if !known_insights.contains(id) {
+            if !known.all.contains(id) {
                 if drop_invalid {
                     continue;
                 }
@@ -294,6 +318,10 @@ impl CuratorLedger {
                     continue;
                 }
                 return Err(FinishRefusal::Covered(id.clone()));
+            }
+            // With no turn left to correct it, the reason given is worth more than none.
+            if !drop_invalid {
+                known.check(&skipped)?;
             }
             if let Some(prev) = staged.get(id) {
                 if prev == &skipped {
@@ -319,11 +347,17 @@ pub fn build_tools(
     evidence_dir: Option<&Path>,
     link: &Arc<HostLink>,
     insights: Vec<InsightSummary>,
+    pending: &[PendingProposal],
     max_turns: usize,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 ) -> ToolMap {
-    let known_insights: Arc<BTreeSet<InsightId>> =
-        Arc::new(insights.iter().map(|i| i.insight_id.clone()).collect());
+    let known_insights = Arc::new(ScopeInsights {
+        all: insights.iter().map(|i| i.insight_id.clone()).collect(),
+        pending: pending
+            .iter()
+            .flat_map(|p| p.insight_ids.iter().cloned())
+            .collect(),
+    });
     let insights = Arc::new(insights);
     let ledger = Arc::new(Mutex::new(CuratorLedger::default()));
     let has_evidence = evidence_dir.is_some();
@@ -1246,7 +1280,7 @@ struct SkipInsightsArgs {
 
 struct SkipInsightsTool {
     link: Arc<HostLink>,
-    known_insights: Arc<BTreeSet<InsightId>>,
+    known_insights: Arc<ScopeInsights>,
     ledger: Arc<Mutex<CuratorLedger>>,
 }
 
@@ -1424,7 +1458,7 @@ struct FinishTool {
     link: Arc<HostLink>,
     /// The agent's last turn: a list it gives then has no turn left to be completed in.
     max_turns: usize,
-    known_insights: Arc<BTreeSet<InsightId>>,
+    known_insights: Arc<ScopeInsights>,
     ledger: Arc<Mutex<CuratorLedger>>,
     has_evidence: bool,
     result: Arc<Mutex<Option<CuratorOutput>>>,
@@ -1439,6 +1473,13 @@ enum FinishRefusal {
     Covered(InsightId),
     #[error("insight id {:?} is listed twice with conflicting values", .0.0)]
     Twice(InsightId),
+    #[error(
+        "insight {:?} has an open proposal in pending_proposals: skip it as pending_stands or withdraw_pending, or submit a better one",
+        .0.0
+    )]
+    PendingLeftOpen(InsightId),
+    #[error("insight {:?} has no open proposal in pending_proposals: give another category", .0.0)]
+    NothingPending(InsightId),
     #[error("{0}")]
     Incomplete(String),
 }
@@ -1455,12 +1496,13 @@ impl FinishTool {
         if newly_added > 0 {
             self.link.record_progress();
         }
-        let total = self.known_insights.len();
+        let total = self.known_insights.all.len();
         let covered = ledger.covered.len();
         let skipped = ledger.skipped.len();
         let accounted = covered + skipped;
         let remaining = self
             .known_insights
+            .all
             .iter()
             .filter(|id| !ledger.is_accounted(id))
             .count();
@@ -1567,6 +1609,7 @@ mod tests {
             None,
             &link,
             Vec::new(),
+            &[],
             5,
             Arc::new(Mutex::new(None)),
         );
@@ -1815,7 +1858,10 @@ mod tests {
                 BearerToken::new("t".into()),
             )),
             max_turns: if last_turn { 0 } else { 10 },
-            known_insights: Arc::new(known.iter().map(|id| insight(id)).collect()),
+            known_insights: Arc::new(ScopeInsights {
+                all: known.iter().map(|id| insight(id)).collect(),
+                pending: BTreeSet::new(),
+            }),
             ledger: Arc::new(Mutex::new(ledger)),
             has_evidence: true,
             result: Arc::new(Mutex::new(None)),
@@ -1898,6 +1944,37 @@ mod tests {
     }
 
     #[test]
+    fn a_skip_says_what_becomes_of_the_open_proposal() {
+        let as_of = |id: &str, category| FinishArgs {
+            skipped: vec![Skipped {
+                category,
+                ..skip(id)
+            }],
+        };
+        let tool = |last_turn| FinishTool {
+            known_insights: Arc::new(ScopeInsights {
+                all: [insight("I-1"), insight("I-2")].into(),
+                pending: [insight("I-1")].into(),
+            }),
+            ..finish(&[], &["I-2"], last_turn)
+        };
+        assert_eq!(
+            tool(false).settle(as_of("I-1", SkipReason::AlreadyCovered)),
+            Err(FinishRefusal::PendingLeftOpen(insight("I-1")))
+        );
+        for category in [SkipReason::PendingStands, SkipReason::WithdrawPending] {
+            assert!(tool(false).settle(as_of("I-1", category)).is_ok());
+            assert_eq!(
+                finish(&["I-1"], &[], false).settle(as_of("I-1", category)),
+                Err(FinishRefusal::NothingPending(insight("I-1")))
+            );
+        }
+        // The last turn keeps the reason it was given.
+        let last = tool(true).settle(as_of("I-1", SkipReason::AlreadyCovered));
+        assert_eq!(last.unwrap().skipped.len(), 1);
+    }
+
+    #[test]
     fn the_last_turns_finish_keeps_what_can_stand() {
         let tool = finish(&["I-1", "I-2", "I-3"], &["I-2"], true);
         // Unknown, covered and repeated entries drop out; I-3, left out, stays without one.
@@ -1923,6 +2000,7 @@ mod tests {
                 summary("I-mid", 5.0, "mid priority"),
                 summary("I-low", 1.0, "low priority"),
             ],
+            &[],
             10,
             Arc::clone(&result),
         );
@@ -2015,6 +2093,7 @@ mod tests {
             Some(&evidence),
             &link,
             Vec::new(),
+            &[],
             5,
             Arc::new(Mutex::new(None)),
         );
@@ -2040,7 +2119,15 @@ mod tests {
             PathBuf::from("/nonexistent.sock"),
             serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
         ));
-        let tools = build_tools(None, None, &link, Vec::new(), 5, Arc::new(Mutex::new(None)));
+        let tools = build_tools(
+            None,
+            None,
+            &link,
+            Vec::new(),
+            &[],
+            5,
+            Arc::new(Mutex::new(None)),
+        );
         let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
         assert_eq!(
             names,
@@ -2090,6 +2177,7 @@ mod tests {
             Some(&evidence),
             &link,
             Vec::new(),
+            &[],
             5,
             Arc::new(Mutex::new(None)),
         );

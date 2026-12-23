@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import config from "@/config";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
@@ -119,7 +120,7 @@ describe("parse-only policy test inspection", () => {
         { path: "same.appa", content: "" },
         { path: "same.appa", content: "" },
       ],
-      Array.from({ length: 33 }, (_, index) => ({
+      Array.from({ length: OPENAPPA_VALIDATIONS_MAX + 1 }, (_, index) => ({
         path: `${index}.appa`,
         content: "",
       })),

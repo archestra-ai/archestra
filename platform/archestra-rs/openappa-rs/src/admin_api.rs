@@ -3,7 +3,7 @@ use crate::{
     errors::{
         BindingFailure, Failure, failure, invalid_input, invariant, panicked, read_failure, storage,
     },
-    initialized, metrics, on_deployment, policy, replay,
+    initialized, metrics, on_deployment, policy, replay, repository_batteries,
     session::{SessionKey, recorded_root, session_status},
     state_mutex,
 };
@@ -698,6 +698,68 @@ pub async fn list_bundled_openappa_batteries() -> napi::Result<Vec<BatteryPackag
     .map_err(panicked)?
 }
 
+/// One folder of the policy repository's `batteries/`, by its name.
+#[napi(object)]
+pub struct BatteryFolderInput {
+    pub name: String,
+    pub files: Vec<BatteryFileInput>,
+}
+
+/// One folder's battery, or why the policy cannot include it.
+#[napi(object)]
+pub struct BatteryFolderResult {
+    pub battery: Option<BatteryPackage>,
+    pub error: Option<String>,
+}
+
+/// Checks the batteries an organization keeps in its policy repository together:
+/// each by the marketplace's checks, held to its own servers and credentials, and
+/// apart from the others and the shipped ones. Answers in the order given.
+#[napi(js_name = "inspectOpenappaBatteryFolders")]
+pub async fn inspect_openappa_battery_folders(
+    folders: Vec<BatteryFolderInput>,
+) -> napi::Result<Vec<BatteryFolderResult>> {
+    tokio::task::spawn_blocking(move || {
+        let folders: Vec<repository_batteries::BatteryFolder> = folders
+            .into_iter()
+            .map(|folder| repository_batteries::BatteryFolder {
+                name: folder.name,
+                files: battery_files(folder.files),
+            })
+            .collect();
+        std::panic::catch_unwind(|| repository_batteries::inspect_folders(&folders))
+            .map_err(|_| panicked("OpenAPPA battery inspection failed"))?
+            .map_err(invariant)
+            .map(|checked| {
+                checked
+                    .into_iter()
+                    .map(|result| match result {
+                        Ok(info) => BatteryFolderResult {
+                            battery: Some(BatteryPackage::from(&info)),
+                            error: None,
+                        },
+                        Err(error) => BatteryFolderResult {
+                            battery: None,
+                            error: Some(error),
+                        },
+                    })
+                    .collect()
+            })
+    })
+    .await
+    .map_err(panicked)?
+}
+
+fn battery_files(files: Vec<BatteryFileInput>) -> Vec<batteries::BatteryFile> {
+    files
+        .into_iter()
+        .map(|file| batteries::BatteryFile {
+            path: file.path,
+            text: file.text,
+        })
+        .collect()
+}
+
 /// Validates an uploaded battery package with the marketplace's own checks and reads
 /// what the host needs from it. The message names the first refusal.
 #[napi(js_name = "inspectOpenappaBattery")]
@@ -705,13 +767,7 @@ pub async fn inspect_openappa_battery(
     files: Vec<BatteryFileInput>,
 ) -> napi::Result<BatteryPackage> {
     tokio::task::spawn_blocking(move || {
-        let files: Vec<batteries::BatteryFile> = files
-            .into_iter()
-            .map(|file| batteries::BatteryFile {
-                path: file.path,
-                text: file.text,
-            })
-            .collect();
+        let files = battery_files(files);
         std::panic::catch_unwind(|| batteries::inspect(&files, batteries::PackageOrigin::Uploaded))
             .map_err(|_| panicked("OpenAPPA battery inspection failed"))?
             .map(|info| BatteryPackage::from(&info))

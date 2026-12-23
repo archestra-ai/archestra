@@ -370,7 +370,33 @@ pub(crate) struct CallPresentation {
     pub(crate) tool: Option<String>,
     pub(crate) spelling: Option<String>,
     pub(crate) dispatch: Option<String>,
+    pub(crate) arguments: Option<Value>,
 }
+
+impl CallPresentation {
+    /// The blocked call as a remedy's receipt holds it, beside the offers and reviews its answer
+    /// opened: that receipt's own input is the remedy call. Reads back through
+    /// [`presentation_from_context`].
+    pub(crate) fn context(&self) -> Value {
+        let mut context = json!({});
+        for (field, value) in [
+            ("tool", &self.tool),
+            ("spelling", &self.spelling),
+            ("dispatch", &self.dispatch),
+        ] {
+            if let Some(value) = value {
+                context[field] = json!(value);
+            }
+        }
+        if let Some(arguments) = &self.arguments {
+            context["arguments"] = arguments.clone();
+        }
+        context
+    }
+}
+
+/// The decision field that holds [`CallPresentation::context`].
+pub(crate) const BLOCKED_CALL: &str = "blocked_call";
 
 pub(crate) fn presentation_from_context(context: Option<&Value>) -> CallPresentation {
     let Some(context) = context else {
@@ -380,6 +406,7 @@ pub(crate) fn presentation_from_context(context: Option<&Value>) -> CallPresenta
         tool: json_string(context, "tool"),
         spelling: json_string(context, "spelling"),
         dispatch: json_string(context, "dispatch"),
+        arguments: context.get("arguments").cloned(),
     }
 }
 
@@ -456,7 +483,8 @@ pub(crate) fn recorded_call_presentation(
         .with_client(move |client| {
             let row = client.query_opt(
                 &format!(
-                    "SELECT o.input->'context' AS context, \
+                    "SELECT COALESCE(o.decision->'{BLOCKED_CALL}', o.input->'context') AS context, \
+                     COALESCE(o.input->'semantic'->'arguments', o.input->'arguments') AS arguments, \
                      COALESCE(o.input->'context'->>'tool', o.input->'semantic'->>'tool', o.input->>'tool') AS tool, \
                      COALESCE(o.input->'semantic'->>'event', o.input->>'event') AS event \
                      FROM openappa_operations o \
@@ -476,11 +504,13 @@ pub(crate) fn recorded_call_presentation(
             )?;
             if let Some(row) = row {
                 let context: Option<Value> = row.get("context");
-                return Ok(Some(presentation_from_receipt(
+                let mut presentation = presentation_from_receipt(
                     context.as_ref(),
                     row.get("tool"),
                     row.get::<_, Option<String>>("event").as_deref(),
-                )));
+                );
+                presentation.arguments = presentation.arguments.or(row.get("arguments"));
+                return Ok(Some(presentation));
             }
             let opened = sealed::read(
                 client,
@@ -500,7 +530,7 @@ pub(crate) fn recorded_call_presentation(
 
 /// The presentation of the call whose receipt offered or reviewed `offer_id`,
 /// among a session's receipts, newest first.
-fn presentation_in(
+pub(crate) fn presentation_in(
     receipts: impl IntoIterator<Item = (Value, Value)>,
     offer_id: &str,
 ) -> Option<CallPresentation> {
@@ -516,15 +546,16 @@ fn presentation_in(
             return None;
         }
         let semantic = input.get("semantic").unwrap_or(&input);
-        Some(presentation_from_receipt(
-            input.get("context"),
-            input
-                .get("context")
-                .and_then(|v| v["tool"].as_str())
-                .or_else(|| semantic["tool"].as_str())
-                .map(str::to_owned),
+        let context = decision.get(BLOCKED_CALL).or_else(|| input.get("context"));
+        let mut presentation = presentation_from_receipt(
+            context,
+            semantic["tool"].as_str().map(str::to_owned),
             semantic["event"].as_str(),
-        ))
+        );
+        presentation.arguments = presentation
+            .arguments
+            .or_else(|| semantic.get("arguments").cloned());
+        Some(presentation)
     })
 }
 

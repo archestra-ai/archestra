@@ -14,6 +14,7 @@ import {
   type BatteryChanges,
   type BatteryTableRow,
   batteryChanges,
+  isRepositoryBattery,
   launchBattery,
   useBatteryData,
 } from "@/app/openappa/_parts/batteries-panel";
@@ -386,7 +387,7 @@ function BatteryRow({
             >
               <Pencil aria-hidden />
             </Button>
-            {row.included && (
+            {row.included && !isRepositoryBattery(row) && (
               <RemoveButton row={row} changes={changes} onRemove={onRemove} />
             )}
           </div>

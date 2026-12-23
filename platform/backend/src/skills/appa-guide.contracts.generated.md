@@ -658,6 +658,12 @@ An attention mark is an identifier for an approval requirement (such as `sre-sig
 
 Authorities with `permits = { attention = ["*"] }` can approve any declared attention mark (excluding `blocked`). The wildcard `"*"` must be the sole entry in `permits.attention`; combining it with named marks causes a configuration load error.
 
+When more than one authority can approve a mark, each one is a separate remedy plan. OpenAPPA lists an authority before every authority that permits all of its marks and more. An authority with `["*"]` therefore comes after an authority with named marks. The agent selects one of the listed plans.
+
+A person is asked last. While another authority can approve the call, OpenAPPA does not list the plan that asks a [`hitl`](#implementing-an-authority) authority for the same approval. It offers that plan after the other authority denies the call. If the other authority gives no answer, OpenAPPA lists the plans that ask the remaining authorities first, and the plan that asks the person after them. If the other authority can approve only some of the marks, the person is asked only for the rest.
+
+A person's denial is final. In the same trajectory, OpenAPPA offers no plan that asks an authority about that exact call again. Plans that ask no authority, such as sanitization, remain available.
+
 `blocked` is a reserved attention mark used for unconditional denials. No authority can permit `blocked`, and the `["*"]` wildcard does not match it. A call requiring `blocked` cannot be approved by any authority or remedy plan.
 
 ## Annotators
@@ -902,10 +908,11 @@ Annotators respond with an `answer` object specifying `delta`, `requires`, and `
 ```
 
 Protocol constraints:
-- `answer` must define `delta`, `requires`, and `emits`, and may include `forwards` and `evidence`. Unrecognized keys are rejected.
+- `answer` must define `delta`, `requires`, and `emits` (see the exception for empty vocabularies below), and may include `forwards` and `evidence`. Unrecognized keys are rejected.
 - `evidence` is an optional opaque string (up to 1,024 bytes) recording provenance (such as a policy version or file hash). It is part of the recorded annotation and is forwarded to configured [recorders](#recorders).
 - `forwards` uses the same structure and validation as `delta`.
 - `requires` must include `history` and `attention` arrays (even when empty).
+- If `declaration.effects` is empty, `answer` may omit `emits` and `requires.history`. If `declaration.attention_marks` is empty, `answer` may omit `requires.attention`. An omitted array is equivalent to `[]`.
 - `requires.audience` must contain exactly `contains`.
 - History checks use `{"contains":"<effect>"}` or `{"excludes":"<effect>"}`.
 - Audience arrays use `"public"` or a list of permitted audiences. `"public"` must not be placed inside an audience list.

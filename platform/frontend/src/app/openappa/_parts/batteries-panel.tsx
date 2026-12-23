@@ -7,6 +7,8 @@ import {
   BatteryCharging,
   ExternalLink,
   FileCode,
+  FolderGit2,
+  Info,
   KeyRound,
   Loader2,
   Pencil,
@@ -90,6 +92,7 @@ import {
   useAppaGithubSync,
   useAppaSelfService,
 } from "@/lib/openappa-github-sync.query";
+import { useOpenAppaPolicyTests } from "@/lib/openappa-policy-tests.query";
 import {
   type RuntimeCredentialDefinition,
   useCanUseEveryCredential,
@@ -529,6 +532,11 @@ export type BatteryTableRow = {
   included: PolicyBattery | null;
 };
 
+/** Whether the battery is a folder of the policy repository. */
+export function isRepositoryBattery(row: BatteryTableRow): boolean {
+  return (row.included?.source ?? row.summary?.source) === "repository";
+}
+
 /** A row's status badge; a problem status says on hover what it means. */
 function BatteryStatusCell({
   battery,
@@ -591,7 +599,7 @@ function BatteryDialog({
   credentials,
   catalogName,
   status,
-  changes,
+  changes: allowedChanges,
   editable,
   bindable,
   managedInGithub,
@@ -612,6 +620,9 @@ function BatteryDialog({
   onClose: () => void;
 }) {
   const { summary, included } = row;
+  // The policy repository's own battery changes by its files alone.
+  const inRepository = isRepositoryBattery(row);
+  const changes = inRepository ? "none" : allowedChanges;
   const router = useRouter();
   const create = useCreateBatteryInstall();
   const bind = useSetCredentialBinding();
@@ -634,6 +645,8 @@ function BatteryDialog({
       !organizationWide &&
       editable.size > 0 &&
       (included?.source ?? summary?.source) !== "upload");
+  // The server this dialog attached last, for the offer to check it.
+  const [attached, setAttached] = useState<string | null>(null);
   const [staged, setStaged] = useState<StagedChanges>(NOTHING_STAGED);
   const stagedChanges = stagedBatteryChanges(staged, battery);
   // A server's editor saves through one tool call, which changes a bounded
@@ -737,6 +750,16 @@ function BatteryDialog({
       }
     >
       {summary && !included && <BatteryPreviewSection summary={summary} />}
+      {inRepository && (
+        <InlineNotice variant="neutral">
+          <FolderGit2 />
+          <InlineNoticeText>
+            This battery is in the policy repository, in{" "}
+            <code className="font-mono">{`batteries/${row.name}`}</code>. Change
+            or remove it there.
+          </InlineNoticeText>
+        </InlineNotice>
+      )}
       {organizationWide ? (
         <DialogSection title="Scope" action={viewSource}>
           <div className="flex items-center justify-between gap-4 rounded-md border px-3 py-3">
@@ -775,17 +798,19 @@ function BatteryDialog({
               />
             )}
           </div>
-          {managedInGithub && (changes === "none" || changes === "owner") && (
-            <p className="text-xs text-muted-foreground">
-              <span>
-                The policy repository decides which batteries are included. Add
-                it to{" "}
-              </span>
-              <code className="font-mono">include</code>
-              <span> there. </span>
-              <PolicyFileLink />
-            </p>
-          )}
+          {managedInGithub &&
+            !inRepository &&
+            (changes === "none" || changes === "owner") && (
+              <p className="text-xs text-muted-foreground">
+                <span>
+                  The policy repository decides which batteries are included.
+                  Add it to{" "}
+                </span>
+                <code className="font-mono">include</code>
+                <span> there. </span>
+                <PolicyFileLink />
+              </p>
+            )}
           {status === "unrouted" && (
             <p className="text-xs text-muted-foreground">
               No policy rule routes a tool to its annotators yet. Add one to the
@@ -933,6 +958,15 @@ function BatteryDialog({
               these changes to change more.
             </p>
           )}
+          {attached !== null && governed.has(attached) && (
+            <ValidateAttachedNotice
+              battery={battery}
+              server={{ id: attached, name: catalogName(attached) }}
+              prefix={
+                servers.find(({ catalogId }) => catalogId === attached)?.target
+              }
+            />
+          )}
           {summary && (writable || staging) && (
             <AttachServerPicker
               batteryName={summary.name}
@@ -957,7 +991,12 @@ function BatteryDialog({
                       onAttach: (catalogId, onSuccess) =>
                         create.mutate(
                           { batteryName: row.name, catalogId },
-                          { onSuccess },
+                          {
+                            onSuccess: () => {
+                              setAttached(catalogId);
+                              onSuccess();
+                            },
+                          },
                         ),
                     }
                   : {
@@ -1057,7 +1096,9 @@ function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
  */
 export function launchBattery(row: BatteryTableRow) {
   const hash =
-    row.summary?.source === "upload" ? row.summary.contentHash : null;
+    row.summary && row.summary.source !== "bundled"
+      ? row.summary.contentHash
+      : null;
   return {
     name: row.name,
     entry:
@@ -1591,6 +1632,44 @@ function CredentialOptionLabel({
   );
 }
 
+/** After a direct attach: the assistant writes and runs the server's validation. */
+function ValidateAttachedNotice({
+  battery,
+  server,
+  prefix,
+}: {
+  battery: ReturnType<typeof launchBattery>;
+  server: { id: string; name: string };
+  /** What the server's tools are named under in a validation. */
+  prefix: string | undefined;
+}) {
+  const { data: saved } = useOpenAppaPolicyTests(true);
+  const checked = saved?.files.some(({ content }) =>
+    content.includes(`mcp/${prefix}/`),
+  );
+  if (!saved || checked) return null;
+  return (
+    <InlineNotice
+      variant="info"
+      action={
+        <OpenAppaChatButton
+          batteryChange={{ promptKey: "validateBattery", battery, server }}
+          permissions={{ guardrailsPolicy: ["update"] }}
+          variant="outline"
+          size="xs"
+        >
+          <span>Write validation</span>
+        </OpenAppaChatButton>
+      }
+    >
+      <Info />
+      <span className="font-medium">
+        No validation checks {server.name} yet
+      </span>
+    </InlineNotice>
+  );
+}
+
 /**
  * Edit, and Remove from policy for an included battery: a confirmation that
  * writes the policy, or, while Git sync owns it, the configuration agent.
@@ -1642,7 +1721,7 @@ function BatteryRowActions({
           },
           // One more action stays in the row: a menu holding one item hides
           // it and saves no width.
-          ...(row.included ? [remove] : []),
+          ...(row.included && !isRepositoryBattery(row) ? [remove] : []),
         ]}
       />
     </RowClickShield>

@@ -4,10 +4,7 @@ import { CircleAlert, ShieldQuestion } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { InlineNoticeDetails } from "@/components/ui/inline-notice-details";
-import {
-  formatRuntimeDuration,
-  useRuntimeClock,
-} from "@/lib/agent-runtime-time";
+import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
   type AgentRunOpenappaReview as Review,
   useDecideAgentRunOpenappaReview,
@@ -29,12 +26,16 @@ export function AgentRunOpenappaReview({
   const now = useRuntimeClock(true);
   const args = readArguments(review.arguments);
   const left = new Date(review.expiresAt).getTime() - now;
-  const timeLeft =
+  const minutes = Math.floor(left / 60_000);
+  const closes =
     left <= 0
       ? "Closing"
-      : left < 60_000
-        ? "Under a minute left"
-        : `${formatRuntimeDuration(left)} left`;
+      : minutes < 1
+        ? "Closes in under a minute"
+        : `Closes in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  // The tool's own name, without the server it comes from: room is short
+  // on a phone. The full name shows on wider strips and on hover.
+  const shortTool = review.tool?.split("__").pop() || "this step";
   const answer = (decision: "approve" | "deny") =>
     decide.mutate({ offerId: review.offerId, digest: review.digest, decision });
   // Without a known scope, the review's own text says what approving
@@ -48,6 +49,7 @@ export function AgentRunOpenappaReview({
       role="region"
       aria-label="Approval needed"
       className="shrink-0"
+      actionBeside
       action={
         <>
           <Button
@@ -69,18 +71,34 @@ export function AgentRunOpenappaReview({
       }
     >
       <ShieldQuestion aria-hidden />
-      <div className="flex min-w-0 items-center gap-x-3">
-        <span className="min-w-0 truncate font-medium">
+      {/* One line read left to right: the question, the call in brief, and
+          when the review closes. A phone keeps the question and the answer
+          on one line, so the brief and the closing time drop out there. */}
+      <div className="flex min-w-0 items-baseline gap-x-2">
+        <span
+          title={review.tool ?? undefined}
+          className="min-w-0 truncate font-medium @3xl:shrink-0"
+        >
           <span>Approve </span>
-          <code className="font-mono">{review.tool ?? "this step"}</code>
+          <code className="font-mono @3xl:hidden">{shortTool}</code>
+          <code className="hidden font-mono @3xl:inline">
+            {review.tool ?? "this step"}
+          </code>
           <span>?</span>
         </span>
         {args ? (
-          <InlineNoticeText className="hidden min-w-0 flex-1 truncate @3xl:block">
+          <InlineNoticeText className="hidden min-w-0 truncate @3xl:block">
             {args.summary}
           </InlineNoticeText>
         ) : null}
-        <span className="ml-auto shrink-0 tabular-nums">{timeLeft}</span>
+        {args ? (
+          <InlineNoticeText aria-hidden className="hidden @3xl:block">
+            ·
+          </InlineNoticeText>
+        ) : null}
+        <InlineNoticeText className="hidden shrink-0 @3xl:block">
+          {closes}
+        </InlineNoticeText>
       </div>
       {review.coverage?.length ? (
         <InlineNoticeText>

@@ -1,5 +1,6 @@
 import type { TargetInstallCaller } from "@/clients/mcp-client";
 import { McpServerToolDescriptionModel } from "@/models";
+import { describeDriveTools } from "@/openappa/google-workspace";
 import type { Tool } from "@/types";
 
 /**
@@ -59,6 +60,25 @@ export async function describeToolsForCaller<
   agentId: string;
   tokenAuth?: TargetInstallCaller;
   /** Search already resolved every tool for availability. */
+  installByToolName?: ReadonlyMap<string, string>;
+}): Promise<T[]> {
+  return describeDriveTools(
+    await describeByInstall(params),
+    params.tokenAuth?.organizationId,
+  );
+}
+
+// === Internal ===
+
+async function describeByInstall<
+  T extends Pick<
+    Tool,
+    "id" | "name" | "catalogId" | "rawName" | "parameters" | "meta"
+  > & { description: string | null },
+>(params: {
+  tools: T[];
+  agentId: string;
+  tokenAuth?: TargetInstallCaller;
   installByToolName?: ReadonlyMap<string, string>;
 }): Promise<T[]> {
   const { tools, agentId, tokenAuth } = params;

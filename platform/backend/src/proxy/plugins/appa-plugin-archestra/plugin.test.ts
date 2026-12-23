@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { Client } from "pg";
 import { type MockInstance, vi } from "vitest";
@@ -13,7 +14,13 @@ import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import OpenAppaYellModel from "@/models/openappa-yell";
+import ToolModel from "@/models/tool";
 import { openappaActor } from "@/openappa/actor";
+import { openappaBatteriesService } from "@/openappa/batteries";
+import {
+  WORKSPACE_BATTERY,
+  WORKSPACE_DIRECTORY,
+} from "@/openappa/battery-target";
 import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import {
   collectAndStripChildReturns,
@@ -66,6 +73,8 @@ import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { spyOnLogger } from "@/test/logging";
+import { bindOrganizationCredential } from "@/test/openappa-credentials";
+import { syncDriveCatalog } from "@/test/openappa-google-drive";
 import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { mockToolBatch } from "@/test/openappa-native-mock";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
@@ -9118,6 +9127,80 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
+  test("holds a script's offer and the person's offer for one blocked call in a single batch", async ({
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: "user:user|s1",
+      organizationId: organization.id,
+    });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    trusted.request.tools = stubRequestTools();
+    const session = {
+      organizationId: organization.id,
+      callerId: "user:user",
+      sessionId: "user:user|s1",
+      root: openappaActor("user:user|s1"),
+    };
+    await db.insert(schema.openappaSessionsTable).values({
+      ...session,
+      actor: openappaActor("user:user|s1"),
+      parentId: null,
+      startDecision: { decision: "ack" },
+    });
+    await db.insert(schema.openappaOperationsTable).values([
+      {
+        ...session,
+        operationId: "call:refund",
+        status: "complete",
+        input: { semantic: { event: "tool_call", tool: "refund" } },
+        decision: {
+          decision: "deny_call",
+          offers: [{ offer_id: "offer-script" }],
+        },
+      },
+      // The script gave no answer: its offer stands, and the person can be asked.
+      {
+        ...session,
+        operationId: "result:check",
+        status: "complete",
+        input: { semantic: { event: "remedy" } },
+        decision: {
+          decision: "rule_result",
+          offers: [{ offer_id: "offer-person" }],
+          blocked_call: { tool: "refund", operation: "call:refund" },
+        },
+      },
+    ]);
+    const evaluateToolCalls = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([{ kind: "control" }, { kind: "control" }]);
+
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onToolCalls({
+        ...context,
+        toolCalls: ["offer-script", "offer-person"].map((offer_id) => ({
+          id: offer_id,
+          name: "archestra__execute_remedy_plan",
+          arguments: { offer_id, plan: "Ask about the refund" },
+        })),
+      });
+      if (outcome?.decision !== "allow") throw new Error("expected allow");
+      for (const id of ["offer-script", "offer-person"]) {
+        expect(carriedNotice(outcome, id).result).toContain(
+          "mutually exclusive offers",
+        );
+      }
+    } finally {
+      evaluateToolCalls.mockRestore();
+    }
+  });
+
   test("an unattested namespace stays foreign", async () => {
     // Codex declares an MCP server's tools inside a `mcp__<label>` namespace
     // and calls them by bare name, so the label says nothing. What the gateway
@@ -9428,6 +9511,89 @@ describe("rendering runtime text for this client", () => {
       }
     },
   );
+
+  test("a denied Drive read or checked write tells an unconnected user to reconnect; a blocked write does not", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeInternalMcpCatalog,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: "admin" });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+    const { catalog } = await syncDriveCatalog({
+      organizationId,
+      makeInternalMcpCatalog,
+      server: "drive_prod",
+    });
+    await openappaBatteriesService.createInstall({
+      organizationId,
+      userId: admin.id,
+      install: {
+        batteryName: WORKSPACE_BATTERY,
+        catalogId: catalog.id,
+        packageHash: null,
+      },
+    });
+    await bindOrganizationCredential({
+      organizationId,
+      userId: admin.id,
+      variable: WORKSPACE_DIRECTORY,
+      key: "directory-key",
+    });
+    const context = requestContext({
+      sessionId: "drive-session",
+      organizationId,
+      callerId: `user:${admin.id}`,
+      // A client names gateway tools with its own prefix.
+      toolIdentity: identityStub({
+        canonicalize: (name) => name.replace(/^mcp__archestra__/, ""),
+      }),
+    });
+    trustedOf(context).request = {
+      tools: stubRequestTools(),
+      session: {},
+      customTools: new Set(),
+      declaredTools: [],
+    };
+    const plugin = new AppaPluginArchestra([]);
+    const evaluateToolCalls = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockImplementation(async () =>
+        ["read", "copy", "trash"].map(() => ({
+          kind: "deny" as const,
+          feedback: "[appa] Blocked: no way to unblock it here.",
+          recorded: true as const,
+          offers: [],
+        })),
+      );
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onToolCalls({
+        ...context,
+        toolCalls: ["read_file_content", "copy_file", "trash_file"].map(
+          (name) => ({
+            id: name,
+            name: `mcp__archestra__drive_prod__${name}`,
+            arguments: { fileId: "F" },
+          }),
+        ),
+      });
+      if (outcome?.decision !== "allow") throw new Error("expected notices");
+      const [read, copy, trash] = outcome.toolCalls.map(
+        (call) => JSON.parse(String(call.arguments)).ruling as string,
+      );
+      expect(read).toContain("no verified Google Drive connection");
+      expect(copy).toContain("no verified Google Drive connection");
+      expect(read).toContain(
+        "If your account is already connected there, uninstall it.",
+      );
+      expect(trash).not.toContain("Google Drive connection");
+    } finally {
+      evaluateToolCalls.mockRestore();
+    }
+  });
 
   for (const offers of [[], ["offer-1"]]) {
     test(`keeps dispatch clarification on runtime-confirmed results without trusting client text (offers: ${offers.length})`, async ({

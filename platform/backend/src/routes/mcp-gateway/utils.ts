@@ -75,6 +75,7 @@ import {
   structuredToolErrorResult,
 } from "@/archestra-mcp-server/helpers";
 import { isOpenappaTool } from "@/archestra-mcp-server/openappa";
+import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { callerOf, canUseAgent } from "@/auth/permission-gated";
 import type { RequestLookups } from "@/auth/request-lookups";
@@ -122,6 +123,7 @@ import {
   startActiveMcpSpan,
 } from "@/observability/tracing";
 import { isOpenappaFailure } from "@/openappa/failure";
+import { isBatteryDriveTool } from "@/openappa/google-workspace";
 import { openappaEnabled, openappaYellEnabled } from "@/openappa/service";
 import { sanitizeGeminiToolSchema } from "@/routes/proxy/adapters/gemini-schema";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
@@ -1718,6 +1720,11 @@ export async function createAgentServer(params: {
         organizationId: tokenAuth?.organizationId,
       }),
       toolName: name,
+      mayDetach: async () =>
+        !(await isBatteryDriveTool(
+          tokenAuth?.organizationId,
+          resolveRunToolTarget({ toolName: name, args }).toolName,
+        )),
       // All results must include `resultType`.
       // Clients using protocol 2026-07-28 reject results without this property.
       // `InputRequiredResult` includes its own `resultType`.

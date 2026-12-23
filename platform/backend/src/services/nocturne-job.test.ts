@@ -18,6 +18,7 @@ import {
 } from "@/models";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
+import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import NocturneApplyModel from "@/models/nocturne-apply";
 import { nocturneEvidence } from "@/models/nocturne-evidence";
 import NocturneLabelModel from "@/models/nocturne-label";
@@ -3415,6 +3416,85 @@ describe("the Curator stage", () => {
     expect(model.turns[0]?.brief).toMatchObject({
       repo_skill_names: ["deploy"],
     });
+  });
+
+  test("policy rules are kept with their handoff only when they stop the risk and let the usual call through", async ({
+    world,
+  }) => {
+    const { enabled } = config.openappa;
+    config.openappa.enabled = true;
+    onTestFinished(() => {
+      config.openappa.enabled = enabled;
+    });
+    const content = `[policy]
+version = 2
+[[policy.tool]]
+name = "mail__send"
+delta = {}
+[[policy.tool]]
+name = "mail__read"
+delta = {}
+[[policy.authority]]
+name = "hitl"
+permits = { attention = ["human-approval"] }
+[externals.authorities.hitl]
+builtin = "hitl"
+`;
+    await GuardrailsPolicyModel.save({
+      organizationId: world.organization.id,
+      updatedBy: world.alice.id,
+      content,
+      contentHash: sha256(content),
+      expectedRevision: 0,
+    });
+    await threeSessions(world);
+    const target = { kind: "repo_handoff" };
+    const send = "mcp/mail/send {}\n";
+    const draft = {
+      rules: `[[policy.tool]]
+name = "mail__send"
+delta = {}
+requires = { attention = ["human-approval"] }
+`,
+      risk: `${send}expect authority hitl\n`,
+      allowed: "mcp/mail/read {}\nexpect allow\n",
+    };
+    const handOff = (brief: AgentBrief, policy: typeof draft) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        handoff: {
+          title: "Mail to everyone goes out unasked",
+          owner: "coding_agent",
+          problem: "The deploy login mail went to everyone.",
+          recommended_action: "Ask a person before mail to everyone.",
+          done_condition: "Mail to everyone waits for approval.",
+          policy,
+        },
+      });
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief, target)],
+          [handOff(brief, { ...draft, risk: `${send}expect allow\n` })],
+          [handOff(brief, draft)],
+        ][n] ?? [FINISH],
+    );
+
+    expect(await runRow(await world.run())).toMatchObject({ status: "done" });
+
+    expect(model.turns.at(-1)?.results.map(({ status }) => status)).toEqual([
+      "resolved_scope",
+      "rejected",
+      "accepted",
+    ]);
+    const [proposal, ...others] = await db
+      .select()
+      .from(schema.nocturneProposalsTable);
+    expect(others).toEqual([]);
+    expect(proposal.body.handoff?.policy).toMatchObject(draft);
   });
 
   test("a dismissed handoff holds back its own problem only, and a run hands each problem off once", async ({

@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { gzipSync } = require("node:zlib");
 const native = require("./index.cjs");
 
@@ -634,13 +635,16 @@ assert.deepEqual(
   },
 );
 const done = planned.entries.map((entry) => ({ ...entry, kind: "task" }));
+// The core's id of a person's piece (`nocturne_core::piece_id`).
+const pieceId = (...named) =>
+  createHash("sha256").update(JSON.stringify(named)).digest("hex").slice(0, 16);
 const idle = [
   {
     path: "AGENTS.md",
     section: { id: "abc123", tokens: 400, opens: "# Release notes" },
     loaded: 8,
     used: 0,
-    idle_in: people.map(([userId]) => `s-${userId}`),
+    idle_in: people.map(([person]) => pieceId(person, `s-${person}`)),
   },
 ];
 const [unused] = JSON.parse(

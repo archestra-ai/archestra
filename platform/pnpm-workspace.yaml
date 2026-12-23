@@ -146,7 +146,12 @@ overrides:
   ajv: 8.18.0
   # CVE-2026-101898, CVE-2026-101901, CVE-2026-101903, CVE-2026-101905,
   # CVE-2026-101906, CVE-2026-101907, CVE-2026-101909 (HIGH) fixed in 1.20.0.
-  axios: '>=1.20.0 <2'
+  axios: '>=1.21.0 <2'
+  # cheerio 1.2.0 and Crawlee's own cheerio still ask for domutils 3, and the fix
+  # is only in 4.x. It is ES modules only, which Node.js 24 can require(), and it
+  # no longer exports isTag: the css-select and cheerio-select patches below
+  # supply it. Remove all three once cheerio moves to domutils 4.
+  domutils: '>=4.1.0 <5'
   minimatch: '>=10.2.3'
   rollup: '>=4.59.0'
   # CVE-2026-9697 (HIGH, improper certificate validation) fixed in 7.28.0, then
@@ -316,6 +321,10 @@ patchedDependencies:
   # provider accepts authority-form custom schemes; re-run
   # backend/src/routes/auth-oauth-provider.test.ts.
   '@better-auth/oauth-provider@1.7.7': patches/@better-auth__oauth-provider@1.7.7.patch
+  # Take isTag from domhandler, because domutils 4 (see its override) no longer
+  # exports it and every selector needs it.
+  cheerio-select@2.1.0: patches/cheerio-select@2.1.0.patch
+  css-select@5.2.2: patches/css-select@5.2.2.patch
   # Preserve v2 client URL, middleware and declaration contracts under Zod 4.
   confluence.js@2.1.1: patches/confluence.js@2.1.1.patch
   # Native Ollama /api/chat sends `"content": ""` on every thinking-phase chunk,

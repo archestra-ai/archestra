@@ -161,6 +161,32 @@ create_cluster() {
     quickstart_fail
 }
 
+# Removes the CPU and memory limits KIND_NODE_IMAGE puts on kindnet, the
+# cluster's network agent. The memory limit is smaller than the agent's own
+# program, so once it is reached (after hours, or as soon as a resumed node has
+# to read the program from disk) the agent rereads it over and over, uses up its
+# CPU allowance and leaves pods without network for seconds at a time. See
+# https://github.com/kubernetes-sigs/kind/issues/4215; node images built for
+# kind v0.33.0 have no limits.
+# $1 is the kubeconfig to use. Runs on every start, but restarts the agent only
+# when there are limits to remove. A failure only warns: the cluster works with
+# the limits too.
+remove_kindnet_limits() {
+    if limits=$(kubectl --kubeconfig "$1" --request-timeout=10s -n kube-system get daemonset kindnet \
+        -o jsonpath='{.spec.template.spec.containers[0].resources.limits}' 2>/dev/null) && [ -z "$limits" ]; then
+        return 0
+    fi
+    if ! kubectl --kubeconfig "$1" --request-timeout=10s -n kube-system patch daemonset kindnet --type=json \
+        -p='[{"op":"remove","path":"/spec/template/spec/containers/0/resources/limits"}]' >/dev/null 2>&1; then
+        echo "WARNING: Could not remove the resource limits of the KinD network agent; pods may lose network for a few seconds at a time"
+        return 0
+    fi
+    # Network policies are not enforced while the agent restarts, so let it
+    # come back before the backend starts pods.
+    kubectl --kubeconfig "$1" -n kube-system rollout status daemonset kindnet --timeout=60s >/dev/null 2>&1 \
+        || echo "WARNING: The KinD network agent is still restarting"
+}
+
 # Writes the kubeconfig for the running cluster, joins this container to the
 # KinD network and waits up to $1 seconds for the API server. Returns 1 when
 # the API does not answer in time.
@@ -218,6 +244,7 @@ connect_cluster() {
         waited=$((waited + 1))
         sleep 1
     done
+    remove_kindnet_limits "${staged}"
     mv "${staged}" "${KUBECONFIG_PATH}"
 }
 

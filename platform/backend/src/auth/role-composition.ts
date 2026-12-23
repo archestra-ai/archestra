@@ -47,7 +47,9 @@ export async function withInheritedRoleAuthorization(params: {
   // before falling back to the endpoint context used by direct API calls.
   if (
     ctx.path === "/organization/invite-member" ||
-    ctx.path === "/organization/cancel-invitation"
+    ctx.path === "/organization/cancel-invitation" ||
+    ctx.path === "/organization/list-invitations" ||
+    ctx.path === "/organization/get-full-organization"
   ) {
     const scope = (await getCurrentDBAdapterAsyncLocalStorage()).getStore();
     if (scope && !scope.isTransactionActive && scope.adapter === adapter) {
@@ -66,6 +68,8 @@ const AUTHORIZATION_PATHS = new Set([
   "/organization/invite-member",
   "/organization/remove-member",
   "/organization/cancel-invitation",
+  "/organization/list-invitations",
+  "/organization/get-full-organization",
   "/organization/list-members",
   "/organization/has-permission",
   "/organization/create-role",

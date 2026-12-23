@@ -35728,6 +35728,7 @@ export type GetArchestraCliConnectManifestResponses = {
             enabled: boolean;
             hasPlan: boolean;
             revision: number;
+            proxy?: 'ready' | 'needsKey';
             minProgramVersion: string | null;
             command: string | null;
             detect: Array<{

@@ -460,3 +460,12 @@ export function connectAgentLabel(id: string): string | null {
   if (isInstallerClientId(id)) return INSTALLER_CLIENT_LABELS[id];
   return isOAuthRecognisedClient(id) ? OAUTH_AGENTS[id].label : null;
 }
+
+/**
+ * Whether the app's LLM Proxy part needs an admin's key for the app: its
+ * setting holds one key and takes the place of the person's own sign-in, so
+ * without that key the setup leaves the part out.
+ */
+export function needsAdminProxyKey(clientId: string): boolean {
+  return clientId === "antigravity";
+}

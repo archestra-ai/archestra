@@ -26,7 +26,9 @@ Paths start at the home folder (`%USERPROFILE%` on Windows).
 
 Off by default. Without it, Antigravity keeps using the person's Google plan.
 
-To turn it on, an admin opens **Settings**, then **Connection**, and chooses a Gemini provider key for Antigravity. A computer that connects Antigravity after that gets the gateway entry. On a computer where Antigravity is already connected, run `archestra connect antigravity --part llm-proxy`.
+To turn it on, an admin opens **Settings**, then **Connection**, and chooses a Gemini provider key for Antigravity. A computer that connects Antigravity after that gets the gateway entry. A signed-in computer where Antigravity is already connected gets it on its own, while the Archestra tray icon runs and **LLM proxy** is on under **Choose what to connect**. Without the tray icon, run `archestra connect antigravity --part llm-proxy`. Restart Antigravity afterwards.
+
+Until an admin chooses a key, `archestra status` and the tray icon show **LLM proxy: Needs an API key from an admin** for Antigravity.
 
 - Antigravity uses the organization's Gemini key. It cannot use a Google plan at the same time.
 - Antigravity reads the gateway's key only from its own settings file. The key is a virtual key, not the provider key, and an admin can revoke it. The program creates the file so that only the user can read it.

@@ -26,6 +26,7 @@ use crate::connect::cancel::CANCEL_OPTION;
 use crate::connect::command::CommandRunner;
 use crate::connect::commands::{LeftOut, NOT_PUT_BACK, PUT_BACK};
 use crate::connect::desktop::NEEDS_CLAUDE_SIGN_IN;
+use crate::connect::manifest::ProxyOffer;
 use crate::connect::paths::Environment;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
@@ -1167,7 +1168,8 @@ enum NextTry {
 /// The apps that a signed-in computer connects on its own now: on this
 /// computer, offered by the connected deployment, and neither connected nor
 /// kept by it (a client that the person disconnected stays off), or
-/// connected by an earlier revision of their setup. None while the
+/// connected by an earlier revision of their setup, or without the LLM proxy
+/// that an admin added a key for since. None while the
 /// deployment does not answer, offers no sign-in, or this computer is not
 /// signed in to it.
 pub fn waiting_apps(
@@ -1197,7 +1199,10 @@ pub fn waiting_apps(
         .iter()
         .filter(|app| offered.iter().any(|id| id == app.id))
         .filter(|app| match receipt::load(home, app.id) {
-            Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
+            Ok(Some(receipt)) => {
+                check.outdated.iter().any(|id| id == app.id)
+                    || check.missing_proxy(home, &receipt) == Some(ProxyOffer::Ready)
+            }
             Ok(None) => {
                 remembered::load(home, context, app.id).is_none()
                     && crate::connect::legacy::find(app.id, env).is_none()
@@ -1322,22 +1327,34 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
         // The line of the client says the connect while it runs.
         let _connecting = seams.runs.mark_app(id, AppStatus::Connecting);
         let took_a_place = apps::shared_settings_in_use(id, seams.env).is_some();
-        let one = run(
-            seams,
-            &[
-                "connect",
-                id,
-                "--yes",
-                "--grant-only",
-                "--no-open",
-                // No person asked: no page opens (Claude's sign-in).
-                "--unattended",
-                "--context",
-                &context.name,
-            ],
-            &cancel,
-        );
+        let lacks_proxy = || {
+            let receipt = receipt::load(home, id).ok().flatten()?;
+            check.missing_proxy(home, &receipt)
+        };
+        let mut args = vec![
+            "connect",
+            id,
+            "--yes",
+            "--grant-only",
+            "--no-open",
+            // No person asked: no page opens (Claude's sign-in).
+            "--unattended",
+            "--context",
+            &context.name,
+        ];
+        // A connect of a connected app keeps the parts of its setup: the new
+        // one is asked for by its name.
+        let adds_proxy = lacks_proxy() == Some(ProxyOffer::Ready);
+        if adds_proxy {
+            args.extend(["--part", "llm-proxy"]);
+        }
+        let one = run(seams, &args, &cancel);
         memory.settle(&check.base_url, id, None);
+        // The deployment gave the setup without it (the person may make no
+        // key there): the next check would ask again, with the same end.
+        if one.succeeded() && adds_proxy && lacks_proxy().is_some() {
+            memory.settle(&check.base_url, id, Some(NextTry::ByThePerson));
+        }
         if !one.succeeded() {
             let said = one.failure().unwrap_or_default();
             let needs_sign_in = one
@@ -3339,6 +3356,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: true,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         }
     }
@@ -4121,6 +4139,92 @@ mod tests {
             waiting_apps(&test.env, &NoCommands, &outdated),
             ["claude-code"]
         );
+    }
+
+    /// An admin adds the key that Antigravity's LLM proxy needs after the
+    /// computer connected it: the part is added on its own, once, and not
+    /// without the key or where the person turned the part off.
+    #[test]
+    fn a_connected_app_gets_the_llm_proxy_once_an_admin_added_its_key() {
+        use crate::connect::plan::Part;
+        const RUN: &str = "connect antigravity --yes --grant-only --no-open --unattended \
+                           --context acme --part llm-proxy";
+        let home = home();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        write_receipt(
+            home.path(),
+            "antigravity",
+            "https://acme.example.com",
+            "setup",
+        );
+        let with_proxy = |home: &Path| {
+            let mut receipt = receipt::load(home, "antigravity")
+                .expect("a receipt")
+                .expect("a receipt");
+            receipt.parts.push(receipt::PartStatus {
+                part: Part::Proxy.name().to_owned(),
+                label: Part::Proxy.label().to_owned(),
+                state: receipt::PART_DONE.to_owned(),
+                detail: None,
+            });
+            receipt
+        };
+        let check = |offer: ProxyOffer| Check {
+            offered: Some(vec!["antigravity".to_owned()]),
+            proxies: vec![("antigravity".to_owned(), offer)],
+            ..signing_in_check()
+        };
+        let test = Test::new(home.path());
+        let person = Person::default();
+        let waits =
+            |offer: ProxyOffer| !waiting_apps(&test.env, &NoCommands, &check(offer)).is_empty();
+        assert!(!waits(ProxyOffer::NeedsKey));
+        assert!(!waits(ProxyOffer::Unknown));
+        assert!(waits(ProxyOffer::Ready));
+
+        // The deployment gave the setup without it: no second try.
+        let program = Scripted::new(home.path()).then(|_, _| said(0, &[]));
+        let memory = AutoConnect::default();
+        let ready = check(ProxyOffer::Ready);
+        assert!(auto_connect(
+            &ready,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert!(!auto_connect(
+            &ready,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs(), [RUN]);
+
+        // Turned off for this app, or for every app: it stays off.
+        let mut off = with_proxy(home.path());
+        off.turn_off(&[Part::Proxy]);
+        off.save(home.path()).expect("a receipt");
+        assert!(!waits(ProxyOffer::Ready));
+        write_receipt(
+            home.path(),
+            "antigravity",
+            "https://acme.example.com",
+            "setup",
+        );
+        crate::connect::choice::set(home.path(), Part::Proxy, false).expect("off");
+        assert!(!waits(ProxyOffer::Ready));
+        crate::connect::choice::set(home.path(), Part::Proxy, true).expect("on");
+
+        let added = with_proxy(home.path());
+        let program = Scripted::new(home.path()).then(move |home, _| {
+            added.save(home).expect("a receipt");
+            said(0, &[])
+        });
+        assert!(auto_connect(
+            &ready,
+            &AutoConnect::default(),
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs(), [RUN]);
+        assert!(!waits(ProxyOffer::Ready));
     }
 
     /// A new app connects by its name, and an app that the person

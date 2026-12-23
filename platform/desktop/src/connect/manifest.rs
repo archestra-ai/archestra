@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::command::{CommandEnv, CommandRunner};
 use super::paths::{Base, Environment, Paths};
@@ -101,6 +101,11 @@ pub struct ManifestApp {
     pub has_plan: bool,
     #[serde(default)]
     pub revision: u64,
+    /// The LLM proxy of an app that needs an admin's key for it
+    /// (Antigravity). `None`: another app, the LLM proxy is off for
+    /// connections, or a deployment of before.
+    #[serde(default)]
+    pub proxy: Option<ProxyOffer>,
     #[serde(default)]
     pub min_program_version: Option<String>,
     /// The app's own command.
@@ -112,6 +117,19 @@ pub struct ManifestApp {
     /// The setup closes the app first.
     #[serde(default)]
     pub quits_app: bool,
+}
+
+/// Whether an app that needs an admin's key for the LLM proxy can have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyOffer {
+    /// The key is there: a connected app without the part can get it.
+    Ready,
+    /// The setup leaves the part out until an admin adds a key.
+    NeedsKey,
+    /// A word of a newer deployment: it says nothing here.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Deserialize)]

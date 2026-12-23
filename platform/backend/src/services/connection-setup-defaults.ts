@@ -4,7 +4,10 @@ import {
   providerSupportsChat,
   type SupportedProvider,
 } from "@archestra/shared";
-import type { ConnectSetupPart } from "@archestra/shared/connection-setup";
+import {
+  type ConnectSetupPart,
+  needsAdminProxyKey,
+} from "@archestra/shared/connection-setup";
 import { userHasPermission } from "@/auth";
 import { AgentModel, SkillModel, SkillTeamModel } from "@/models";
 import {
@@ -153,7 +156,7 @@ export async function defaultConnectionSetupBody(params: {
     // It can send only a key of Archestra's: the admin's key for it decides
     // at every connect, not the earlier setup. With none it stays on the
     // person's Google plan. The program leaves out what the person turned off.
-    const followsAdminKey = input.clientId === "antigravity";
+    const followsAdminKey = needsAdminProxyKey(input.clientId);
     if (followsAdminKey && !virtualKey) return null;
     if (input.previous && !followsAdminKey) {
       if (!input.previous.provider) return null;

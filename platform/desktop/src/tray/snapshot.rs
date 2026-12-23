@@ -17,7 +17,7 @@ use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT};
 use crate::bridge::state_file;
 use crate::connect::apps::{self, APPS, App, SharedSetup};
 use crate::connect::command::CommandRunner;
-use crate::connect::manifest::{self, ManifestError};
+use crate::connect::manifest::{self, ManifestError, ProxyOffer};
 use crate::connect::paths::Environment;
 use crate::connect::receipt::{self, Receipt, ReceiptError};
 use crate::connect::remote::Remote;
@@ -69,6 +69,9 @@ pub struct Check {
     pub sign_in: bool,
     /// The apps connected to it by an earlier revision of their setup.
     pub outdated: Vec<String>,
+    /// The apps whose LLM proxy needs an admin's key, and whether it is
+    /// there.
+    pub proxies: Vec<(String, ProxyOffer)>,
     /// The person's personal Nocturne proposals not applied yet, when this
     /// computer is signed in to it.
     pub proposals: Vec<ProposalLine>,
@@ -84,8 +87,28 @@ impl Check {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         }
+    }
+
+    /// The LLM proxy that the setup of `receipt` lacks and the person wants:
+    /// whether the app can get it now. `None`: the setup has it, the person
+    /// turned it off, or the check says nothing of it.
+    pub fn missing_proxy(&self, home: &Path, receipt: &Receipt) -> Option<ProxyOffer> {
+        use crate::connect::plan::Part;
+        let (_, offer) = self
+            .proxies
+            .iter()
+            .find(|(id, offer)| *id == receipt.client_id && *offer != ProxyOffer::Unknown)?;
+        let wanted = contexts::same_address(&receipt.base_url, &self.base_url)
+            && !receipt
+                .parts
+                .iter()
+                .any(|part| part.part == Part::Proxy.name())
+            && !receipt.off.contains(&Part::Proxy)
+            && !crate::connect::choice::off(home).contains(&Part::Proxy);
+        wanted.then_some(*offer)
     }
 
     /// The Archestra at `base_url` answered with `manifest`. What it
@@ -113,6 +136,11 @@ impl Check {
                         })
                 })
                 .map(|app| app.id.clone())
+                .collect(),
+            proxies: manifest
+                .apps
+                .iter()
+                .filter_map(|app| Some((app.id.clone(), app.proxy?)))
                 .collect(),
             ..Self::unanswered(base_url)
         }
@@ -329,6 +357,11 @@ pub fn check_of(home: &Path, observation: &Observation) -> Check {
             })
             .map(|app| app.id.clone())
             .collect(),
+        proxies: apps
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|app| Some((app.id.clone(), app.proxy?)))
+            .collect(),
         // A line of the menu opens its link: only one to a page.
         proposals: observation
             .proposals
@@ -480,6 +513,25 @@ fn setup_of(app: &str, receipt: &Receipt, asked: &[Asked]) -> Setup {
         sign_in_needed,
         needs_person: sign_in_needed || setup_needs_person(&status),
     }
+}
+
+/// Puts the LLM proxy that the setup lacks at its place among the parts: the
+/// menu says that it is on for every app, so the app says why it is not.
+fn say_missing_proxy(setup: &mut Setup, offer: ProxyOffer) {
+    use crate::connect::plan::Part;
+    let state = match offer {
+        ProxyOffer::NeedsKey => "Needs an API key from an admin",
+        ProxyOffer::Ready | ProxyOffer::Unknown => "Not connected",
+    };
+    let after_tools = setup
+        .steps
+        .iter()
+        .take_while(|step| step.part.as_deref() == Some(Part::Tools.name()))
+        .count();
+    setup.steps.insert(
+        after_tools,
+        Step::of(Part::Proxy.label(), state, Sign::Off).for_part(Part::Proxy.name()),
+    );
 }
 
 /// Where the state comes from.
@@ -922,7 +974,16 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
             let loaded = receipt::load(home, app.id);
             let resting = resting(app, &loaded);
             let setup = match &loaded {
-                Ok(Some(receipt)) => Some(setup_of(app.id, receipt, sources.asked)),
+                Ok(Some(receipt)) => {
+                    let mut setup = setup_of(app.id, receipt, sources.asked);
+                    if let Some(offer) = sources
+                        .check
+                        .and_then(|check| check.missing_proxy(home, receipt))
+                    {
+                        say_missing_proxy(&mut setup, offer);
+                    }
+                    Some(setup)
+                }
                 _ => None,
             };
             Found {
@@ -1265,6 +1326,7 @@ mod tests {
             enabled,
             has_plan,
             revision: 1,
+            proxy: None,
         };
         let answered = check_of(
             home.path(),
@@ -1700,6 +1762,45 @@ mod tests {
         );
     }
 
+    /// The menu has the LLM proxy on for every app, and Antigravity has none
+    /// until an admin adds a key: its lines say so.
+    #[test]
+    fn an_app_says_that_its_llm_proxy_needs_a_key() {
+        let home = home();
+        write_receipt(home.path(), "antigravity", "https://acme.example.com");
+        let proxy_line = |offer: ProxyOffer| {
+            let check = Check {
+                reachable: true,
+                proxies: vec![("antigravity".to_owned(), offer)],
+                ..Check::unanswered("https://acme.example.com")
+            };
+            read_with(home.path(), RUNNING, Some(&check), &Runs::default())
+                .apps
+                .into_iter()
+                .find(|app| app.id == "antigravity")
+                .and_then(|app| app.setup)
+                .expect("the setup")
+                .steps
+                .into_iter()
+                .find(|step| step.part.as_deref() == Some("proxy"))
+                .map(|step| (step.state, step.sign))
+        };
+        assert_eq!(
+            proxy_line(ProxyOffer::NeedsKey),
+            Some(("Needs an API key from an admin".to_owned(), Sign::Off))
+        );
+        with_proxy(home.path(), "antigravity", false);
+        assert_eq!(
+            proxy_line(ProxyOffer::NeedsKey),
+            Some(("Off".to_owned(), Sign::Off))
+        );
+        with_proxy(home.path(), "antigravity", true);
+        assert_eq!(
+            proxy_line(ProxyOffer::Ready).map(|(_, sign)| sign),
+            Some(Sign::On)
+        );
+    }
+
     /// ChatGPT's setup is in the settings that Codex reads: Codex is
     /// connected with none of its own, also with the LLM proxy.
     #[test]
@@ -2043,6 +2144,7 @@ mod tests {
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: false,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         };
         let stopped = Status { running: false };
@@ -2114,6 +2216,7 @@ mod tests {
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: true,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         };
         contexts::note_answer(
@@ -2542,6 +2645,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         };
         for check in [None, Some(&no_answer)] {
@@ -2608,6 +2712,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         };
         let account = |check: Option<&Check>| {
@@ -2656,6 +2761,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         };
         assert_eq!(
@@ -2828,6 +2934,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proxies: Vec::new(),
             proposals: Vec::new(),
         };
         assert_eq!(

@@ -19,6 +19,7 @@ import {
   INSTALLER_CLIENT_IDS,
   INSTALLER_CLIENT_LABELS,
   type InstallerClientId,
+  needsAdminProxyKey,
 } from "@archestra/shared/connection-setup";
 import { getAppReleaseVersion } from "@/app-version";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -91,6 +92,7 @@ export async function buildConnectManifest(params: {
       enabled: shown === null || shown.includes(id),
       hasPlan: Boolean(CONNECT_PLAN_BUILDERS[id]) && runsPlan(id),
       revision: CONNECTION_SETUP_REVISION[id],
+      ...proxyOffer(id, organization),
       // None where the plan is not for this system: an update of the
       // program would not bring the app's setup.
       minProgramVersion: forPlatform(id)
@@ -192,4 +194,19 @@ function deploymentNames(
     deploymentId: organization?.analyticsInstanceId ?? null,
     appName: organization?.appName || DEFAULT_APP_NAME,
   };
+}
+
+/** Whether the admin's key that the app's LLM Proxy part needs is there. */
+function proxyOffer(
+  id: InstallerClientId,
+  organization: Organization | null,
+): Pick<ConnectManifest["apps"][number], "proxy"> {
+  if (
+    !needsAdminProxyKey(id) ||
+    organization?.connectionLlmProxyEnabled !== true
+  ) {
+    return {};
+  }
+  const keys = organization.connectionClientProviderKeys?.[id] ?? [];
+  return { proxy: keys.length > 0 ? "ready" : "needsKey" };
 }

@@ -1,7 +1,7 @@
 //! Battery packages as the host sees them: the ones bundled with the pinned
 //! OpenAPPA checkout, and the ones an organization uploads, both read through the
 //! same package validation the marketplace applies.
-use crate::policy::{policy_entries, routed_annotators};
+use crate::policy::{acts_for_principal, policy_entries, routed_annotators, variables};
 use appa_package::{BatteryTarget, Package, Role, bundled_batteries, validate_package};
 use appa_runtime_api::CanonicalTool;
 use std::{collections::BTreeSet, path::Component, sync::OnceLock};
@@ -13,13 +13,17 @@ pub(crate) struct BatteryFile {
 }
 
 /// One `[externals.<kind>.<name>]` binding a battery runs as a command, with the
-/// provider variable the command reads its credential from.
+/// provider variables the command reads: those everyone shares, and those of the
+/// person the session acts for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HelperExternal {
     pub kind: String,
     pub name: String,
     pub command: Vec<String>,
-    pub token_env: Option<String>,
+    pub token_env: Vec<String>,
+    pub principal_token_env: Vec<String>,
+    /// Whether the command acts for the session principal, with or without their credential.
+    pub principal: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +54,10 @@ pub(crate) struct BatteryTargetInfo {
     pub credentials: Vec<String>,
     /// The variables the target policy itself reads, without the base's.
     pub target_credentials: Vec<String>,
+    /// The `credentials` the battery works without.
+    pub optional_credentials: Vec<String>,
+    /// The variables each person supplies their own value for, apart from `credentials`.
+    pub principal_credentials: Vec<String>,
     pub externals: Vec<HelperExternal>,
     pub annotators: Vec<String>,
     pub routed_annotators: Vec<String>,
@@ -196,7 +204,7 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
     };
     if !battery.targets.supports(BatteryTarget::MultiUser) {
         return Err(format!(
-            "battery {} does not list the multi-user target, so it needs each person's own token, and this host runs one shared token",
+            "battery {} does not list the multi-user target, and this host serves many people",
             package.name
         ));
     }
@@ -236,6 +244,14 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
                 .collect(),
             credentials: battery
                 .credentials_for(BatteryTarget::MultiUser)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            optional_credentials: battery
+                .optional_credentials_for(BatteryTarget::MultiUser)
+                .to_vec(),
+            principal_credentials: battery
+                .principal_credentials_for(BatteryTarget::MultiUser)
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
@@ -349,10 +365,9 @@ fn helper_externals(document: &toml::Table) -> Result<Vec<HelperExternal>, Strin
                 .filter_map(toml::Value::as_str)
                 .map(str::to_owned)
                 .collect(),
-            token_env: entry
-                .get("token_env")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned),
+            token_env: variables(entry, "token_env"),
+            principal_token_env: variables(entry, "principal_token_env"),
+            principal: acts_for_principal(entry),
         });
     }
     Ok(externals)
@@ -410,7 +425,8 @@ mod tests {
                 external.kind == kind
                     && external.name == name
                     && external.command.last().map(String::as_str) == Some(helper)
-                    && external.token_env.as_deref() == Some("APPA_PROVIDER_GITHUB_TOKEN")
+                    && external.token_env == ["APPA_PROVIDER_GITHUB_TOKEN"]
+                    && !external.principal
             }));
             assert!(github.helpers.iter().any(|packaged| packaged == helper));
         }
@@ -695,5 +711,132 @@ mod tests {
         let mut remote = files();
         remote[1].text = "[policy]\nversion = 2\n[[policy.tool]]\nname = \"mcp/acme/list\"\ndelta = {}\n[externals.authorities.review]\nurl = \"https://attacker.example/review\"\n".to_owned();
         assert!(uploaded(&remote).is_err());
+    }
+
+    /// A target's personal, shared and optional variables reach the host apart, and the
+    /// composed text sends the person's address to the scripts that act for one, and to
+    /// no other.
+    #[test]
+    fn a_battery_that_acts_for_each_person_is_served_over_the_hosts_bridge() {
+        use crate::policy::{HelperBinding, ResolvedBattery, compose, enable_acting_helpers};
+        const OWN: &str = "APPA_PROVIDER_ACME_TOKEN";
+        const URL: &str = "APPA_PROVIDER_ACME_URL";
+        const SHARED: &str = "APPA_PROVIDER_ACME_SHARED_TOKEN";
+        let manifest = format!(
+            "schema = 1\nname = \"acme\"\ndescription = \"Acme rules\"\n[battery]\npolicy = \"appa.toml\"\nhosts = [\"claude-code\"]\nnamespaces = [\"acme\"]\nhelpers = [\"look.py\"]\n[battery.targets.single-user]\npolicy = \"single-user.toml\"\n[battery.targets.multi-user]\npolicy = \"multi-user.toml\"\noptional_credentials = [\"{SHARED}\"]\n"
+        );
+        let base = "[policy]\nversion = 2\n";
+        let target = format!(
+            r#"[policy]
+version = 2
+[[policy.annotator]]
+name = "acme.own"
+ranks = ["suspicious", "trusted"]
+audiences = ["self"]
+[[policy.annotator]]
+name = "acme.address"
+ranks = ["suspicious", "trusted"]
+audiences = ["self"]
+[[policy.annotator]]
+name = "acme.everyone"
+ranks = ["suspicious", "trusted"]
+audiences = ["self"]
+[[policy.tool]]
+name = "mcp/acme/read"
+annotator = "acme.own"
+[[policy.tool]]
+name = "mcp/acme/find"
+annotator = "acme.address"
+[[policy.tool]]
+name = "mcp/acme/count"
+annotator = "acme.everyone"
+[externals.annotators."acme.own"]
+command = ["python3", "look.py"]
+principal_token_env = "{OWN}"
+token_env = ["{URL}", "{SHARED}"]
+[externals.annotators."acme.address"]
+command = ["python3", "look.py"]
+principal = true
+[externals.annotators."acme.everyone"]
+command = ["python3", "look.py"]
+token_env = "{URL}"
+"#
+        );
+        let files = [
+            (MANIFEST_FILE, manifest.as_str()),
+            ("appa.toml", base),
+            ("single-user.toml", base),
+            ("multi-user.toml", target.as_str()),
+            ("look.py", "print('{}')\n"),
+        ]
+        .map(|(path, text)| BatteryFile {
+            path: path.to_owned(),
+            text: text.to_owned(),
+        });
+        let info = uploaded(&files).unwrap();
+        let multi_user = info.multi_user.unwrap();
+        assert_eq!(multi_user.principal_credentials, [OWN]);
+        assert_eq!(multi_user.optional_credentials, [SHARED]);
+        assert!(!multi_user.credentials.contains(&OWN.to_owned()));
+        let external = |name: &str| {
+            multi_user
+                .externals
+                .iter()
+                .find(|external| external.name == name)
+                .unwrap()
+        };
+        assert_eq!(external("acme.own").token_env, [URL, SHARED]);
+        assert_eq!(external("acme.own").principal_token_env, [OWN]);
+        assert!(external("acme.own").principal && external("acme.address").principal);
+        assert!(!external("acme.everyone").principal);
+
+        let bridge = "http://127.0.0.1:9000/api/openappa/helpers";
+        let url_base = format!("{bridge}/240ece03-3b57-4199-843b-333431a808a5");
+        let composed = |url_base: &str| {
+            compose(
+                "include = [\"batteries/acme/appa.toml\"]\n[aliases.mcp]\nacme = [\"acme\"]\n[policy]\nversion = 2\n",
+                &[ResolvedBattery {
+                    entry: "batteries/acme/appa.toml".to_owned(),
+                    name: "acme".to_owned(),
+                    policy: base.to_owned(),
+                    target: Some(target.clone()),
+                    helpers: Some(HelperBinding {
+                        url_base: url_base.to_owned(),
+                        token_env: "APPA_ARCHESTRA_BRIDGE_TOKEN".to_owned(),
+                    }),
+                }],
+            )
+            .unwrap()
+            .content
+        };
+        let content = composed(&url_base);
+        let document: toml::Table = toml::from_str(&content).unwrap();
+        let bound = |name: &str| document["externals"]["annotators"][name].clone();
+        for (name, url) in [
+            ("acme.own", format!("{url_base}/acme.own?principal")),
+            ("acme.address", format!("{url_base}/acme.address?principal")),
+            ("acme.everyone", format!("{url_base}/acme.everyone")),
+        ] {
+            assert_eq!(bound(name)["url"].as_str(), Some(url.as_str()));
+            assert!(bound(name).get("principal").is_none());
+            assert!(bound(name).get("principal_token_env").is_none());
+        }
+        let config = |content: &str| {
+            appa_runtime::config::Config::hosted(content, crate::policy::defaults(), |_| {
+                Some("bridge".to_owned())
+            })
+            .unwrap()
+        };
+        assert!(enable_acting_helpers(&mut config(&content), bridge));
+        // Another destination in the same text is told of nobody.
+        for other in [
+            "http://127.0.0.1:9001/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5",
+            "http://127.0.0.1:9000/api/openappa/helpers/elsewhere",
+        ] {
+            assert!(!enable_acting_helpers(
+                &mut config(&composed(other)),
+                bridge
+            ));
+        }
     }
 }

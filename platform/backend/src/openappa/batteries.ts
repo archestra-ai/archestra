@@ -66,6 +66,7 @@ import {
   deployedFiles,
   deployedSource,
   prospectiveDeployment,
+  requiredCredentials,
   viewedDeployment,
   WORKSPACE_BATTERY,
 } from "./battery-target";
@@ -132,6 +133,8 @@ class OpenAppaBatteriesService {
         scope: batteryScope(battery),
         helpers: battery.helpers,
         credentials: declaredCredentials(battery),
+        optionalCredentials: battery.multiUser?.optionalCredentials ?? [],
+        principalCredentials: battery.multiUser?.principalCredentials ?? [],
         setup: battery.setup ?? null,
         installs: installsByBattery.get(battery.name) ?? [],
       }))
@@ -553,6 +556,50 @@ class OpenAppaBatteriesService {
       bindable,
       deploy: params.deploy,
     });
+  }
+
+  /**
+   * The MCP server each battery that reads a person's own key is attached to:
+   * the one their connection to it is read from. A battery on several servers
+   * names none.
+   */
+  async personalCatalogs(params: {
+    organizationId: string;
+    resolution: PolicyResolution;
+    deployed: DeployedEntries;
+  }): Promise<Map<string, string>> {
+    const { organizationId, resolution, deployed } = params;
+    const targetsOf = new Map(
+      resolution.entries.flatMap((entry) =>
+        deployed.get(entry.entry)?.principalCredentials.length
+          ? [
+              [
+                entry.name,
+                resolution.aliases.flatMap((alias) =>
+                  entry.battery?.namespaces.includes(alias.namespace)
+                    ? alias.servers
+                    : [],
+                ),
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+    if (targetsOf.size === 0) return new Map();
+    const { byPrefix } = await catalogToolPrefixes(organizationId, {
+      targets: [...targetsOf.values()].flat(),
+      catalogIds: [],
+    });
+    return new Map(
+      [...targetsOf].flatMap(([name, targets]) => {
+        const [catalogId, ...others] = new Set(
+          targets.flatMap((target) => [...(byPrefix.get(target) ?? [])]),
+        );
+        return catalogId && others.length === 0
+          ? [[name, catalogId] as const]
+          : [];
+      }),
+    );
   }
 
   async recompileAll(): Promise<void> {
@@ -1667,8 +1714,12 @@ class OpenAppaBatteriesService {
         }));
       // A battery with targets is missing its credentials until every variable
       // its multi-user target reads is bound, though its base alone composes.
+      const required = new Set(
+        entry.battery ? requiredCredentials(entry.battery) : [],
+      );
       const credentials = reads(entry).map((variable) => ({
         variable,
+        optional: !required.has(variable),
         key: resolution.credentials[variable] ?? null,
         source: credentialSource[variable] ?? null,
         readers: readers.get(variable) ?? [],
@@ -1677,7 +1728,7 @@ class OpenAppaBatteriesService {
         ...new Set(servers.flatMap(({ catalogs }) => [...catalogs])),
       ];
       const statusOf = (
-        read: ReadonlyArray<{ variable: string; key: string | null }>,
+        read: Parameters<typeof batteryStatus>[0]["credentials"],
       ) =>
         batteryStatus({
           resolved: entry.battery !== null && !duplicated.has(entry.name),
@@ -1783,6 +1834,8 @@ class OpenAppaBatteriesService {
         scope,
         composed: draft.composed,
         helpers: entry.battery?.helpers ?? [],
+        principalCredentials:
+          entry.battery?.multiUser?.principalCredentials ?? [],
         servers: servers.map(({ target, catalogs }) => ({
           target,
           catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,
@@ -1841,10 +1894,13 @@ class OpenAppaBatteriesService {
     );
     if (targets.length === 0) return new Map();
     const keys = targets.flatMap(({ externals }) =>
-      externals.flatMap(({ kind, tokenEnv }) => {
-        const key = tokenEnv && resolution.credentials[tokenEnv];
-        return kind === "audience" && key ? [key] : [];
-      }),
+      externals.flatMap(({ kind, tokenEnv }) =>
+        kind === "audience"
+          ? tokenEnv.flatMap(
+              (variable) => resolution.credentials[variable] ?? [],
+            )
+          : [],
+      ),
     );
     const definitions = await RuntimeCredentialDefinitionModel.findByKeys({
       organizationId,
@@ -2410,15 +2466,19 @@ type Slot<T> = { running: Promise<T>; queued: Promise<T> | null };
  */
 function batteryStatus(params: {
   resolved: boolean;
-  credentials: ReadonlyArray<{ variable: string; key: string | null }>;
+  credentials: ReadonlyArray<{
+    variable: string;
+    key: string | null;
+    optional: boolean;
+  }>;
   bindable: ReadonlySet<string>;
   governs: BatteryGovernance;
 }): BatteryInstallStatus {
   const { resolved, credentials, bindable, governs } = params;
   if (!resolved) return "unavailable";
   if (
-    credentials.some(
-      (credential) => !credential.key || !bindable.has(credential.key),
+    credentials.some(({ key, optional }) =>
+      key ? !bindable.has(key) : !optional,
     )
   )
     return "missing_credentials";

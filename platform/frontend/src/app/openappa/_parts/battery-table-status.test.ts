@@ -14,12 +14,14 @@ const battery = (fields: Partial<PolicyBattery> = {}): PolicyBattery => ({
   servers: [{ target: "grain", catalogId: "catalog-grain" }],
   credentials: [],
   helpers: [],
+  principalCredentials: [],
   served: null,
   ...fields,
 });
 const credential = (key: string | null) => ({
   variable: "GRAIN_API_KEY",
   key,
+  optional: false,
   source: key === null ? null : ("binding" as const),
   readers: ["grain"],
 });
@@ -70,6 +72,18 @@ test("a missing credential says whether to choose one or to add its value", () =
     }),
   ).toBe(
     "The credential grain-key has no value for the organization. Add the value in Settings › Credentials.",
+  );
+  // An unset optional credential is not what makes the battery wait.
+  expect(
+    hint({
+      status: "missing_credentials",
+      credentials: [
+        { ...credential(null), optional: true },
+        credential("grain-key"),
+      ],
+    }),
+  ).toBe(
+    "A credential of this battery has no value for the organization. Add the value in Settings › Credentials.",
   );
 });
 

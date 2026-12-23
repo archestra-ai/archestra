@@ -46,6 +46,10 @@ pub(crate) struct Request {
     /// this replay, so its model calls are filed under that organization.
     #[serde(default)]
     annotator_context: Option<String>,
+    /// The address of the member who runs this replay. A scenario file cannot name one, so
+    /// nobody's helpers act for another member.
+    #[serde(default)]
+    principal: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -242,13 +246,16 @@ fn cannot_run(path: String, assertion_count: usize, error: String) -> FileResult
 
 /// The runtime a replay runs on: the effective policy compiled as a dispatch compiles it,
 /// over a log that lives in memory for the run.
+///
+/// The runtime comes with the person its sessions act for: the member who runs the replay,
+/// when a helper acts for one.
 fn replay_runtime(
     request: &Request,
     defaults: HostDefaults,
     helpers_url: Option<&str>,
-) -> Result<Runtime, String> {
+) -> Result<(Runtime, Option<String>), String> {
     let credentials = HostCredentials::new(request.credentials.clone());
-    let config = Config::hosted(&request.content, defaults, |var| credentials.lookup(var))
+    let mut config = Config::hosted(&request.content, defaults, |var| credentials.lookup(var))
         .map_err(|error| format!("The effective policy cannot load: {error}"))?;
     let externals = &config.externals;
     let elsewhere = |(name, binding): (&String, &Implementation)| match binding {
@@ -272,6 +279,9 @@ fn replay_runtime(
             "Validation cannot run {name:?}: it runs the built-in approve, hitl, redact-email, redact-secrets and archestra, and the scripts of a battery."
         ));
     }
+    let acts =
+        helpers_url.is_some_and(|base| crate::policy::enable_acting_helpers(&mut config, base));
+    let principal = request.principal.clone().filter(|_| acts);
     // The deployment `appa replay` runs, under the Archestra adapter: a battery's scripts
     // answer for themselves, and no person is asked.
     let runtime = Runtime::open_in_memory_as(
@@ -281,10 +291,11 @@ fn replay_runtime(
         Remedies::Programs,
     )
     .map_err(|error| error.to_string())?;
-    Ok(match &request.annotator_context {
+    let runtime = match &request.annotator_context {
         Some(context) => runtime.with_archestra_context(context.clone()),
         None => runtime,
-    })
+    };
+    Ok((runtime, principal))
 }
 
 /// Whether a validation stands in for this built-in authority or sanitizer. Another one is
@@ -433,7 +444,7 @@ async fn run_with(
 
 /// One file of a run. `assertions` counts the run's assertions so far, against its cap.
 async fn replay_file(
-    replaying: &Result<Runtime, String>,
+    replaying: &Result<(Runtime, Option<String>), String>,
     file: File,
     assertions: &mut usize,
 ) -> Vec<FileResult> {
@@ -459,7 +470,13 @@ async fn replay_file(
     };
     match runtime {
         // Sequential files cap work and memory; each unique path opens a fresh root.
-        Ok(replaying) => replay_trace(replaying, &trace).await,
+        Ok((replaying, principal)) => {
+            let trace = Trace {
+                principal: principal.clone(),
+                ..trace
+            };
+            replay_trace(replaying, &trace).await
+        }
         Err(error) => vec![cannot_run(file.path, trace.steps.len(), error)],
     }
 }
@@ -927,6 +944,39 @@ mod tests {
                 .all(|file| file.status == Status::CannotRun && file.steps.is_empty())
         );
         assert_eq!(consults.heads().len(), asked);
+    }
+
+    /// A script that acts for a person is told who runs the replay. One that does not is
+    /// told nobody.
+    #[tokio::test]
+    async fn a_batterys_script_acts_for_the_member_who_runs_the_replay() {
+        const RUNNER: &str = "runner@example.com";
+        let told = async |acts: &str| {
+            let consults = Consults::start().await;
+            let script = format!(
+                "{HELPERS_PATH}/240ece03-3b57-4199-843b-333431a808a5/shop.refund-limit{acts}"
+            );
+            let request = Request {
+                principal: Some(RUNNER.to_owned()),
+                ..request(
+                    &shop_policy(&consults, &script),
+                    &[(
+                        "refund.appa",
+                        "mcp/shop/refund {\n  amount: 1\n}\nexpect authority shop.refund-limit",
+                    )],
+                )
+            };
+            let helpers = format!("{}{HELPERS_PATH}", consults.base);
+            super::run_with(request, consults.defaults(), Some(&helpers), |_| {}).await;
+            let heads = consults.heads();
+            assert!(!heads.is_empty());
+            heads.iter().all(|head| {
+                head.lines()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("x-appa-principal: {RUNNER}")))
+            })
+        };
+        assert!(told("?principal").await);
+        assert!(!told("").await);
     }
 
     async fn answer(mut stream: tokio::net::TcpStream, heads: Arc<Mutex<Vec<String>>>) {

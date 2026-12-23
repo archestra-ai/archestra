@@ -130941,6 +130941,8 @@ export type GetOpenappaBatteriesResponses = {
         scope: 'catalogs' | 'organization';
         helpers: Array<string>;
         credentials: Array<string>;
+        optionalCredentials: Array<string>;
+        principalCredentials: Array<string>;
         setup: string | null;
         installs: Array<{
             id: string;
@@ -131059,9 +131061,11 @@ export type GetOpenappaPolicyDeclarationsResponses = {
             credentials: Array<{
                 variable: string;
                 key: string | null;
+                optional: boolean;
                 source: 'policy' | 'binding' | null;
                 readers: Array<string>;
             }>;
+            principalCredentials: Array<string>;
             helpers: Array<string>;
             served: {
                 status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
@@ -131620,9 +131624,11 @@ export type CreateOpenappaBatteryInstallResponses = {
         credentials: Array<{
             variable: string;
             key: string | null;
+            optional: boolean;
             source: 'policy' | 'binding' | null;
             readers: Array<string>;
         }>;
+        principalCredentials: Array<string>;
         helpers: Array<string>;
     };
 };
@@ -131917,9 +131923,11 @@ export type UpdateOpenappaBatteryInstallResponses = {
         credentials: Array<{
             variable: string;
             key: string | null;
+            optional: boolean;
             source: 'policy' | 'binding' | null;
             readers: Array<string>;
         }>;
+        principalCredentials: Array<string>;
         helpers: Array<string>;
     };
 };
@@ -132298,9 +132306,11 @@ export type SetOpenappaCredentialBindingResponses = {
             credentials: Array<{
                 variable: string;
                 key: string | null;
+                optional: boolean;
                 source: 'policy' | 'binding' | null;
                 readers: Array<string>;
             }>;
+            principalCredentials: Array<string>;
             helpers: Array<string>;
             served: {
                 status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
@@ -132950,7 +132960,7 @@ export type GetOpenappaGuardrailEventsData = {
         /**
          * Only consults with this outcome; leaves yells out
          */
-        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        outcome?: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
          * Only consults of this external; leaves yells out
          */
@@ -133053,7 +133063,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 externalName: string;
                 backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
                 request: unknown;
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 answer: unknown;
                 rawResponse: string | null;
                 httpStatus: number | null;
@@ -133222,7 +133232,7 @@ export type GetOpenappaExternalConsultsData = {
     query?: {
         externalName?: string;
         role?: 'authority' | 'sanitizer' | 'annotator' | 'audience_source' | 'input' | 'context_provider';
-        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        outcome?: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
          * Recorded on or after this time (ISO 8601)
          */
@@ -133337,7 +133347,7 @@ export type GetOpenappaExternalConsultsResponses = {
             externalName: string;
             backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
             request: unknown;
-            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+            outcome: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
             answer: unknown;
             rawResponse: string | null;
             httpStatus: number | null;
@@ -133454,7 +133464,7 @@ export type GetOpenappaExternalConsultResponses = {
             externalName: string;
             backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
             request: unknown;
-            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+            outcome: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
             answer: unknown;
             rawResponse: string | null;
             httpStatus: number | null;
@@ -136400,7 +136410,7 @@ export type GetOpenappaRemediesResponses = {
             } | null;
             tags: Array<string>;
             lastConsult: {
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 at: string;
             } | null;
             kind: 'authority';
@@ -136424,7 +136434,7 @@ export type GetOpenappaRemediesResponses = {
             } | null;
             tags: Array<string>;
             lastConsult: {
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 at: string;
             } | null;
             kind: 'sanitizer';
@@ -136643,7 +136653,7 @@ export type GetOpenappaTrustAudienceResponses = {
                     battery: string;
                     runBy: 'archestra' | 'helper';
                     lastConsult: {
-                        outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                        outcome: 'answered' | 'unregistered' | 'no_principal' | 'principal_credential_missing' | 'unreachable' | 'dismissed' | 'non_success' | 'refused' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                         at: string;
                     } | null;
                 } | null;

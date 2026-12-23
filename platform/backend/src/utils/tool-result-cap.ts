@@ -5,6 +5,11 @@ import type { ChatMessage } from "@/types";
 // and is independent of the policy's result cap (`max_body_bytes`).
 export const MAX_TOOL_RESULT_CONTEXT_BYTES = 32_768;
 
+// What a tool that sizes its own result may fill. The rest is for what the chat
+// adds to the text after the tool returns: image markers, a notice, hook feedback.
+export const MAX_SELF_SIZED_RESULT_BYTES =
+  MAX_TOOL_RESULT_CONTEXT_BYTES - 1_024;
+
 export function utf8Length(text: string): number {
   return Buffer.byteLength(text, "utf8");
 }

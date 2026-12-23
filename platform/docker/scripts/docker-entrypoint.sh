@@ -170,20 +170,21 @@ create_cluster() {
 # kind v0.33.0 have no limits.
 # $1 is the kubeconfig to use. Runs on every start, but restarts the agent only
 # when there are limits to remove. A failure only warns: the cluster works with
-# the limits too.
+# the limits too. `timeout` ends each command when the API stops answering;
+# kubectl's own timeouts do not cover all of its requests.
 remove_kindnet_limits() {
-    if limits=$(kubectl --kubeconfig "$1" --request-timeout=10s -n kube-system get daemonset kindnet \
-        -o jsonpath='{.spec.template.spec.containers[0].resources.limits}' 2>/dev/null) && [ -z "$limits" ]; then
-        return 0
-    fi
-    if ! kubectl --kubeconfig "$1" --request-timeout=10s -n kube-system patch daemonset kindnet --type=json \
-        -p='[{"op":"remove","path":"/spec/template/spec/containers/0/resources/limits"}]' >/dev/null 2>&1; then
-        echo "WARNING: Could not remove the resource limits of the KinD network agent; pods may lose network for a few seconds at a time"
-        return 0
+    if ! limits=$(timeout 15 kubectl --kubeconfig "$1" -n kube-system get daemonset kindnet \
+        -o jsonpath='{.spec.template.spec.containers[0].resources.limits}' 2>/dev/null) || [ -n "$limits" ]; then
+        if ! timeout 15 kubectl --kubeconfig "$1" -n kube-system patch daemonset kindnet --type=json \
+            -p='[{"op":"remove","path":"/spec/template/spec/containers/0/resources/limits"}]' >/dev/null 2>&1; then
+            echo "WARNING: Could not remove the resource limits of the KinD network agent; pods may lose network for a few seconds at a time"
+            return 0
+        fi
     fi
     # Network policies are not enforced while the agent restarts, so let it
-    # come back before the backend starts pods.
-    kubectl --kubeconfig "$1" -n kube-system rollout status daemonset kindnet --timeout=60s >/dev/null 2>&1 \
+    # come back before the backend starts pods. This also covers a restart that
+    # stopping the container interrupted on an earlier start.
+    timeout 65 kubectl --kubeconfig "$1" -n kube-system rollout status daemonset kindnet --timeout=60s >/dev/null 2>&1 \
         || echo "WARNING: The KinD network agent is still restarting"
 }
 

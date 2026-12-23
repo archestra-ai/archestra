@@ -24,7 +24,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "f37427fc44430242fcaabc87baa89b96c3a3b241:archestra-live-v4";
+    "15525eb7d2b8bf84033fb6c6a2838626d6b5b41b:archestra-live-v4";
 /// `OPENAPPA_VALIDATIONS_MAX` in `shared/openappa-validations.ts` is the same limit.
 const MAX_FILES: usize = 128;
 const MAX_FILE_BYTES: usize = 256 * 1024;
@@ -252,7 +252,16 @@ fn replay_runtime(
         .map_err(|error| format!("The effective policy cannot load: {error}"))?;
     let externals = &config.externals;
     let elsewhere = |(name, binding): (&String, &Implementation)| match binding {
-        Implementation::Builtin(_) => None,
+        // The ones answered in process. Another one asks a model, or is not one of this host's.
+        Implementation::Builtin(builtin)
+            if matches!(
+                builtin.as_str(),
+                "approve" | "hitl" | "redact-email" | "redact-secrets" | "archestra"
+            ) =>
+        {
+            None
+        }
+        Implementation::Builtin(_) => Some(name.clone()),
         Implementation::Transport(Transport::Url(endpoint))
             if helpers_url.is_some_and(|base| is_battery_script(base, &endpoint.url)) =>
         {
@@ -267,7 +276,7 @@ fn replay_runtime(
         .find_map(elsewhere)
     {
         return Err(format!(
-            "Validation cannot run {name:?}: it runs built-in authorities and sanitizers, and the scripts of a battery."
+            "Validation cannot run {name:?}: it runs the built-in approve, hitl, redact-email, redact-secrets and archestra, and the scripts of a battery."
         ));
     }
     // The deployment `appa replay` runs, under the Archestra adapter: a battery's scripts
@@ -658,7 +667,7 @@ mod tests {
 
     #[tokio::test]
     async fn unsupported_remedies_are_refused_without_dispatch() {
-        let elsewhere = "Validation cannot run \"remote\": it runs built-in authorities and sanitizers, and the scripts of a battery.";
+        let elsewhere = "Validation cannot run \"remote\": it runs the built-in approve, hitl, redact-email, redact-secrets and archestra, and the scripts of a battery.";
         for (extra, error) in [
             (
                 "\n[externals.authorities.remote]\nurl = 'https://example.test/authority'\n",
@@ -667,6 +676,10 @@ mod tests {
             (
                 "\n[externals.authorities.remote]\ncommand = ['touch', '/tmp/forbidden-replay']\n",
                 "The effective policy cannot load: the hosted authorities entry \"remote\" runs a local command, which a hosted document cannot declare",
+            ),
+            (
+                "\n[externals.sanitizers.remote]\nbuiltin = 'claude-code'\n",
+                elsewhere,
             ),
         ] {
             let response = run(request(

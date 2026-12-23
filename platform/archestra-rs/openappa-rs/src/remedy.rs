@@ -656,7 +656,7 @@ pub(crate) fn with_presentation_offers(
 /// answer while a person can still decide.
 pub(crate) fn next_offers(outcome: &RemedyOutcome) -> Option<RemedyPresentation> {
     match outcome {
-        RemedyOutcome::Declined { presentation } => Some(presentation.clone()),
+        RemedyOutcome::Declined { presentation, .. } => Some(presentation.clone()),
         RemedyOutcome::NoAnswer {
             feedback,
             offers,
@@ -741,7 +741,7 @@ pub(crate) fn render_remedy_outcome(
             render_released_call("Authorized", &call, owner),
         ),
         RemedyOutcome::Returned { value } => (OutputSource::Tool, None, false, value),
-        RemedyOutcome::Declined { presentation } => (
+        RemedyOutcome::Declined { presentation, .. } => (
             OutputSource::Runtime,
             None,
             false,
@@ -1713,6 +1713,7 @@ mod remedy_tests {
                 review: Vec::new(),
                 display: Vec::new(),
             },
+            denied_by: Vec::new(),
         }
     }
 
@@ -1957,6 +1958,7 @@ mod review_tests {
                 review: review.clone(),
                 display: Vec::new(),
             },
+            denied_by: vec!["script".to_owned()],
         };
         let unanswered = RemedyOutcome::NoAnswer {
             feedback: String::new(),

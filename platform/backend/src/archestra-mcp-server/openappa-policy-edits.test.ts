@@ -5,6 +5,8 @@ import A2aRemoteAgentModel, {
   A2aConnectionModel,
 } from "@/models/a2a-remote-agent";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
+import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import ToolModel from "@/models/tool";
 import ToolObservationModel from "@/models/tool-observation";
 import { coverageVisibility } from "@/openappa/coverage";
@@ -296,6 +298,60 @@ describe("policy edits", () => {
       await GuardrailsPolicyModel.findLatest(organizationId),
     ).toMatchObject({ revision: 1, content });
   });
+});
+
+test("a battery is attached and detached without a validation, and the saved validations stay as they are", async () => {
+  const catalog = await InternalMcpCatalogModel.create(
+    {
+      name: "docs",
+      serverType: "remote",
+      serverUrl: "https://docs.example.com/mcp",
+      scope: "org",
+    },
+    { organizationId, authorId: userId },
+  );
+  await ToolModel.createToolIfNotExists({
+    name: "docs__microsoft_docs_search",
+    description: "search",
+    parameters: {},
+    catalogId: catalog.id,
+  });
+  await saveRevision(initialPolicy());
+  const files = [
+    {
+      path: "traces/docs-microsoft-learn.appa",
+      content: "mcp/docs/microsoft_docs_search {}\nexpect allow\n",
+    },
+  ];
+  await OpenAppaPolicyTestsModel.saveLocal({
+    organizationId,
+    files,
+    expectedVersion: "empty",
+  });
+  const attached = initialPolicy()
+    .replace(
+      /^include = \[/m,
+      'include = [\n  "batteries/microsoft-learn/appa.toml",',
+    )
+    .replace("[aliases.mcp]\n", '[aliases.mcp]\nmicrosoft-learn = ["docs"]\n');
+
+  for (const [content, expectedRevision] of [
+    [attached, 1],
+    [initialPolicy(), 2],
+  ] as const) {
+    expect(
+      modelText(await preview({ content, expectedRevision })),
+    ).toMatchObject({
+      valid: true,
+      instruction: expect.stringContaining("ask the user to approve"),
+    });
+    expect(
+      modelText(await publish({ content, expectedRevision })),
+    ).toMatchObject({ revision: expectedRevision + 1 });
+    expect(
+      (await OpenAppaPolicyTestsModel.find(organizationId))?.files,
+    ).toEqual(files);
+  }
 });
 
 describe("rules naming tools", () => {

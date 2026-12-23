@@ -14,12 +14,16 @@ const battery = (fields: Partial<PolicyBattery> = {}): PolicyBattery => ({
   servers: [{ target: "grain", catalogId: "catalog-grain" }],
   credentials: [],
   helpers: [],
+  principalCredentials: [],
+  principalFallbacks: {},
+  credentialNotes: [],
   served: null,
   ...fields,
 });
 const credential = (key: string | null) => ({
   variable: "GRAIN_API_KEY",
   key,
+  optional: false,
   source: key === null ? null : ("binding" as const),
   readers: ["grain"],
 });
@@ -50,6 +54,29 @@ test("each backend status maps to one table status", () => {
   );
 });
 
+test("a battery that uses personal connections asks for one server", () => {
+  const servers = ["one", "two"].map((name) => ({
+    target: name,
+    catalogId: `catalog-${name}`,
+  }));
+  const personal = { principalCredentials: ["GRAIN_API_KEY"] };
+  expect(batteryTableStatus(battery({ servers, ...personal }))).toBe(
+    "conflict",
+  );
+  expect(hint({ servers, ...personal })).toContain("one MCP server only");
+  // Two prefixes of one server, or a battery with a shared key, are fine.
+  const [first] = servers;
+  expect(
+    batteryTableStatus(
+      battery({
+        servers: [first, { ...first, target: "one_eu" }],
+        ...personal,
+      }),
+    ),
+  ).toBe("configured");
+  expect(batteryTableStatus(battery({ servers }))).toBe("configured");
+});
+
 test("a configured or absent battery has no hint", () => {
   expect(hint({ status: "active" })).toBeNull();
   expect(
@@ -70,6 +97,18 @@ test("a missing credential says whether to choose one or to add its value", () =
     }),
   ).toBe(
     "The credential grain-key has no value for the organization. Add the value in Settings › Credentials.",
+  );
+  // An unset optional credential is not what makes the battery wait.
+  expect(
+    hint({
+      status: "missing_credentials",
+      credentials: [
+        { ...credential(null), optional: true },
+        credential("grain-key"),
+      ],
+    }),
+  ).toBe(
+    "A credential of this battery has no value for the organization. Add the value in Settings › Credentials.",
   );
 });
 

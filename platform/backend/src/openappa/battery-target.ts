@@ -2,23 +2,18 @@ import type { BatteryExternal, BatteryPackage } from "@archestra/openappa-rs";
 import type { BatteryTargetName } from "@/types/openappa-batteries";
 import { type ToolEntry, toolEntries, toolHeaderLines } from "./policy-text";
 
-// The native package loader reserves this name for the bundled battery.
-export const WORKSPACE_BATTERY = "google-workspace";
-/** What the host answers about a Drive call with the member's own grant. */
-export const DRIVE_CHECKS = [
-  "google-workspace.drive-account",
-  "google-workspace.drive-search",
-  "google-workspace.file-readers",
-  "google-workspace.drive-readers",
-] as const;
-export const WORKSPACE_DIRECTORY = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
-
 /** A battery as this deployment composes it: its base, and the target before it. */
 export type DeployedBattery = {
   /** Null when the battery deploys as its base alone. */
   target: { name: BatteryTargetName; policy: string } | null;
   basePolicy: string;
   credentials: string[];
+  /** The `credentials` it works without. */
+  optionalCredentials: string[];
+  /** The variables its helpers read with the value of the person a session acts for. */
+  principalCredentials: string[];
+  /** The shared variable that serves a person without their own, by their variable. */
+  principalFallbacks: Record<string, string>;
   externals: BatteryExternal[];
   annotators: string[];
   routedAnnotators: string[];
@@ -27,7 +22,7 @@ export type DeployedBattery = {
 
 /**
  * The target a battery deploys as: multi-user when it declares a policy for it,
- * the deployment can run its helpers, and every credential it reads is bound;
+ * the deployment can run its helpers, and every credential it needs is bound;
  * otherwise its base alone.
  */
 export function deployBattery(params: {
@@ -39,17 +34,40 @@ export function deployBattery(params: {
   const multiUser = battery.multiUser;
   const deploysMultiUser =
     multiUser !== undefined &&
-    (sandboxEnabled ||
-      multiUser.externals.length === 0 ||
-      battery.name === WORKSPACE_BATTERY) &&
+    (sandboxEnabled || multiUser.externals.length === 0) &&
     multiUser.policy !== battery.base &&
-    multiUser.credentials.every(isBound);
+    requiredCredentials(battery).every(isBound);
   return deployedFromRow(battery, deploysMultiUser ? "multi-user" : null);
 }
 
 /** Every credential a deployment of the battery may read, whichever target it takes. */
 export function declaredCredentials(battery: BatteryPackage): string[] {
   return battery.multiUser?.credentials ?? battery.credentials;
+}
+
+/** The setup steps of the target a deployment here runs, one per line. */
+export function declaredSetup(battery: BatteryPackage): string | null {
+  return (battery.multiUser ?? battery).setup ?? null;
+}
+
+/** What the battery calls the variables it reads, for the person who supplies them. */
+export function credentialNotes(battery: BatteryPackage): Array<{
+  variable: string;
+  label: string;
+  description: string | null;
+}> {
+  return battery.credentialNotes.map((note) => ({
+    ...note,
+    description: note.description ?? null,
+  }));
+}
+
+/** The declared credentials a deployment waits for: all but the ones it works without. */
+export function requiredCredentials(battery: BatteryPackage): string[] {
+  const optional = battery.multiUser?.optionalCredentials ?? [];
+  return declaredCredentials(battery).filter(
+    (variable) => !optional.includes(variable),
+  );
 }
 
 /** Every annotator a deployment of the battery may declare, whichever target it takes. */
@@ -67,7 +85,12 @@ export function viewedDeployment(params: {
   sandboxEnabled: boolean;
 }): DeployedBattery {
   const deployed = deployBattery(params);
-  return deployed.credentials.every(params.isBound)
+  const waits = deployed.credentials.some(
+    (variable) =>
+      !deployed.optionalCredentials.includes(variable) &&
+      !params.isBound(variable),
+  );
+  return !waits
     ? deployed
     : prospectiveDeployment(params.battery, params.sandboxEnabled);
 }
@@ -148,6 +171,9 @@ export function deployedFromRow(
       target: null,
       basePolicy: battery.base,
       credentials: battery.credentials,
+      optionalCredentials: [],
+      principalCredentials: [],
+      principalFallbacks: {},
       externals: battery.externals,
       annotators: battery.annotators,
       routedAnnotators: battery.routedAnnotators,
@@ -157,6 +183,9 @@ export function deployedFromRow(
     target: { name: target, policy: multiUser.policy },
     basePolicy: battery.base,
     credentials: multiUser.credentials,
+    optionalCredentials: multiUser.optionalCredentials,
+    principalCredentials: multiUser.principalCredentials,
+    principalFallbacks: multiUser.principalFallbacks,
     externals: multiUser.externals,
     annotators: multiUser.annotators,
     routedAnnotators: multiUser.routedAnnotators,

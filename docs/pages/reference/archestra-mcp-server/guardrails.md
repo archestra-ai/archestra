@@ -114,7 +114,7 @@ Required RBAC permission: [`guardrailsLog:read`](/docs/reference/permissions#gua
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sessionId` | `string` | Yes | The session to read, such as the sessionId of a yell. |
-| `outcome` | `"answered" \| "unregistered" \| "unreachable" \| "dismissed" \| "non_success" \| "refused" \| "timeout" \| "saturated" \| "transport" \| "malformed" \| "oversized" \| "unsupported_version" \| "module_error" \| "module_panicked"` | No | Only consults with this outcome, such as non_success. |
+| `outcome` | `"answered" \| "unregistered" \| "no_principal" \| "principal_credential_missing" \| "unreachable" \| "dismissed" \| "non_success" \| "refused" \| "timeout" \| "saturated" \| "transport" \| "malformed" \| "oversized" \| "unsupported_version" \| "module_error" \| "module_panicked"` | No | Only consults with this outcome, such as non_success. |
 | `externalName` | `string` | No | Only consults of this external, such as github.repository-visibility. |
 | `role` | `"authority" \| "sanitizer" \| "annotator" \| "audience_source" \| "input" \| "context_provider"` | No | Only consults of externals in this role, such as annotator. |
 | `cursor` | `string` | No | The nextCursor of the previous call, with the same filters, for the next page. |
@@ -232,9 +232,6 @@ Required RBAC permission: [`guardrailsPolicy:read`](/docs/reference/permissions#
 | `edits[].newText` | `string` | Yes | The text that replaces oldText. Empty deletes oldText. |
 | `edits[].replaceAll` | `boolean \| null` | No | Replace every match of oldText instead of exactly one. |
 | `expectedRevision` | `integer` | Yes | The revision get_guardrails_policy returned. |
-| `validationFiles` | `object[] \| null` | No | New .appa validations to add with this change, each with its `path` and `content`: one for every server the change attaches a battery to. Leave it empty when there are none. |
-| `validationFiles[].path` | `string` | Yes |  |
-| `validationFiles[].content` | `string` | Yes |  |
 | `allowUnknownTools` | `boolean \| null` | No | Set true only after the user approves rules for tools absent from the MCP registry and observed LLM proxy traffic. |
 
 
@@ -252,9 +249,6 @@ Required RBAC permission: [`guardrailsPolicy:update`](/docs/reference/permission
 | `edits[].newText` | `string` | Yes | The text that replaces oldText. Empty deletes oldText. |
 | `edits[].replaceAll` | `boolean \| null` | No | Replace every match of oldText instead of exactly one. |
 | `expectedRevision` | `integer` | Yes | The revision get_guardrails_policy returned. |
-| `validationFiles` | `object[] \| null` | No | New .appa validations to add with this change, each with its `path` and `content`: one for every server the change attaches a battery to. Leave it empty when there are none. |
-| `validationFiles[].path` | `string` | Yes |  |
-| `validationFiles[].content` | `string` | Yes |  |
 | `title` | `string` | No |  |
 | `summary` | `string` | No |  |
 
@@ -395,14 +389,12 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
-| `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
-| `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
+| `battery` | `object` | No | Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
+| `battery.name` | `string` | Yes | The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
-| `battery.validation` | `string \| null` | No | With attach: one .appa validation of what the battery decides for that server, calling only the server's own tools and appa/do_something. The preview's `needsValidation` says when one is needed. |
 | `battery.others` | `object[]` | No | Every other MCP server the same battery is attached to or detached from in this request. When the user asks for several servers at once, call this tool once, for one of them, and name the rest here: one call per server opens pull requests that change the same lines and conflict. The user must be able to edit each one. |
 | `battery.others[].mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `battery.others[].change` | `"attach" \| "detach"` | Yes | Attach the battery to that server, or detach it. |
-| `battery.others[].validation` | `string \| null` | No | With attach: one .appa validation of what the battery decides for that server, calling only the server's own tools and appa/do_something. The preview's `needsValidation` says when one is needed. |
 | `expectedCommit` | `string` | Yes | `expectedCommit` from get_guardrails_server_rules. |
 
 
@@ -416,14 +408,12 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
-| `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
-| `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
+| `battery` | `object` | No | Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
+| `battery.name` | `string` | Yes | The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
-| `battery.validation` | `string \| null` | No | With attach: one .appa validation of what the battery decides for that server, calling only the server's own tools and appa/do_something. The preview's `needsValidation` says when one is needed. |
 | `battery.others` | `object[]` | No | Every other MCP server the same battery is attached to or detached from in this request. When the user asks for several servers at once, call this tool once, for one of them, and name the rest here: one call per server opens pull requests that change the same lines and conflict. The user must be able to edit each one. |
 | `battery.others[].mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `battery.others[].change` | `"attach" \| "detach"` | Yes | Attach the battery to that server, or detach it. |
-| `battery.others[].validation` | `string \| null` | No | With attach: one .appa validation of what the battery decides for that server, calling only the server's own tools and appa/do_something. The preview's `needsValidation` says when one is needed. |
 | `expectedCommit` | `string` | Yes | `expectedCommit` from get_guardrails_server_rules. |
 | `summary` | `string` | Yes | What the change does and why, in plain words, for the reviewers. |
 
@@ -561,3 +551,5 @@ Required RBAC permission: [`credential:create`](/docs/reference/permissions#cred
 | `batteries[].benefit` | `string \| null` | Yes |  |
 | `batteries[].setup` | `string[]` | Yes |  |
 | `batteries[].credentials` | `string[]` | Yes |  |
+| `batteries[].optionalCredentials` | `string[]` | Yes | The credentials that the battery also works without. |
+| `batteries[].principalCredentials` | `string[]` | Yes | What each person supplies by connecting their own account to the server. No key is bound to these. |

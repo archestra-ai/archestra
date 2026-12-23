@@ -39,7 +39,6 @@ import {
   deployGithubWithRoster,
   GITHUB_ROSTER_ROOT,
 } from "@/test/openappa-github-roster";
-import { syncDriveCatalog } from "@/test/openappa-google-drive";
 import { GitHubUserIdSchema, type User } from "@/types";
 import { openappaBatteriesService } from "./batteries";
 import { bundledEntry, openappaDeclarations } from "./declarations";
@@ -115,15 +114,6 @@ describe("a deployed battery's composition reaches enforcement", () => {
         ].map((namespace, index) => [namespace, `served${index}_prod`]),
       );
       for (const server of servers.values()) {
-        // Drive activation checks the full synced catalog, not only its prefix.
-        if (battery.name === "google-workspace") {
-          await syncDriveCatalog({
-            organizationId,
-            makeInternalMcpCatalog,
-            server,
-          });
-          continue;
-        }
         const catalog = await makeInternalMcpCatalog({
           organizationId,
           name: server.replace(/_prod$/, " prod"),

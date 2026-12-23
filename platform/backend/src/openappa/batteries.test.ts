@@ -904,6 +904,138 @@ describe("a battery with targets", () => {
     });
   });
 
+  test("a battery is ready while only the credential it works without is unbound", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Acme prod",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "acme_prod__list",
+      rawName: "list",
+    });
+    config.codeRuntime.enabled = true;
+    const { entry } = await uploadTargetedAcme({
+      organizationId,
+      userId,
+      optional: true,
+    });
+    await declare({
+      organizationId,
+      userId,
+      content: root(entry, ["acme_prod"]),
+    });
+    const { batteries } =
+      await openappaBatteriesService.policyDeclarations(organizationId);
+    expect(batteries.find(({ name }) => name === "acme")).toMatchObject({
+      status: "active",
+      composed: true,
+      credentials: [{ variable: ACME_TOKEN, key: null, optional: true }],
+    });
+    const { content, lastError } =
+      await openappaBatteriesService.recompile(organizationId);
+    expect(lastError).toBeNull();
+    // The target's own rule composes, not the base alone.
+    expect(content).toContain("acme.visibility");
+
+    // Once bound, losing its value leaves the battery's rules in force too.
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: ACME_TOKEN,
+      key: "acme-token",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "acme-token",
+    });
+    const after = await openappaBatteriesService.recompile(organizationId);
+    expect(after.content).toContain("acme.visibility");
+    expect(
+      (
+        await openappaBatteriesService.policyDeclarations(organizationId)
+      ).batteries.find(({ name }) => name === "acme"),
+    ).toMatchObject({ status: "active", composed: true });
+  });
+
+  test("Google Drive keeps its rules once the shared key it works without loses its value", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Drive prod",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "drive_prod__create_file",
+      rawName: "create_file",
+    });
+    config.codeRuntime.enabled = true;
+    await declare({
+      organizationId,
+      userId,
+      content: `include = ["batteries/google-workspace/appa.toml"]
+[aliases.mcp]
+google-workspace = ["drive_prod"]
+[policy]
+version = 2
+`,
+    });
+    await bindOrganizationCredential({
+      organizationId,
+      userId,
+      variable: "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY",
+      key: "google-key",
+    });
+    const drive = async () => {
+      const { content, lastError } =
+        await openappaBatteriesService.recompile(organizationId);
+      expect(lastError).toBeNull();
+      const { batteries } =
+        await openappaBatteriesService.policyDeclarations(organizationId);
+      const rules = (
+        parsePolicyToml(content)?.policy as
+          | { tool: Array<{ name: string; annotator?: string }> }
+          | undefined
+      )?.tool;
+      return {
+        status: batteries.find(({ name }) => name === "google-workspace")
+          ?.status,
+        // The first rule of a tool decides.
+        checksWrites: rules?.find(({ name }) => name.endsWith("create_file"))
+          ?.annotator,
+      };
+    };
+    const enforced = await drive();
+    expect(enforced).toEqual({
+      status: "active",
+      checksWrites: "google-workspace.drive-readers",
+    });
+    await RuntimeCredentialConnectionModel.delete({
+      organizationId,
+      scope: "organization",
+      credentialId: "google-key",
+    });
+    expect(await drive()).toEqual(enforced);
+  });
+
   test("the remedies and audience views read a deployed target's rule in place of the base rule it shadows", async ({
     makeOrganization,
     makeUser,
@@ -1484,6 +1616,8 @@ command = ["python3", "check.py"]
 async function uploadTargetedAcme(params: {
   organizationId: string;
   userId: string;
+  /** Whether the target works without its credential. */
+  optional?: boolean;
 }) {
   const empty = "[policy]\nversion = 2\n";
   return openappaBatteriesService.uploadPackage({
@@ -1499,6 +1633,7 @@ policy = "single-user.toml"
 
 [battery.targets.multi-user]
 policy = "multi-user.toml"
+${params.optional ? `optional_credentials = ["${ACME_TOKEN}"]` : ""}
 `,
       },
       {
@@ -1687,6 +1822,7 @@ describe("a server editor's battery change", () => {
     // The policy includes the uploaded package under the bundled name.
     vi.spyOn(openappaDeclarations, "resolve").mockResolvedValue({
       entries: [{ entry: uploaded, name: "microsoft-learn" }],
+      credentials: {},
     } as never);
     for (const change of ["attach", "detach"] as const)
       await expect(
@@ -1731,6 +1867,7 @@ describe("a server editor's battery change", () => {
         },
       ],
       aliases: [{ namespace: "microsoft-learn", servers: ["other_docs"] }],
+      credentials: {},
     } as never);
     for (const change of ["attach", "detach"] as const)
       await expect(
@@ -1773,6 +1910,7 @@ describe("a server editor's battery change", () => {
         { entry: missing, name: "gone", battery: null },
       ],
       aliases: [{ namespace: "microsoft-learn", servers: ["other_docs"] }],
+      credentials: {},
     } as never);
     await expect(
       openappaBatteriesService.serverChangeContent({

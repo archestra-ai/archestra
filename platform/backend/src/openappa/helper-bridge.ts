@@ -1,7 +1,9 @@
+import type { BatteryExternal } from "@archestra/openappa-rs";
 import config from "@/config";
 import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import { withDeadline } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
+import MemberModel from "@/models/member";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import OrganizationModel from "@/models/organization";
@@ -16,14 +18,18 @@ import { resolveCredentialValue } from "@/services/credentials";
 import { skillRootPath } from "@/skills-sandbox/runtime-image";
 import { shellQuote } from "@/utils/shell-quote";
 import { archestraAudience } from "./archestra-audience";
-import { deployedFromRow, WORKSPACE_BATTERY } from "./battery-target";
+import { deployedFromRow } from "./battery-target";
 import { boundGithubApiUrl } from "./bound-github-api-url";
 import { servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
 import { bundledGithubContextNoop } from "./github-context-noop";
-import { consultWorkspace, type RefreshDriveGrant } from "./google-workspace";
 import { HelperSlots } from "./helper-slots";
+import {
+  type PersonalCredential,
+  personalCredential,
+  type RefreshGrant,
+} from "./personal-credential";
 
 /**
  * The last line a helper wrote to stderr, safe as a header value. Untrusted:
@@ -74,16 +80,17 @@ type HelperRequest = {
   installId: string;
   externalName: string;
   request: string;
+  /** The address of the member the session acts for, sent only to a helper that acts for one. */
   principal?: string;
-  /** Renews the member's expired Drive grant before a check that uses it. */
-  refreshGrant?: RefreshDriveGrant;
+  /** Renews the member's expired grant before a helper uses it. */
+  refreshGrant?: RefreshGrant;
 };
 
 /**
  * Runs a battery's helper script for one consult: the install named in the
  * URL supplies the organization, the credential bindings and the battery whose
  * files are mounted read-only into a fresh sandbox. The consult envelope goes in
- * on stdin, the credential as a secret environment variable, and the helper's stdout comes
+ * on stdin, its credentials as secret environment variables, and the helper's stdout comes
  * back as the answer, with the last line of its stderr as diagnostics. Nothing
  * about the run is persisted here.
  */
@@ -162,23 +169,6 @@ class OpenAppaHelperBridge {
   ): Promise<HelperConsultOutcome> {
     const install = await this.helperSource(params.installId);
     if (!install) return { kind: "not_found" };
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    // Neither the Directory key nor the session principal belongs in a sandbox.
-    if (
-      install.batteryName === WORKSPACE_BATTERY &&
-      install.packageHash === null
-    ) {
-      if (install.target !== "multi-user") return { kind: "not_found" };
-      probe.cohort =
-        params.externalName === WORKSPACE_BATTERY ? "audience" : "other";
-      return consultWorkspace({
-        ...params,
-        organizationId: install.organizationId,
-      });
-    }
-    // SPDX-SnippetEnd
     const battery = await openappaDeclarations.resolveInstalled({
       organizationId: install.organizationId,
       name: install.batteryName,
@@ -216,14 +206,26 @@ class OpenAppaHelperBridge {
       });
     }
 
+    const person = await this.resolvePerson({ params, install, external });
+    if ("outcome" in person) return person.outcome;
+    // A helper gets the variables its own binding names.
     const resolved = await Promise.all(
-      deployed.credentials.map((credential) =>
+      external.tokenEnv.map((credential) =>
         this.resolveCredential({ install, credential }),
       ),
     );
-    const secretEnv: Array<{ name: string; value: string }> = [];
+    const secretEnv: Array<{ name: string; value: string }> = [
+      ...person.secretEnv,
+    ];
     for (const entry of resolved) {
-      if ("failure" in entry)
+      if ("failure" in entry) {
+        // One the battery works without is left out while it has no value. A
+        // store that did not answer may still hold one.
+        if (
+          entry.failure !== "unresolvable" &&
+          deployed.optionalCredentials.includes(entry.credential)
+        )
+          continue;
         return {
           kind: "failed",
           cause:
@@ -232,6 +234,7 @@ class OpenAppaHelperBridge {
               : "credential",
           reason: `credential ${entry.credential} ${CREDENTIAL_FAILURES[entry.failure]}`,
         };
+      }
       secretEnv.push({ name: entry.credential, value: entry.value });
     }
 
@@ -268,7 +271,9 @@ class OpenAppaHelperBridge {
           // Helpers are short-lived; lazy imports (Python 3.15+, ignored before)
           // skip loading modules a consult never touches. The helper reads its
           // budget as an OpenAPPA command external reads it from the runtime.
-          command: `${CONSULT_TIMEOUT_VARIABLE}=${HELPER_EXEC_TIMEOUT_SECONDS * 1000} PYTHON_LAZY_IMPORTS=all ${githubApiUrl ? `GITHUB_API_URL=${shellQuote(githubApiUrl)} ` : ""}${external.command.map(shellQuote).join(" ")}`,
+          // The person's address is no secret: the sandbox would mask it in an
+          // answer that names them.
+          command: `${CONSULT_TIMEOUT_VARIABLE}=${HELPER_EXEC_TIMEOUT_SECONDS * 1000} PYTHON_LAZY_IMPORTS=all ${githubApiUrl ? `GITHUB_API_URL=${shellQuote(githubApiUrl)} ` : ""}${person.principal ? `${PRINCIPAL_VARIABLE}=${shellQuote(person.principal)} ` : ""}${external.command.map(shellQuote).join(" ")}`,
           cwd,
           timeoutSeconds: HELPER_EXEC_TIMEOUT_SECONDS,
           replayEntries: [
@@ -345,6 +350,8 @@ class OpenAppaHelperBridge {
     packageHash: string | null;
     target: "multi-user" | null;
     credentialBindings: Record<string, string>;
+    /** Unset where the install's rows name its server. */
+    catalogId?: string | null;
   } | null> {
     const draft = draftHelperSource(installId);
     if (draft) return draft;
@@ -364,6 +371,129 @@ class OpenAppaHelperBridge {
           credentialBindings: row.credentialBindings,
         }
       : null;
+  }
+
+  /**
+   * Who a helper acts for and their own key, when its binding asks for either.
+   * A person the host does not know, or who has not connected the battery's
+   * server, is told so by the runtime and the helper does not run, unless the
+   * binding names a shared key that serves such people and it has a value.
+   */
+  private async resolvePerson(input: {
+    params: HelperRequest;
+    install: {
+      id: string;
+      organizationId: string;
+      batteryName: string;
+      credentialBindings: Record<string, string>;
+      catalogId?: string | null;
+    };
+    external: BatteryExternal;
+  }): Promise<
+    | {
+        principal: string | null;
+        secretEnv: Array<{ name: string; value: string }>;
+      }
+    | { outcome: HelperConsultOutcome }
+  > {
+    const { params, install, external } = input;
+    if (!external.principal) return { principal: null, secretEnv: [] };
+    const { principal } = params;
+    const refuse = (reason: unknown) => ({
+      outcome: {
+        kind: "answered" as const,
+        answer: { version: 1, refusal: { principal: reason } },
+      },
+    });
+    if (!principal) return refuse("unknown");
+    const [variable, ...others] = external.principalTokenEnv;
+    if (!variable) return { principal, secretEnv: [] };
+    const failed = (cause: HelperFailureCause, reason: string) => ({
+      outcome: { kind: "failed" as const, cause, reason },
+    });
+    // A connection holds one key.
+    if (others.length > 0)
+      return failed(
+        "credential",
+        "the helper asks each person for more than one credential",
+      );
+    const { organizationId } = install;
+    const [member, catalogId] = await Promise.all([
+      MemberModel.findByIdOrEmail(principal, organizationId),
+      this.personalCatalog(install),
+    ]);
+    if (member?.email !== principal) return refuse("unknown");
+    // Whether they have a key of their own is unknown, so no shared key stands in.
+    if (!catalogId)
+      return failed(
+        "credential",
+        "the battery is not attached to exactly one MCP server, so no connection is each person's own",
+      );
+    let own: PersonalCredential;
+    try {
+      own = await personalCredential({
+        organizationId,
+        catalogId,
+        userId: member.id,
+        refreshGrant: params.refreshGrant,
+      });
+    } catch (error) {
+      logger.warn(
+        { err: error, installId: install.id, variable },
+        "OpenAPPA battery could not read a member's own credential",
+      );
+      return failed(
+        "credential_unresolvable",
+        `the person's own ${variable} could not be read`,
+      );
+    }
+    switch (own.kind) {
+      case "key":
+        return { principal, secretEnv: [{ name: variable, value: own.key }] };
+      case "not_connected": {
+        const fallback = external.principalTokenFallback;
+        if (!fallback) return refuse({ credential_missing: variable });
+        const shared = await this.resolveCredential({
+          install,
+          credential: fallback,
+        });
+        if (!("failure" in shared)) return { principal, secretEnv: [] };
+        return shared.failure === "unresolvable"
+          ? failed(
+              "credential_unresolvable",
+              `credential ${fallback} ${CREDENTIAL_FAILURES.unresolvable}`,
+            )
+          : refuse({ credential_missing: variable });
+      }
+      case "expired":
+        return refuse({ credential_missing: variable });
+      case "unusable":
+        logger.warn(
+          { installId: install.id, variable, reason: own.reason },
+          "OpenAPPA battery cannot use a member's own connection",
+        );
+        return failed("credential", own.reason);
+    }
+  }
+
+  /**
+   * The one MCP server the battery is attached to. A draft and the record of an
+   * enforced composition say it themselves. The rows answer otherwise; while a
+   * refusal holds they describe the refused plan, so a row other than the
+   * enforced one names no server.
+   */
+  private async personalCatalog(install: {
+    id: string;
+    organizationId: string;
+    batteryName: string;
+    catalogId?: string | null;
+  }): Promise<string | null> {
+    if (install.catalogId !== undefined) return install.catalogId;
+    const rows = (
+      await OpenAppaBatteryInstallModel.list(install.organizationId)
+    ).filter((row) => row.batteryName === install.batteryName);
+    const [row] = rows;
+    return rows.length === 1 && row?.id === install.id ? row.catalogId : null;
   }
 
   private async resolveCredential(params: {
@@ -422,8 +552,13 @@ const CREDENTIAL_FAILURES: Record<CredentialFailure, string> = {
 };
 
 const CONSUMER_ID = "openappa-helper-bridge";
-/** The helper's own execution budget inside the container. */
-const HELPER_EXEC_TIMEOUT_SECONDS = 4;
+/**
+ * The helper's own execution budget inside the container. A check can ask its
+ * provider several things, one after another.
+ */
+const HELPER_EXEC_TIMEOUT_SECONDS = 10;
+/** Names the person to a helper, as the runtime names them to a command external. */
+const PRINCIPAL_VARIABLE = "APPA_PRINCIPAL";
 /** Where an OpenAPPA command external reads the milliseconds it has to answer. */
 const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
 /**
@@ -432,7 +567,7 @@ const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
  * consult timeout so a slow helper surfaces here as a timeout instead of as a
  * silent NoAnswer upstream.
  */
-const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 500;
+const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 1000;
 
 function consultKind(request: string): string | undefined {
   try {

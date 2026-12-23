@@ -1,9 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
-import { asRecord, parsePolicyToml } from "@/openappa/policy-text";
+import {
+  asRecord,
+  parsePolicyToml,
+  REPOSITORY_BATTERIES_INCLUDE,
+} from "@/openappa/policy-text";
 
 /**
  * What a change to the policy file does when all it does is attach or detach
- * bundled batteries for MCP servers, the change a server's editor may propose
+ * bundled batteries, or the policy repository's own, for MCP servers, the change a server's editor may propose
  * without the permission to update guardrails: the tool prefixes whose rules
  * it changes, every one of which the caller then holds to the requester's
  * edit access. Any other change is refused, with why.
@@ -12,9 +16,10 @@ import { asRecord, parsePolicyToml } from "@/openappa/policy-text";
  * `include` and `[aliases.mcp]`. An include entry may come or go only as a
  * bundled battery's, `batteries/<name>/appa.toml`, and only for a battery
  * that governs MCP servers through its namespaces; one that governs the
- * organization is refused. An `[aliases.mcp]` binding may change only for a
- * namespace one bundled battery the file includes declares, and no other
- * battery it includes: a binding is the server list of every battery that
+ * organization is refused. The repository's batteries share one include
+ * entry, which stays as it was. An `[aliases.mcp]` binding may change only for
+ * a namespace one bundled or repository battery the file includes declares,
+ * and no other battery it includes: a binding is the server list of every battery that
  * declares its namespace. A battery added touches every target its
  * namespaces are bound to afterwards, one removed every target they were
  * bound to before, and a binding changed the targets it gains or loses.
@@ -33,6 +38,8 @@ export async function batteryRootChange(params: {
    * the entry.
    */
   includedNamespacesOf: (entry: string) => Promise<readonly string[] | null>;
+  /** The namespaces each of the policy repository's own batteries declares. */
+  repositoryNamespaces: ReadonlyArray<readonly string[]>;
 }): Promise<{ prefixes: Set<string> } | { refused: string }> {
   const before = parsePolicyToml(params.before);
   const after = parsePolicyToml(params.after);
@@ -94,14 +101,15 @@ export async function batteryRootChange(params: {
       for (const namespace of declares)
         for (const target of bound.get(namespace) ?? []) prefixes.add(target);
     }
-  // Every namespace a bundled battery the file includes declares, before or
-  // after: the bindings a battery change may move. A binding is the server
+  // Every namespace a bundled or repository battery the file includes
+  // declares, before or after: the bindings a battery change may move. A binding is the server
   // list of every included battery that declares its namespace, so one that
   // another battery declares too stays as it was.
   const batteryNamespaces = new Set<string>();
   const declarers = new Map<string, number>();
   let unreadable: string | undefined;
   for (const entry of new Set([...includedBefore, ...includedAfter])) {
+    if (entry === REPOSITORY_BATTERIES_INCLUDE) continue;
     const bundled = BUNDLED_ENTRY.test(entry);
     const declares = bundled
       ? await declared(entry)
@@ -112,6 +120,12 @@ export async function batteryRootChange(params: {
       declarers.set(namespace, (declarers.get(namespace) ?? 0) + 1);
     }
   }
+  if (includedAfter.has(REPOSITORY_BATTERIES_INCLUDE))
+    for (const declares of params.repositoryNamespaces)
+      for (const namespace of declares) {
+        batteryNamespaces.add(namespace);
+        declarers.set(namespace, (declarers.get(namespace) ?? 0) + 1);
+      }
   for (const namespace of new Set([
     ...boundBefore.keys(),
     ...boundAfter.keys(),
@@ -125,7 +139,7 @@ export async function batteryRootChange(params: {
     if (moved.length === 0) continue;
     if (!batteryNamespaces.has(namespace))
       return {
-        refused: `it binds the namespace ${JSON.stringify(namespace)}, which no bundled battery the policy includes declares`,
+        refused: `it binds the namespace ${JSON.stringify(namespace)}, which no bundled or repository battery the policy includes declares`,
       };
     if ((declarers.get(namespace) ?? 0) > 1)
       return {

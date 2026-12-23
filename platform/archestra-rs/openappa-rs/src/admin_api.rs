@@ -597,7 +597,22 @@ pub struct BatteryExternal {
     pub kind: String,
     pub name: String,
     pub command: Vec<String>,
-    pub token_env: Option<String>,
+    /// The variables it reads that everyone shares.
+    pub token_env: Vec<String>,
+    /// The variables it reads with the value of the person the session acts for.
+    pub principal_token_env: Vec<String>,
+    /// The one of `tokenEnv` that serves a person without a value of their own.
+    pub principal_token_fallback: Option<String>,
+    /// Whether it acts for that person, with or without their credential.
+    pub principal: bool,
+}
+
+/// What a battery calls one variable it reads.
+#[napi(object)]
+pub struct BatteryCredentialNote {
+    pub variable: String,
+    pub label: String,
+    pub description: Option<String>,
 }
 
 #[napi(object)]
@@ -616,6 +631,8 @@ pub struct BatteryPackage {
     pub externals: Vec<BatteryExternal>,
     pub benefit: Option<String>,
     pub setup: Option<String>,
+    /// What the battery calls the variables it reads, for the person who supplies them.
+    pub credential_notes: Vec<BatteryCredentialNote>,
     pub files: Vec<BatteryFileInput>,
     /// What a multi-user deployment composes, when the battery declares targets.
     pub multi_user: Option<BatteryTargetView>,
@@ -630,6 +647,13 @@ pub struct BatteryTargetView {
     pub credentials: Vec<String>,
     /// The variables the target policy itself reads, without the base's.
     pub target_credentials: Vec<String>,
+    /// The `credentials` the battery works without.
+    pub optional_credentials: Vec<String>,
+    /// The variables each person supplies their own value for, apart from `credentials`.
+    pub principal_credentials: Vec<String>,
+    /// The `credentials` variable that serves a person who supplied no value of their own,
+    /// by the variable of `principalCredentials`.
+    pub principal_fallbacks: std::collections::HashMap<String, String>,
     pub externals: Vec<BatteryExternal>,
     pub annotators: Vec<String>,
     pub routed_annotators: Vec<String>,
@@ -644,6 +668,9 @@ fn battery_externals(externals: &[batteries::HelperExternal]) -> Vec<BatteryExte
             name: external.name.clone(),
             command: external.command.clone(),
             token_env: external.token_env.clone(),
+            principal_token_env: external.principal_token_env.clone(),
+            principal_token_fallback: external.principal_token_fallback.clone(),
+            principal: external.principal,
         })
         .collect()
 }
@@ -662,6 +689,15 @@ impl From<&batteries::BatteryInfo> for BatteryPackage {
             externals: battery_externals(&info.externals),
             benefit: info.benefit.clone(),
             setup: info.setup.clone(),
+            credential_notes: info
+                .credential_notes
+                .iter()
+                .map(|note| BatteryCredentialNote {
+                    variable: note.variable.clone(),
+                    label: note.label.clone(),
+                    description: note.description.clone(),
+                })
+                .collect(),
             files: info
                 .files
                 .iter()
@@ -674,6 +710,9 @@ impl From<&batteries::BatteryInfo> for BatteryPackage {
                 policy: target.policy.clone(),
                 credentials: target.credentials.clone(),
                 target_credentials: target.target_credentials.clone(),
+                optional_credentials: target.optional_credentials.clone(),
+                principal_credentials: target.principal_credentials.clone(),
+                principal_fallbacks: target.principal_fallbacks.clone().into_iter().collect(),
                 externals: battery_externals(&target.externals),
                 annotators: target.annotators.clone(),
                 routed_annotators: target.routed_annotators.clone(),

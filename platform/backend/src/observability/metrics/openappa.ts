@@ -105,7 +105,7 @@ export function initializeOpenappaMetrics(): void {
     labelNames: ["cohort", "outcome"],
     buckets: [
       0.005, 0.025, 0.1, 0.25, 0.4, 0.5, 0.6, 0.7, 0.85, 1, 1.25, 1.5, 2, 2.5,
-      3, 4, 4.5, 5,
+      3, 4, 5, 7.5, 10, 11, 12,
     ],
   });
   new client.Counter({
@@ -116,7 +116,7 @@ export function initializeOpenappaMetrics(): void {
   new client.Histogram({
     name: "openappa_helper_slot_wait_seconds",
     help: "Wait for a battery helper sandbox slot, granted or not",
-    buckets: [0.001, 0.01, 0.05, 0.1, 0.25, 0.5],
+    buckets: [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1],
   });
 }
 

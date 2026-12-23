@@ -42,8 +42,18 @@ name = "github__create_issue"
 delta = {}
 `;
 
-const change = (after: string, before = ROOT) =>
-  batteryRootChange({ before, after, namespacesOf, includedNamespacesOf });
+const change = (
+  after: string,
+  before = ROOT,
+  repositoryNamespaces: string[][] = [],
+) =>
+  batteryRootChange({
+    before,
+    after,
+    namespacesOf,
+    includedNamespacesOf,
+    repositoryNamespaces,
+  });
 
 const prefixes = async (after: string, before = ROOT) => {
   const result = await change(after, before);
@@ -52,6 +62,29 @@ const prefixes = async (after: string, before = ROOT) => {
 };
 
 describe("batteryRootChange", () => {
+  test("a battery of the policy repository is attached by its binding alone", async () => {
+    const before = ROOT.replace(
+      '"mcp/*.toml",',
+      '"mcp/*.toml", "batteries/*/appa.toml",',
+    );
+    const after = before.replace(
+      'cloudflare = ["cloudflare_docs"]',
+      'cloudflare = ["cloudflare_docs"]\nhelpdesk = ["acme_helpdesk"]',
+    );
+    expect(await change(after, before, [["helpdesk"], ["billing"]])).toEqual({
+      prefixes: new Set(["acme_helpdesk"]),
+    });
+    expect(await change(after, before, [["billing"]])).toHaveProperty(
+      "refused",
+    );
+    // The entry takes in every battery of the repository, not one.
+    expect(
+      await change(after.replace(' "batteries/*/appa.toml",', ""), before, [
+        ["helpdesk"],
+      ]),
+    ).toHaveProperty("refused");
+  });
+
   test("attaching a new battery to a server touches that server's prefix", async () => {
     const after = ROOT.replace(
       '"mcp/*.toml",',
@@ -168,7 +201,7 @@ describe("batteryRootChange", () => {
     );
     expect(result).toEqual({
       refused:
-        'it binds the namespace "github", which no bundled battery the policy includes declares',
+        'it binds the namespace "github", which no bundled or repository battery the policy includes declares',
     });
   });
 

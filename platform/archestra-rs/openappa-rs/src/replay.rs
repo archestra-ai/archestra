@@ -796,6 +796,9 @@ mod tests {
     /// Where the host serves a battery's scripts, and one that approves refunds up to 100.
     const HELPERS_PATH: &str = "/helpers";
     const REFUND_LIMIT_PATH: &str = "/helpers/install/shop.refund-limit";
+    /// A script that acts for a person: without one, the host answers that it knows nobody.
+    const READERS_PATH: &str =
+        "/helpers/240ece03-3b57-4199-843b-333431a808a5/shop.readers?principal";
     const NOOP_ANSWER: &str = "{\"version\":1,\"answer\":{\"delta\":{},\"requires\":{\"history\":[],\"attention\":[]},\"emits\":[]}}";
 
     impl Consults {
@@ -984,32 +987,34 @@ mod tests {
     #[tokio::test]
     async fn a_script_that_acts_for_a_person_cannot_run_when_nobody_runs_the_replay() {
         let consults = Consults::start().await;
-        let script = format!(
-            "{}{HELPERS_PATH}/240ece03-3b57-4199-843b-333431a808a5/shop.readers?principal",
-            consults.base
-        );
         let policy = format!(
-            "[policy]\nversion = 2\n\n[[policy.annotator]]\nname = 'shop.readers'\nranks = ['suspicious']\naudiences = ['self']\n\n[[policy.tool]]\nname = 'shop__read'\nannotator = 'shop.readers'\n\n[externals.annotators.'shop.readers']\nurl = '{script}'\ntoken_env = 'APPA_ARCHESTRA_BRIDGE_TOKEN'\n"
+            "[policy]\nversion = 2\n\n[[policy.annotator]]\nname = 'shop.readers'\nranks = ['suspicious']\naudiences = ['self']\n\n[[policy.tool]]\nname = 'shop__read'\nannotator = 'shop.readers'\n\n[externals.annotators.'shop.readers']\nurl = '{}{READERS_PATH}'\ntoken_env = 'APPA_ARCHESTRA_BRIDGE_TOKEN'\n",
+            consults.base
         );
         let files = [
             ("allow.appa", "mcp/shop/read {}\nexpect allow"),
             ("deny.appa", "mcp/shop/read {}\nexpect deny"),
         ];
         let helpers = format!("{}{HELPERS_PATH}", consults.base);
-        let response = super::run_with(
-            request(&policy, &files),
-            consults.defaults(),
-            Some(&helpers),
-            |_| {},
-        )
-        .await;
-        for file in &response.files {
+        let replay = async |principal: Option<&str>| {
+            let request = Request {
+                principal: principal.map(str::to_owned),
+                ..request(&policy, &files)
+            };
+            super::run_with(request, consults.defaults(), Some(&helpers), |_| {})
+                .await
+                .files
+        };
+        let nobody = replay(None).await;
+        for file in &nobody {
             assert_eq!(file.status, Status::CannotRun, "{}", file.path);
         }
-        assert_eq!(
-            response.files[0].steps[0].unanswered[0].name,
-            "shop.readers"
-        );
+        assert_eq!(nobody[0].steps[0].unanswered[0].name, "shop.readers");
+        let [allow, deny] = &replay(Some("runner@example.com")).await[..] else {
+            panic!("two files")
+        };
+        assert_eq!(allow.status, Status::Passed, "{:?}", allow.error);
+        assert_eq!(deny.status, Status::Failed);
     }
 
     async fn answer(mut stream: tokio::net::TcpStream, heads: Arc<Mutex<Vec<String>>>) {
@@ -1050,6 +1055,20 @@ mod tests {
                 };
                 let answer =
                     serde_json::json!({"version": 1, "answer": {"ruling": ruling}}).to_string();
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    answer.len()
+                )
+            }
+            Some(READERS_PATH) => {
+                let named = head_text
+                    .lines()
+                    .any(|line| line.to_ascii_lowercase().starts_with("x-appa-principal:"));
+                let answer = if named {
+                    NOOP_ANSWER
+                } else {
+                    "{\"version\":1,\"refusal\":{\"principal\":\"unknown\"}}"
+                };
                 format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
                     answer.len()

@@ -24,7 +24,7 @@ for argument in "$@"; do
     case "$argument" in get|patch|rollout) verb="$argument"; break ;; esac
 done
 echo "$verb$TIME_LIMIT" >> "$CALLS"
-[ "$verb" != "$FAILING" ] || exit 1
+case " $FAILING " in *" $verb "*) exit 1 ;; esac
 [ "$verb" != get ] || printf '%s' "$LIMITS"
 `,
     { mode: 0o755 },
@@ -84,10 +84,12 @@ test("still removes the limits when it cannot read them first", () => {
 
 for (const [failing, warning] of [
   ["patch", /^WARNING: Could not remove the resource limits/],
+  ["get patch", /^WARNING: Could not remove the resource limits/],
   ["rollout", /^WARNING: The KinD network agent is still restarting/],
 ]) {
   test(`goes on with the start when kubectl ${failing} fails`, () => {
-    const { output, status } = run({ limits: LIMITS, failing });
+    const { calls, output, status } = run({ limits: LIMITS, failing });
+    assert.deepEqual(calls, [GET, PATCH, ROLLOUT]);
     assert.match(output, warning);
     assert.match(output, /\nfinished\n$/);
     assert.equal(status, 0);

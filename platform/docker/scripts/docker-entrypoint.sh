@@ -178,12 +178,12 @@ remove_kindnet_limits() {
         if ! timeout 15 kubectl --kubeconfig "$1" -n kube-system patch daemonset kindnet --type=json \
             -p='[{"op":"remove","path":"/spec/template/spec/containers/0/resources/limits"}]' >/dev/null 2>&1; then
             echo "WARNING: Could not remove the resource limits of the KinD network agent; pods may lose network for a few seconds at a time"
-            return 0
         fi
     fi
     # Network policies are not enforced while the agent restarts, so let it
-    # come back before the backend starts pods. This also covers a restart that
-    # stopping the container interrupted on an earlier start.
+    # come back before the backend starts pods. Always wait: an earlier start
+    # may have been stopped during the restart, and a patch that reports a
+    # failure may still have been applied.
     timeout 65 kubectl --kubeconfig "$1" -n kube-system rollout status daemonset kindnet --timeout=60s >/dev/null 2>&1 \
         || echo "WARNING: The KinD network agent is still restarting"
 }

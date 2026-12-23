@@ -7,7 +7,10 @@ import { ManagedOauthClientModel, OauthClientLabelModel } from "@/models";
 import { assertCanGrantAutoRouters } from "@/services/auto-router-grants";
 import { credentialBilling } from "@/services/credential-billing";
 import { assertCanGrantModelPools } from "@/services/model-pool-grants";
-import { validateOauthServiceAccountBinding } from "@/services/oauth-service-account";
+import {
+  requireOauthServiceAccountManagement,
+  validateOauthServiceAccountBinding,
+} from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -247,6 +250,20 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: params.id,
         action: "update",
       });
+      const existing = await ManagedOauthClientModel.findById({
+        id: params.id,
+        organizationId,
+      });
+      if (!existing) {
+        throw new ApiError(404, "OAuth client not found");
+      }
+      // The new secret lets its holder act as the bound service account.
+      if (existing.serviceAccountId)
+        await requireOauthServiceAccountManagement({
+          serviceAccountId: existing.serviceAccountId,
+          organizationId,
+          userId: user.id,
+        });
       const result = await ManagedOauthClientModel.rotateSecret({
         id: params.id,
         organizationId,

@@ -193,6 +193,7 @@ import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import { HEALTH_PATH } from "./routes/route-paths";
 import { registerApiCompression } from "./server/api-compression";
 import { deprecatedPortListeners } from "./server/deprecated-port";
+import { llmHttpsProxyListener } from "./server/llm-https-proxy";
 import {
   beginLlmProxyDrain,
   drainLlmProxyRequests,
@@ -1269,6 +1270,7 @@ const startWebServer = async () => {
     if (config.frontend.enabled) await registerSpa(fastify);
 
     const deprecatedPorts = deprecatedPortListeners(fastify);
+    const llmHttpsProxy = llmHttpsProxyListener(fastify);
     await fastify.ready();
     await startupHealth.close();
     await fastify.listen({ port, host });
@@ -1288,6 +1290,9 @@ const startWebServer = async () => {
     // Optional dedicated listener aliasing the MS Teams webhook on its own
     // port (see startPublicEndpointsServer).
     await startPublicEndpointsServer();
+
+    // Optional HTTPS proxy in front of the LLM Proxy (llmHttpsProxyListener).
+    await llmHttpsProxy.listen();
 
     // Start WebSocket server using the same HTTP server
     websocketService.start(fastify.server, ...deprecatedPortServers);

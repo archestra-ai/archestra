@@ -105,6 +105,15 @@ spec:
       nodePort: {{ .Values.archestra.service.nodePorts.publicEndpoints }}
       {{- end }}
     {{- end }}
+    {{- if .Values.archestra.llmProxyHttpsProxyPort }}
+    - port: {{ .Values.archestra.llmProxyHttpsProxyPort }}
+      targetPort: llm-https-proxy
+      protocol: TCP
+      name: llm-https-proxy
+      {{- if and (eq (.Values.archestra.service.type | default "ClusterIP") "NodePort") .Values.archestra.service.nodePorts.llmProxyHttpsProxy }}
+      nodePort: {{ .Values.archestra.service.nodePorts.llmProxyHttpsProxy }}
+      {{- end }}
+    {{- end }}
   selector:
     {{- include "archestra-platform.selectorLabels" . | nindent 4 }}
 ---
@@ -188,6 +197,11 @@ spec:
               containerPort: {{ .Values.archestra.publicEndpointsPort }}
               protocol: TCP
             {{- end }}
+            {{- if .Values.archestra.llmProxyHttpsProxyPort }}
+            - name: llm-https-proxy
+              containerPort: {{ .Values.archestra.llmProxyHttpsProxyPort }}
+              protocol: TCP
+            {{- end }}
           env:
             {{- include "archestra-platform.env" . | nindent 12 }}
             {{- include "archestra-platform.nodeMemoryEnv" (dict "resources" .Values.archestra.resources "containerName" .Chart.Name "reservedMib" .Values.archestra.webContainerReservedMemoryMib) | nindent 12 }}
@@ -198,6 +212,10 @@ spec:
             {{- if .Values.archestra.publicEndpointsPort }}
             - name: ARCHESTRA_PUBLIC_ENDPOINTS_PORT
               value: {{ .Values.archestra.publicEndpointsPort | quote }}
+            {{- end }}
+            {{- if .Values.archestra.llmProxyHttpsProxyPort }}
+            - name: ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT
+              value: {{ .Values.archestra.llmProxyHttpsProxyPort | quote }}
             {{- end }}
           {{- with .Values.archestra.envFrom }}
           envFrom:

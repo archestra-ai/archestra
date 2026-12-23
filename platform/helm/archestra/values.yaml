@@ -1121,6 +1121,19 @@ archestra:
   # container and adds a named container port + Service port.
   publicEndpointsPort: null
 
+  # Optional HTTPS proxy in front of the LLM Proxy, on its own port. Clients
+  # that switch features off behind a gateway's base URL (such as Claude
+  # Code's Code Mode on Amazon Bedrock or Microsoft Foundry) set it as
+  # HTTPS_PROXY instead and keep their provider's own URL.
+  # It needs a CA certificate and key, PEM, in
+  # ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_CERT and
+  # ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_KEY (for example from a Secret through
+  # archestra.envFrom). Clients reach it through the Service, not the ingress:
+  # an HTTP ingress does not pass CONNECT.
+  # Setting the port injects ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT into the
+  # backend container and adds a named container port + Service port.
+  llmProxyHttpsProxyPort: null
+
   # Service configuration
   service:
     # Service type - ClusterIP, NodePort, or LoadBalancer
@@ -1135,6 +1148,8 @@ archestra:
       frontend: null
       # Only used when archestra.publicEndpointsPort is set
       publicEndpoints: null
+      # Only used when archestra.llmProxyHttpsProxyPort is set
+      llmProxyHttpsProxy: null
 
   # Ingress configuration
   ingress:

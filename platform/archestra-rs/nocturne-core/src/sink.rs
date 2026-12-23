@@ -961,7 +961,7 @@ pub enum Rejected {
     )]
     NoProblemCited,
     #[error(
-        "`policy` goes only with a repo_handoff of owner human: the policy is the team's, and a person adds its rules"
+        "`policy` goes only with a repo_handoff of owner coding_agent: it opens the pull request to the team's policy, and people decide there"
     )]
     PolicyNeedsTeam,
     #[error(
@@ -5411,6 +5411,36 @@ mod tests {
             Err(Rejected::BlankHandoffField {
                 field: "done_condition".into()
             })
+        );
+    }
+
+    #[test]
+    fn policy_rules_go_to_a_coding_agent_and_rest_on_the_sessions_alone() {
+        let ctx = handoff_ctx();
+        let with = |owner, policy| {
+            let mut d = handoff(team(), owner, slow_review());
+            d.handoff.as_mut().unwrap().policy = policy;
+            route_handoff(&d, &ctx)
+        };
+        let rules = |rules: &str| {
+            Some(PolicyDraft {
+                rules: rules.into(),
+                risk: "expect deny".into(),
+                allowed: "expect allow".into(),
+            })
+        };
+        let first = with(HandoffOwner::CodingAgent, rules("a")).unwrap();
+        // Other rules for the same problem are another handoff of the same issue.
+        let second = with(HandoffOwner::CodingAgent, rules("b")).unwrap();
+        assert_eq!(first.intent_key, second.intent_key);
+        assert_ne!(first.fingerprint, second.fingerprint);
+        assert_eq!(
+            with(HandoffOwner::CodingAgent, None),
+            Err(Rejected::NoRepoGrounding)
+        );
+        assert_eq!(
+            with(HandoffOwner::Human, rules("a")),
+            Err(Rejected::PolicyNeedsTeam)
         );
     }
 

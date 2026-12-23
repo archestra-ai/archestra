@@ -1122,7 +1122,7 @@ impl Tool for SubmitProposalTool {
                             "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."},
                             "policy": {
                                 "type": ["object", "null"],
-                                "description": "Only for a repo_handoff of owner human that answers a Risk insight, when /evidence/policy is there: rules to add to the APPA policy. The host replays both traces on the policy as it is and with the rules, and rejects the handoff unless the rules stop the risk, which the policy lets through now, and nothing of `allowed`.",
+                                "description": "Only for a repo_handoff of owner coding_agent that answers a Risk insight, when /evidence/policy is there: rules to add to the APPA policy. The host replays both traces on the policy as it is and with the rules, and rejects the handoff unless the rules stop the risk, which the policy lets through now, and nothing of `allowed`.",
                                 "properties": {
                                     "rules": {"type": "string", "description": "TOML: [[policy.tool]] tables only."},
                                     "risk": {"type": "string", "description": "An .appa trace of the risky calls; the last one expects `authority hitl` or `deny`, the ones before it `allow`."},

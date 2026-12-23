@@ -808,10 +808,12 @@ fn render_unanswered(annotator: &str, class: NoAnswerClass, control_tool: &str) 
 
 fn unknown_control_reason(reason: &RemedyRefusal) -> Option<&'static str> {
     match reason {
-        // A superseded offer was a live one gone stale, reported before as an unknown offer.
-        RemedyRefusal::Unvouched | RemedyRefusal::UnknownOffer | RemedyRefusal::Superseded => {
-            Some("unknown_control_call")
-        }
+        // A superseded offer, and a stale one on a result, was a live one gone stale,
+        // reported before as an unknown offer.
+        RemedyRefusal::Unvouched
+        | RemedyRefusal::UnknownOffer
+        | RemedyRefusal::Superseded
+        | RemedyRefusal::StaleResult => Some("unknown_control_call"),
         // Its text says how to declare at the spawn's block instead.
         RemedyRefusal::UnvouchedDeclaration
         | RemedyRefusal::AttemptReused

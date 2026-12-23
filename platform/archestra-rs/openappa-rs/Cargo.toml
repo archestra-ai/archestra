@@ -110,14 +110,14 @@ crate-type = ["cdylib"]
 # proxy (#1129), and the call and its approval reason shown first (#1130).
 # The Google Workspace multi-user target and host-approved principal header, and
 # its writes checked against who can read their target.
-appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "cde7a2fc87494f4535e0ce01d9f871cb0c0d0b09", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "cde7a2fc87494f4535e0ce01d9f871cb0c0d0b09" }
+appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "8a05ff045a30807239f6dba8167e215eb8146f48", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "8a05ff045a30807239f6dba8167e215eb8146f48" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "cde7a2fc87494f4535e0ce01d9f871cb0c0d0b09" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "cde7a2fc87494f4535e0ce01d9f871cb0c0d0b09" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "cde7a2fc87494f4535e0ce01d9f871cb0c0d0b09", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "cde7a2fc87494f4535e0ce01d9f871cb0c0d0b09" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "8a05ff045a30807239f6dba8167e215eb8146f48" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "8a05ff045a30807239f6dba8167e215eb8146f48" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "8a05ff045a30807239f6dba8167e215eb8146f48", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "8a05ff045a30807239f6dba8167e215eb8146f48" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

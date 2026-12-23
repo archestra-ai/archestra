@@ -31,6 +31,7 @@ CREATE TABLE "webhook_triggers" (
 	"actor_service_account_id" uuid,
 	"actor_id" text GENERATED ALWAYS AS (coalesce(actor_user_id, 'service-account:' || actor_service_account_id::text)) STORED NOT NULL,
 	"signature_scheme" text NOT NULL,
+	"hmac" jsonb,
 	"secret_id" uuid,
 	"previous_secret_id" uuid,
 	"previous_secret_expires_at" timestamp with time zone,
@@ -43,6 +44,7 @@ CREATE TABLE "webhook_triggers" (
 	"last_delivery_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "webhook_triggers_hmac_check" CHECK (("webhook_triggers"."signature_scheme" = 'hmac_sha256') = ("webhook_triggers"."hmac" is not null)),
 	CONSTRAINT "webhook_triggers_one_actor_check" CHECK (num_nonnulls("webhook_triggers"."actor_user_id", "webhook_triggers"."actor_service_account_id") = 1)
 );
 --> statement-breakpoint

@@ -170617,7 +170617,25 @@ export type GetWebhookTriggersResponses = {
         agentId: string;
         enabled: boolean;
         actorUserId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
+        hmac: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader: string | null;
+        } | null;
         previousSecretExpiresAt: string | null;
         instructions: string;
         /**
@@ -170676,7 +170694,7 @@ export type CreateWebhookTriggerData = {
             [key: string]: Array<string>;
         };
         /**
-         * For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.
+         * For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.
          */
         dedupWindowSeconds?: number | null;
         /**
@@ -170688,9 +170706,30 @@ export type CreateWebhookTriggerData = {
          */
         cooldownSeconds?: number | null;
         agentId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
         /**
-         * The signing secret the sender uses. Write-only: responses only say whether one is set. Sentry: the integration's client secret (64 hex characters). Standard Webhooks: whsec_ followed by base64. Grafana and GitHub: at least 16 characters.
+         * Required with `hmac_sha256`, and not allowed otherwise.
+         */
+        hmac?: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix?: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader?: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader?: string | null;
+        } | null;
+        /**
+         * The signing secret the sender uses. Write-only: responses only say whether one is set. Standard Webhooks: whsec_ followed by base64. HMAC-SHA256: at least 16 characters.
          */
         secret?: string;
         /**
@@ -170786,7 +170825,25 @@ export type CreateWebhookTriggerResponses = {
         agentId: string;
         enabled: boolean;
         actorUserId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
+        hmac: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader: string | null;
+        } | null;
         previousSecretExpiresAt: string | null;
         instructions: string;
         /**
@@ -171001,7 +171058,25 @@ export type GetWebhookTriggerResponses = {
         agentId: string;
         enabled: boolean;
         actorUserId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
+        hmac: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader: string | null;
+        } | null;
         previousSecretExpiresAt: string | null;
         instructions: string;
         /**
@@ -171060,7 +171135,7 @@ export type UpdateWebhookTriggerData = {
             [key: string]: Array<string>;
         };
         /**
-         * For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.
+         * For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.
          */
         dedupWindowSeconds?: number | null;
         /**
@@ -171076,7 +171151,28 @@ export type UpdateWebhookTriggerData = {
         /**
          * Changing the scheme needs a new secret in the same request.
          */
-        signatureScheme?: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme?: 'standard_webhooks' | 'hmac_sha256';
+        /**
+         * The HMAC-SHA256 headers. Required when the scheme becomes `hmac_sha256`; cleared when it becomes `standard_webhooks`.
+         */
+        hmac?: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix?: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader?: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader?: string | null;
+        } | null;
         /**
          * A new signing secret. The old one is discarded, or kept verifying for previousSecretValidSeconds.
          */
@@ -171172,7 +171268,25 @@ export type UpdateWebhookTriggerResponses = {
         agentId: string;
         enabled: boolean;
         actorUserId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
+        hmac: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader: string | null;
+        } | null;
         previousSecretExpiresAt: string | null;
         instructions: string;
         /**
@@ -171299,7 +171413,25 @@ export type EnableWebhookTriggerResponses = {
         agentId: string;
         enabled: boolean;
         actorUserId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
+        hmac: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader: string | null;
+        } | null;
         previousSecretExpiresAt: string | null;
         instructions: string;
         /**
@@ -171426,7 +171558,25 @@ export type DisableWebhookTriggerResponses = {
         agentId: string;
         enabled: boolean;
         actorUserId: string;
-        signatureScheme: 'standard_webhooks' | 'sentry' | 'grafana' | 'github';
+        signatureScheme: 'standard_webhooks' | 'hmac_sha256';
+        hmac: {
+            /**
+             * The header holding the signature: hex or base64 of the HMAC-SHA256.
+             */
+            signatureHeader: string;
+            /**
+             * Text before the signature in its header, such as `sha256=`. Null: none.
+             */
+            signaturePrefix: string | null;
+            /**
+             * A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.
+             */
+            timestampHeader: string | null;
+            /**
+             * A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.
+             */
+            deliveryIdHeader: string | null;
+        } | null;
         previousSecretExpiresAt: string | null;
         instructions: string;
         /**

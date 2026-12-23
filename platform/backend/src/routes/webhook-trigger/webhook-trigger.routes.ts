@@ -59,7 +59,7 @@ const webhookTriggerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.CreateWebhookTrigger,
         description:
-          "Create a webhook trigger: a URL a sender (Sentry, Grafana, GitHub, or any Standard Webhooks sender) posts signed events to, each starting a run of the agent. The secret is write-only.",
+          "Create a webhook trigger: a URL another app posts signed events to, each starting a run of the agent. The secret is write-only.",
         tags: TAGS,
         body: CreateWebhookTriggerBodySchema,
         response: constructResponseSchema(WebhookTriggerResponseSchema),

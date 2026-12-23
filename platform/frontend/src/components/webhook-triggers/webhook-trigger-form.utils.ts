@@ -13,20 +13,9 @@ export const SIGNATURE_SCHEMES: {
     secretHint: "A whsec_… secret.",
   },
   {
-    value: "github",
-    label: "HMAC-SHA256 in X-Hub-Signature-256",
+    value: "hmac_sha256",
+    label: "HMAC-SHA256",
     secretHint: "At least 16 characters.",
-  },
-  {
-    value: "sentry",
-    label: "HMAC-SHA256 in Sentry-Hook-Signature",
-    secretHint: "64 hexadecimal characters.",
-  },
-  {
-    value: "grafana",
-    label: "HMAC-SHA256 of timestamp and body in X-Grafana-Alerting-Signature",
-    secretHint:
-      "At least 16 characters. The sender puts the timestamp in X-Grafana-Alerting-Timestamp.",
   },
 ];
 

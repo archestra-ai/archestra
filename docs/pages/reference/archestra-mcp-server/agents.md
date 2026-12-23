@@ -363,8 +363,8 @@ Required RBAC permission: [`credential:create`](/docs/reference/permissions#cred
 | [`get_agent_skill_policy`](#get_agent_skill_policy) | Read an internal agent's skill allowlist, exclusions and current revision. | [`skill:read`](/docs/reference/permissions#skill:read) † |
 | [`patch_agent_skill_policy`](#patch_agent_skill_policy) | Change an internal agent's skill activation mode, allowlist or exclusions using its current expectedRevision from get_agent_skill_policy. | [`skill:read`](/docs/reference/permissions#skill:read) † |
 | [`list_llm_models`](#list_llm_models) | List the provider API keys the caller can use and the models linked to each. | None |
-| [`list_webhook_triggers`](#list_webhook_triggers) | List an agent's webhook triggers: signed URLs that start a run of the agent when a sender (Sentry, Grafana, GitHub, or any Standard Webhooks sender) posts an event. | None |
-| [`get_webhook_trigger`](#get_webhook_trigger) | Get a webhook trigger: its URL, signature scheme, instructions, payload fields and filters, cooldown, and whether a secret is set. | None |
+| [`list_webhook_triggers`](#list_webhook_triggers) | List an agent's webhook triggers: signed URLs that start a run of the agent when another app posts an event. | None |
+| [`get_webhook_trigger`](#get_webhook_trigger) | Get a webhook trigger: its URL, signature scheme and headers, instructions, payload fields and filters, cooldown, and whether a secret is set. | None |
 | [`create_webhook_trigger`](#create_webhook_trigger) | Create a webhook trigger on an agent: each verified delivery starts a run whose message is the instructions followed by the payload values named in fields. | None |
 | [`update_webhook_trigger`](#update_webhook_trigger) | Edit a webhook trigger. | None |
 | [`delete_webhook_trigger`](#delete_webhook_trigger) | Delete a webhook trigger, its secrets and its delivery history. | None |
@@ -818,7 +818,12 @@ Required RBAC permission: None
 | `webhookTriggers[].agentId` | `string` | Yes |  |
 | `webhookTriggers[].enabled` | `boolean` | Yes |  |
 | `webhookTriggers[].actorUserId` | `string` | Yes |  |
-| `webhookTriggers[].signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `webhookTriggers[].signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `webhookTriggers[].hmac` | `object \| null` | Yes |  |
+| `webhookTriggers[].hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `webhookTriggers[].hmac.signaturePrefix` | `string \| null` | Yes | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `webhookTriggers[].hmac.timestampHeader` | `string \| null` | Yes | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `webhookTriggers[].hmac.deliveryIdHeader` | `string \| null` | Yes | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `webhookTriggers[].previousSecretExpiresAt` | `string \| null` | Yes |  |
 | `webhookTriggers[].instructions` | `string` | Yes |  |
 | `webhookTriggers[].fields` | `object` | Yes | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
@@ -854,7 +859,12 @@ Required RBAC permission: None
 | `agentId` | `string` | Yes |  |
 | `enabled` | `boolean` | Yes |  |
 | `actorUserId` | `string` | Yes |  |
-| `signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `hmac` | `object \| null` | Yes |  |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | Yes | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | Yes | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | Yes | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `previousSecretExpiresAt` | `string \| null` | Yes |  |
 | `instructions` | `string` | Yes |  |
 | `fields` | `object` | Yes | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
@@ -882,11 +892,16 @@ Required RBAC permission: None
 | `instructions` | `string` | Yes | What the agent is asked to do. Each run's message is these instructions followed by the delivery's field values. |
 | `fields` | `object` | No | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
 | `filters` | `object` | No | Deliveries to act on: JSON Pointer -&gt; allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored. |
-| `dedupWindowSeconds` | `integer \| null` | No | For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check. |
+| `dedupWindowSeconds` | `integer \| null` | No | For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check. |
 | `groupFields` | `string[]` | No | Field names whose values make a cooldown group, such as an agent id. Empty: one group for the whole trigger. |
 | `cooldownSeconds` | `integer \| null` | No | After a run starts, deliveries of the same group are recorded and ignored for this many seconds. Null: no cooldown. |
 | `agentId` | `string` | Yes |  |
-| `signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `hmac` | `object \| null` | No | Required with `hmac_sha256`, and not allowed otherwise. |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | No | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | No | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | No | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `serviceAccountId` | `string` | No | Run as this service account instead of the caller. Takes authority to issue the account credentials, and the account must be able to use the agent. |
 
 #### Output
@@ -899,7 +914,12 @@ Required RBAC permission: None
 | `agentId` | `string` | Yes |  |
 | `enabled` | `boolean` | Yes |  |
 | `actorUserId` | `string` | Yes |  |
-| `signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `hmac` | `object \| null` | Yes |  |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | Yes | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | Yes | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | Yes | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `previousSecretExpiresAt` | `string \| null` | Yes |  |
 | `instructions` | `string` | Yes |  |
 | `fields` | `object` | Yes | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
@@ -927,10 +947,15 @@ Required RBAC permission: None
 | `instructions` | `string` | No | What the agent is asked to do. Each run's message is these instructions followed by the delivery's field values. |
 | `fields` | `object` | No | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
 | `filters` | `object` | No | Deliveries to act on: JSON Pointer -&gt; allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored. |
-| `dedupWindowSeconds` | `integer \| null` | No | For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check. |
+| `dedupWindowSeconds` | `integer \| null` | No | For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check. |
 | `groupFields` | `string[]` | No | Field names whose values make a cooldown group, such as an agent id. Empty: one group for the whole trigger. |
 | `cooldownSeconds` | `integer \| null` | No | After a run starts, deliveries of the same group are recorded and ignored for this many seconds. Null: no cooldown. |
 | `agentId` | `string` | No |  |
+| `hmac` | `object \| null` | No | The HMAC-SHA256 headers. Required when the scheme becomes `hmac_sha256`; cleared when it becomes `standard_webhooks`. |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | No | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | No | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | No | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `id` | `string` | Yes | The webhook trigger's id, from list_webhook_triggers. |
 
 #### Output
@@ -943,7 +968,12 @@ Required RBAC permission: None
 | `agentId` | `string` | Yes |  |
 | `enabled` | `boolean` | Yes |  |
 | `actorUserId` | `string` | Yes |  |
-| `signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `hmac` | `object \| null` | Yes |  |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | Yes | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | Yes | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | Yes | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `previousSecretExpiresAt` | `string \| null` | Yes |  |
 | `instructions` | `string` | Yes |  |
 | `fields` | `object` | Yes | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
@@ -995,7 +1025,12 @@ Required RBAC permission: None
 | `agentId` | `string` | Yes |  |
 | `enabled` | `boolean` | Yes |  |
 | `actorUserId` | `string` | Yes |  |
-| `signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `hmac` | `object \| null` | Yes |  |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | Yes | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | Yes | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | Yes | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `previousSecretExpiresAt` | `string \| null` | Yes |  |
 | `instructions` | `string` | Yes |  |
 | `fields` | `object` | Yes | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |
@@ -1031,7 +1066,12 @@ Required RBAC permission: None
 | `agentId` | `string` | Yes |  |
 | `enabled` | `boolean` | Yes |  |
 | `actorUserId` | `string` | Yes |  |
-| `signatureScheme` | `"standard_webhooks" \| "sentry" \| "grafana" \| "github"` | Yes |  |
+| `signatureScheme` | `"standard_webhooks" \| "hmac_sha256"` | Yes |  |
+| `hmac` | `object \| null` | Yes |  |
+| `hmac.signatureHeader` | `string` | Yes | The header holding the signature: hex or base64 of the HMAC-SHA256. |
+| `hmac.signaturePrefix` | `string \| null` | Yes | Text before the signature in its header, such as `sha256=`. Null: none. |
+| `hmac.timestampHeader` | `string \| null` | Yes | A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed. |
+| `hmac.deliveryIdHeader` | `string \| null` | Yes | A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only. |
 | `previousSecretExpiresAt` | `string \| null` | Yes |  |
 | `instructions` | `string` | Yes |  |
 | `fields` | `object` | Yes | Values copied from each payload into the run's message: field name -&gt; JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters. |

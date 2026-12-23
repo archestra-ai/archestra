@@ -41,7 +41,11 @@ describe("webhook trigger MCP tools", () => {
     agentId,
     name: "Sentry issues",
     instructions: "Triage the new issue.",
-    signatureScheme: "sentry",
+    signatureScheme: "hmac_sha256",
+    hmac: {
+      signatureHeader: "Sentry-Hook-Signature",
+      deliveryIdHeader: "Request-ID",
+    },
     fields: { issueId: "/data/issue/id" },
   });
 

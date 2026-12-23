@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
-import type { WebhookSignatureScheme } from "@/types/webhook-trigger";
+import type {
+  WebhookSignatureScheme,
+  WebhookTriggerHmac,
+} from "@/types/webhook-trigger";
 
 /** How far a signed timestamp may be from now, either way. */
 const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
@@ -29,6 +32,7 @@ export type WebhookVerification =
  */
 export function verifyWebhookSignature(params: {
   scheme: WebhookSignatureScheme;
+  hmac: WebhookTriggerHmac | null;
   secret: string;
   rawBody: Buffer;
   headers: IncomingHttpHeaders;
@@ -37,55 +41,40 @@ export function verifyWebhookSignature(params: {
   const { scheme, secret, rawBody, headers } = params;
   const nowSeconds = Math.floor((params.now ?? new Date()).getTime() / 1000);
   switch (scheme) {
-    case "github": {
-      const signature = header(headers, "x-hub-signature-256");
-      if (!signature?.startsWith("sha256=")) {
-        return { ok: false, reason: "missing_signature" };
-      }
-      if (!hexEqual(signature.slice(7), hmacHex(secret, rawBody))) {
-        return { ok: false, reason: "bad_signature" };
-      }
-      // GitHub signs the body alone: its delivery id is unsigned, so replay
-      // is bounded by the signed digest, not by that id.
-      return {
-        ok: true,
-        deliveryId: header(headers, "x-github-delivery"),
-        signedDigest: sha256Hex(rawBody),
-      };
-    }
-    case "sentry": {
-      const signature = header(headers, "sentry-hook-signature");
+    case "hmac_sha256": {
+      if (!params.hmac) return { ok: false, reason: "no_hmac_settings" };
+      const { signatureHeader, signaturePrefix, timestampHeader } = params.hmac;
+      let signature = header(headers, signatureHeader);
       if (!signature) return { ok: false, reason: "missing_signature" };
-      // Sentry signs the body alone; neither its timestamp nor its
-      // Request-ID is signed, so replay is bounded by the signed digest.
-      if (!hexEqual(signature, hmacHex(secret, rawBody))) {
+      if (signaturePrefix) {
+        if (!signature.startsWith(signaturePrefix)) {
+          return { ok: false, reason: "bad_signature" };
+        }
+        signature = signature.slice(signaturePrefix.length);
+      }
+      let signed = rawBody;
+      if (timestampHeader) {
+        // A sender that signs a timestamp is held to it: without one, a
+        // captured delivery could be replayed forever.
+        const timestamp = header(headers, timestampHeader);
+        const seconds = parseTimestamp(timestamp);
+        if (seconds === null) return { ok: false, reason: "missing_timestamp" };
+        if (!withinTolerance(seconds, nowSeconds)) {
+          return { ok: false, reason: "stale_timestamp" };
+        }
+        signed = Buffer.concat([Buffer.from(`${timestamp}:`), rawBody]);
+      }
+      const received = decodeDigest(signature);
+      const expected = createHmac("sha256", secret).update(signed).digest();
+      if (!received || !bytesEqual(received, expected)) {
         return { ok: false, reason: "bad_signature" };
       }
-      return {
-        ok: true,
-        deliveryId: header(headers, "request-id"),
-        signedDigest: sha256Hex(rawBody),
-      };
-    }
-    case "grafana": {
-      const signature = header(headers, "x-grafana-alerting-signature");
-      const timestamp = header(headers, "x-grafana-alerting-timestamp");
-      if (!signature) return { ok: false, reason: "missing_signature" };
-      // The timestamp is required: without it Grafana signs the body alone,
-      // and a captured delivery could be replayed forever.
-      const seconds = parseTimestamp(timestamp);
-      if (seconds === null) return { ok: false, reason: "missing_timestamp" };
-      if (!withinTolerance(seconds, nowSeconds)) {
-        return { ok: false, reason: "stale_timestamp" };
-      }
-      const signed = Buffer.concat([Buffer.from(`${timestamp}:`), rawBody]);
-      if (!hexEqual(signature, hmacHex(secret, signed))) {
-        return { ok: false, reason: "bad_signature" };
-      }
-      // Grafana sends no delivery id; the signed digest refuses a replay
-      // inside the timestamp tolerance, and the trigger's dedup window
-      // covers the same alert sent again later.
-      return { ok: true, deliveryId: null, signedDigest: sha256Hex(signed) };
+      // The delivery id, when the sender sends one, is not signed: replay
+      // is bounded by the signed digest, the id only recognizes retries.
+      const deliveryId = params.hmac.deliveryIdHeader
+        ? header(headers, params.hmac.deliveryIdHeader)
+        : null;
+      return { ok: true, deliveryId, signedDigest: sha256Hex(signed) };
     }
     case "standard_webhooks": {
       const id = header(headers, "webhook-id");
@@ -116,9 +105,9 @@ export function verifyWebhookSignature(params: {
 }
 
 /**
- * Whether a secret has the shape its scheme needs. Sentry's client secret is
- * 64 hex characters; Standard Webhooks secrets are `whsec_` + base64 of 24 to
- * 64 bytes; the others take any secret of at least 16 characters.
+ * Whether a secret has the shape its scheme needs. Standard Webhooks secrets
+ * are `whsec_` + base64 of 24 to 64 bytes; an HMAC secret is at least 16
+ * characters.
  */
 export function validateWebhookSecret(
   scheme: WebhookSignatureScheme,
@@ -140,16 +129,25 @@ export function validateWebhookSecret(
       }
       return null;
     }
-    case "sentry":
-      return /^[0-9a-f]{64}$/i.test(secret)
-        ? null
-        : "A Sentry-Hook-Signature secret is 64 hexadecimal characters.";
-    case "grafana":
-    case "github":
+    case "hmac_sha256":
       return secret.length >= 16
         ? null
         : "The secret must be at least 16 characters.";
   }
+}
+
+/**
+ * An HMAC-SHA256 digest as the sender wrote it: 64 hex characters, or base64
+ * (standard or URL-safe) of 32 bytes. Anything else is no digest.
+ */
+function decodeDigest(value: string): Buffer | null {
+  if (/^[0-9a-fA-F]{64}$/.test(value)) return Buffer.from(value, "hex");
+  if (!/^[A-Za-z0-9+/_-]{43}=?$/.test(value)) return null;
+  const bytes = Buffer.from(
+    value.replace(/-/g, "+").replace(/_/g, "/"),
+    "base64",
+  );
+  return bytes.length === 32 ? bytes : null;
 }
 
 function standardWebhooksKey(secret: string): Buffer {
@@ -161,15 +159,6 @@ function standardWebhooksKey(secret: string): Buffer {
 
 function sha256Hex(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
-}
-
-function hmacHex(secret: string, data: Buffer): string {
-  return createHmac("sha256", secret).update(data).digest("hex");
-}
-
-function hexEqual(received: string, expected: string): boolean {
-  if (!/^[0-9a-fA-F]+$/.test(received)) return false;
-  return bytesEqual(Buffer.from(received, "hex"), Buffer.from(expected, "hex"));
 }
 
 function bytesEqual(a: Buffer, b: Buffer): boolean {

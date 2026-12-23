@@ -16099,7 +16099,7 @@ export const getSpiffeTrustBundle = <ThrowOnError extends boolean = false>(optio
 export const getWebhookTriggers = <ThrowOnError extends boolean = false>(options: Options<GetWebhookTriggersData, ThrowOnError>) => (options.client ?? client).get<GetWebhookTriggersResponses, GetWebhookTriggersErrors, ThrowOnError>({ url: '/api/webhook-triggers', ...options });
 
 /**
- * Create a webhook trigger: a URL a sender (Sentry, Grafana, GitHub, or any Standard Webhooks sender) posts signed events to, each starting a run of the agent. The secret is write-only.
+ * Create a webhook trigger: a URL another app posts signed events to, each starting a run of the agent. The secret is write-only.
  *
  * Authentication:
  *

@@ -1,5 +1,5 @@
 {
-  "id": "16c25fad-8aab-4241-a0ea-043f0bb4d339",
+  "id": "e784a42f-2084-428e-93e9-31b6489fec3e",
   "prevId": "4501fb19-4332-4e3b-8eec-fd303d556f61",
   "version": "7",
   "dialect": "postgresql",
@@ -40513,6 +40513,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "hmac": {
+          "name": "hmac",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "secret_id": {
           "name": "secret_id",
           "type": "uuid",
@@ -40709,6 +40715,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "webhook_triggers_hmac_check": {
+          "name": "webhook_triggers_hmac_check",
+          "value": "(\"webhook_triggers\".\"signature_scheme\" = 'hmac_sha256') = (\"webhook_triggers\".\"hmac\" is not null)"
+        },
         "webhook_triggers_one_actor_check": {
           "name": "webhook_triggers_one_actor_check",
           "value": "num_nonnulls(\"webhook_triggers\".\"actor_user_id\", \"webhook_triggers\".\"actor_service_account_id\") = 1"

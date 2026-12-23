@@ -15,6 +15,7 @@ import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import type {
   WebhookSignatureScheme,
   WebhookTrigger,
+  WebhookTriggerHmac,
   WebhookTriggerFields,
   WebhookTriggerFilters,
 } from "@/types/webhook-trigger";
@@ -25,6 +26,7 @@ export type WebhookTriggerValues = {
   agentId: string;
   enabled: boolean;
   signatureScheme: WebhookSignatureScheme;
+  hmac: WebhookTriggerHmac | null;
   instructions: string;
   fields: WebhookTriggerFields;
   filters: WebhookTriggerFilters;
@@ -197,6 +199,7 @@ class WebhookTriggerModel {
       enabled: trigger.enabled,
       actorUserId: trigger.actorUserId,
       signatureScheme: trigger.signatureScheme,
+      hmac: trigger.hmac,
       hasSecret: trigger.secretId !== null,
       previousSecretExpiresAt: trigger.previousSecretExpiresAt,
       instructions: trigger.instructions,

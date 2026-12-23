@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { describe, expect, test } from "vitest";
+import type { WebhookTriggerHmac } from "@/types/webhook-trigger";
 import {
   validateWebhookSecret,
   verifyWebhookSignature,
@@ -9,10 +10,25 @@ const NOW = new Date("2026-12-22T12:00:00Z");
 const NOW_SECONDS = String(Math.floor(NOW.getTime() / 1000));
 const body = Buffer.from('{"action":"created","data":{"issue":{"id":"42"}}}');
 
-describe("github", () => {
+const hmac = (settings: Partial<WebhookTriggerHmac>): WebhookTriggerHmac => ({
+  signatureHeader: "x-signature",
+  signaturePrefix: null,
+  timestampHeader: null,
+  deliveryIdHeader: null,
+  ...settings,
+});
+
+describe("hmac_sha256 with a prefix", () => {
+  const settings = hmac({
+    signatureHeader: "x-hub-signature-256",
+    signaturePrefix: "sha256=",
+    deliveryIdHeader: "x-github-delivery",
+  });
+
   test("matches GitHub's published test vector", () => {
     const result = verifyWebhookSignature({
-      scheme: "github",
+      scheme: "hmac_sha256",
+      hmac: settings,
       secret: "It's a Secret to Everybody",
       rawBody: Buffer.from("Hello, World!"),
       headers: {
@@ -36,7 +52,8 @@ describe("github", () => {
       "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
     const verify = (signature: string, payload = "Hello, World!") =>
       verifyWebhookSignature({
-        scheme: "github",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret,
         rawBody: Buffer.from(payload),
         headers: { "x-hub-signature-256": signature },
@@ -45,19 +62,24 @@ describe("github", () => {
       ok: false,
       reason: "bad_signature",
     });
-    expect(verify(good)).toEqual({ ok: false, reason: "missing_signature" });
+    expect(verify(good)).toEqual({ ok: false, reason: "bad_signature" });
     expect(verify("sha256=zz")).toEqual({ ok: false, reason: "bad_signature" });
   });
 });
 
-describe("sentry", () => {
+describe("hmac_sha256 of the body", () => {
+  const settings = hmac({
+    signatureHeader: "sentry-hook-signature",
+    deliveryIdHeader: "request-id",
+  });
   const secret = "a".repeat(64);
   const signature = createHmac("sha256", secret).update(body).digest("hex");
 
   test("accepts the body's HMAC and takes Request-ID as the delivery id", () => {
     expect(
       verifyWebhookSignature({
-        scheme: "sentry",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret,
         rawBody: body,
         headers: {
@@ -71,10 +93,28 @@ describe("sentry", () => {
     });
   });
 
+  test("reads the digest as hex, base64 or URL-safe base64, never truncated", () => {
+    const digest = createHmac("sha256", secret).update(body).digest();
+    const verify = (value: string) =>
+      verifyWebhookSignature({
+        scheme: "hmac_sha256",
+        hmac: settings,
+        secret,
+        rawBody: body,
+        headers: { "sentry-hook-signature": value },
+      }).ok;
+    expect(verify(digest.toString("hex").toUpperCase())).toBe(true);
+    expect(verify(digest.toString("base64"))).toBe(true);
+    expect(verify(digest.toString("base64url"))).toBe(true);
+    expect(verify(digest.toString("hex").slice(0, 62))).toBe(false);
+    expect(verify(digest.subarray(0, 16).toString("base64"))).toBe(false);
+  });
+
   test("refuses a wrong secret and a repeated header", () => {
     expect(
       verifyWebhookSignature({
-        scheme: "sentry",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret: "b".repeat(64),
         rawBody: body,
         headers: { "sentry-hook-signature": signature },
@@ -82,7 +122,8 @@ describe("sentry", () => {
     ).toEqual({ ok: false, reason: "bad_signature" });
     expect(
       verifyWebhookSignature({
-        scheme: "sentry",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret,
         rawBody: body,
         headers: { "sentry-hook-signature": [signature, signature] },
@@ -91,7 +132,11 @@ describe("sentry", () => {
   });
 });
 
-describe("grafana", () => {
+describe("hmac_sha256 of timestamp and body", () => {
+  const settings = hmac({
+    signatureHeader: "x-grafana-alerting-signature",
+    timestampHeader: "x-grafana-alerting-timestamp",
+  });
   const secret = "grafana-signing-secret";
   const sign = (timestamp: string) =>
     createHmac("sha256", secret)
@@ -103,7 +148,8 @@ describe("grafana", () => {
     const timestamp = String(Number(NOW_SECONDS) - 120);
     expect(
       verifyWebhookSignature({
-        scheme: "grafana",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret,
         rawBody: body,
         now: NOW,
@@ -122,7 +168,8 @@ describe("grafana", () => {
     const bodyOnly = createHmac("sha256", secret).update(body).digest("hex");
     expect(
       verifyWebhookSignature({
-        scheme: "grafana",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret,
         rawBody: body,
         now: NOW,
@@ -132,7 +179,8 @@ describe("grafana", () => {
     const stale = String(Number(NOW_SECONDS) - 301);
     expect(
       verifyWebhookSignature({
-        scheme: "grafana",
+        scheme: "hmac_sha256",
+        hmac: settings,
         secret,
         rawBody: body,
         now: NOW,
@@ -159,6 +207,7 @@ describe("standard_webhooks", () => {
     expect(
       verifyWebhookSignature({
         scheme: "standard_webhooks",
+        hmac: null,
         secret,
         rawBody: body,
         now: NOW,
@@ -179,6 +228,7 @@ describe("standard_webhooks", () => {
     expect(
       verifyWebhookSignature({
         scheme: "standard_webhooks",
+        hmac: null,
         secret,
         rawBody: body,
         now: NOW,
@@ -193,6 +243,7 @@ describe("standard_webhooks", () => {
     expect(
       verifyWebhookSignature({
         scheme: "standard_webhooks",
+        hmac: null,
         secret,
         rawBody: body,
         now: NOW,
@@ -210,6 +261,7 @@ describe("standard_webhooks", () => {
     expect(
       verifyWebhookSignature({
         scheme: "standard_webhooks",
+        hmac: null,
         secret,
         rawBody: body,
         now: NOW,
@@ -223,6 +275,7 @@ describe("standard_webhooks", () => {
     expect(
       verifyWebhookSignature({
         scheme: "standard_webhooks",
+        hmac: null,
         secret,
         rawBody: body,
         now: NOW,
@@ -253,9 +306,7 @@ describe("validateWebhookSecret", () => {
     expect(validateWebhookSecret("standard_webhooks", "secret")).toMatch(
       /whsec_/,
     );
-    expect(validateWebhookSecret("sentry", "f".repeat(64))).toBeNull();
-    expect(validateWebhookSecret("sentry", "f".repeat(63))).toMatch(/64/);
-    expect(validateWebhookSecret("grafana", "x".repeat(16))).toBeNull();
-    expect(validateWebhookSecret("github", "short")).toMatch(/16/);
+    expect(validateWebhookSecret("hmac_sha256", "x".repeat(16))).toBeNull();
+    expect(validateWebhookSecret("hmac_sha256", "short")).toMatch(/16/);
   });
 });

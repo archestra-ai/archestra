@@ -30,8 +30,14 @@ vi.mock("@/agents/a2a-executor", () => ({
   executeA2AMessage: mockExecuteA2AMessage,
 }));
 
-const SECRET = "a-github-webhook-secret-0123456789";
-const NEXT_SECRET = "the-next-github-webhook-secret-9876";
+const SECRET = "a-webhook-signing-secret-0123456789";
+const NEXT_SECRET = "the-next-webhook-signing-secret-9876";
+/** GitHub's headers, written as anyone would type them. */
+const HMAC = {
+  signatureHeader: "X-Hub-Signature-256",
+  signaturePrefix: "sha256=",
+  deliveryIdHeader: "X-GitHub-Delivery",
+};
 
 function signedHeaders(
   body: string,
@@ -92,7 +98,8 @@ describe("webhook trigger routes", () => {
         agentId,
         name: "CI failures",
         instructions: "Investigate the failed workflow run.",
-        signatureScheme: "github",
+        signatureScheme: "hmac_sha256",
+        hmac: HMAC,
         secret: SECRET,
         fields: {
           action: "/action",
@@ -457,7 +464,8 @@ describe("webhook trigger routes", () => {
         agentId,
         name: "Not allowed",
         instructions: "x",
-        signatureScheme: "github",
+        signatureScheme: "hmac_sha256",
+        hmac: HMAC,
         secret: SECRET,
       },
     });
@@ -484,12 +492,72 @@ describe("webhook trigger routes", () => {
       method: "PATCH",
       url: `/api/webhook-triggers/${trigger.id}`,
       payload: {
-        signatureScheme: "sentry",
-        secret: "ab".repeat(32),
+        signatureScheme: "standard_webhooks",
+        secret: `whsec_${Buffer.alloc(32, 7).toString("base64")}`,
         previousSecretValidSeconds: 600,
       },
     });
     expect(response.statusCode).toBe(400);
+  });
+
+  test("HMAC headers are set exactly when the scheme is HMAC-SHA256", async () => {
+    const create = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: "/api/webhook-triggers",
+        payload: { agentId, name: "x", instructions: "x", ...payload },
+      });
+    expect((await create({ signatureScheme: "hmac_sha256" })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await create({ signatureScheme: "standard_webhooks", hmac: HMAC }))
+        .statusCode,
+    ).toBe(400);
+
+    // Switching to Standard Webhooks clears them.
+    const trigger = await createTrigger();
+    const switched = await app.inject({
+      method: "PATCH",
+      url: `/api/webhook-triggers/${trigger.id}`,
+      payload: {
+        signatureScheme: "standard_webhooks",
+        secret: `whsec_${Buffer.alloc(32, 7).toString("base64")}`,
+      },
+    });
+    expect(switched.statusCode).toBe(200);
+    expect(switched.json()).toMatchObject({
+      signatureScheme: "standard_webhooks",
+      hmac: null,
+    });
+  });
+
+  test("the sender's headers can change without a new secret", async () => {
+    const trigger = await createTrigger();
+    const changed = await app.inject({
+      method: "PATCH",
+      url: `/api/webhook-triggers/${trigger.id}`,
+      payload: { hmac: { signatureHeader: "X-Acme-Signature" } },
+    });
+    expect(changed.json()).toMatchObject({
+      hmac: {
+        signatureHeader: "x-acme-signature",
+        signaturePrefix: null,
+        timestampHeader: null,
+        deliveryIdHeader: null,
+      },
+    });
+    const body = JSON.stringify({ action: "completed" });
+    expect(
+      (await deliver(trigger.id, body, signedHeaders(body, SECRET))).statusCode,
+    ).toBe(401);
+    const accepted = await deliver(trigger.id, body, {
+      "content-type": "application/json",
+      "x-acme-signature": createHmac("sha256", SECRET)
+        .update(body)
+        .digest("base64"),
+    });
+    expect(accepted.statusCode).toBe(202);
   });
 
   test("a trigger on a deleted agent neither answers nor can be managed", async () => {

@@ -172,6 +172,7 @@ async function verify(
     if (!secret) continue;
     result = verifyWebhookSignature({
       scheme: trigger.signatureScheme,
+      hmac: trigger.hmac,
       secret,
       rawBody: params.rawBody,
       headers: params.headers,

@@ -17,6 +17,7 @@ import {
   type CreateWebhookTriggerBody,
   type UpdateWebhookTriggerBody,
   type WebhookSignatureScheme,
+  type WebhookTriggerHmac,
   type WebhookTrigger,
   type WebhookTriggerDeliveryResponse,
   type WebhookTriggerFields,
@@ -79,6 +80,7 @@ export async function createWebhookTrigger(
   if (enabled && body.secret === undefined) {
     throw new ApiError(400, "Set a secret before enabling the trigger.");
   }
+  const hmac = requireHmacForScheme(body.signatureScheme, body.hmac ?? null);
   if (body.secret !== undefined) {
     requireValidSecret(body.signatureScheme, body.secret);
   }
@@ -108,6 +110,7 @@ export async function createWebhookTrigger(
       agentId: agent.id,
       enabled,
       signatureScheme: body.signatureScheme,
+      hmac,
       instructions: body.instructions,
       fields: body.fields,
       filters: body.filters,
@@ -191,13 +194,29 @@ export async function updateWebhookTrigger(
     );
   }
   if (body.secret !== undefined) requireValidSecret(scheme, body.secret);
+  // Switching to Standard Webhooks clears the HMAC headers; otherwise they
+  // are kept unless the request sets them.
+  const hmac = requireHmacForScheme(
+    scheme,
+    body.hmac !== undefined
+      ? body.hmac
+      : scheme === "standard_webhooks"
+        ? null
+        : existing.hmac,
+  );
   const willHaveSecret =
     body.secret !== undefined || existing.secretId !== null;
   if (body.enabled === true && !willHaveSecret) {
     throw new ApiError(400, "Set a secret before enabling the trigger.");
   }
 
-  const { secret, previousSecretValidSeconds, ...values } = body;
+  const { secret, previousSecretValidSeconds, hmac: _hmac, ...rest } = body;
+  const values = {
+    ...rest,
+    ...(body.hmac !== undefined || scheme !== existing.signatureScheme
+      ? { hmac }
+      : {}),
+  };
   let secretColumns: WebhookTriggerSecretColumns | undefined;
   const discarded: string[] = [];
   if (secret !== undefined) {
@@ -333,6 +352,26 @@ function validateConfiguration(params: {
       `Group fields must be fields of the trigger: ${unknown.join(", ")}.`,
     );
   }
+}
+
+/** HMAC headers are set exactly when the scheme is `hmac_sha256`. */
+function requireHmacForScheme(
+  scheme: WebhookSignatureScheme,
+  hmac: WebhookTriggerHmac | null,
+): WebhookTriggerHmac | null {
+  if (scheme === "hmac_sha256" && !hmac) {
+    throw new ApiError(
+      400,
+      "An HMAC-SHA256 trigger needs its signature header.",
+    );
+  }
+  if (scheme === "standard_webhooks" && hmac) {
+    throw new ApiError(
+      400,
+      "Standard Webhooks headers are fixed; leave hmac unset for this scheme.",
+    );
+  }
+  return hmac;
 }
 
 function requireValidSecret(

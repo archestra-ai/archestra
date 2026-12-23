@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   WebhookSignatureScheme,
+  WebhookTriggerHmac,
   WebhookTriggerDeliveryStatus,
   WebhookTriggerFields,
   WebhookTriggerFilters,
@@ -59,6 +60,8 @@ export const webhookTriggersTable = pgTable(
     signatureScheme: text("signature_scheme")
       .$type<WebhookSignatureScheme>()
       .notNull(),
+    /** Set exactly when the scheme is `hmac_sha256`. */
+    hmac: jsonb("hmac").$type<WebhookTriggerHmac>(),
     /** Null until a secret is set; a trigger without one answers 404. */
     secretId: uuid("secret_id").references(() => secretsTable.id, {
       onDelete: "set null",
@@ -104,6 +107,10 @@ export const webhookTriggersTable = pgTable(
     index("webhook_triggers_agent_id_idx").on(table.agentId),
     index("webhook_triggers_actor_service_account_id_idx").on(
       table.actingServiceAccountId,
+    ),
+    check(
+      "webhook_triggers_hmac_check",
+      sql`(${table.signatureScheme} = 'hmac_sha256') = (${table.hmac} is not null)`,
     ),
     check(
       "webhook_triggers_one_actor_check",

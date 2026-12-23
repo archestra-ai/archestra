@@ -12,23 +12,55 @@ import {
 } from "./webhook-trigger-limits";
 
 /**
- * How a sender signs its requests. Each scheme is a fixed contract with fixed
- * headers, so a trigger never takes header names or a signed-string format
- * from its configuration.
+ * How a sender signs its requests: the Standard Webhooks specification, or an
+ * HMAC-SHA256 whose headers the trigger names (`WebhookTriggerHmacSchema`).
  */
 export const WebhookSignatureSchemeSchema = z.enum([
   /** standardwebhooks.com: `webhook-id`, `webhook-timestamp`, `webhook-signature`. */
   "standard_webhooks",
-  /** Sentry integration platform: `Sentry-Hook-Signature`, `Request-ID`. */
-  "sentry",
-  /** Grafana webhook contact point, with its timestamp header set. */
-  "grafana",
-  /** GitHub: `X-Hub-Signature-256`, `X-GitHub-Delivery`. */
-  "github",
+  /** HMAC-SHA256 of the body, or of `<timestamp>:<body>`, in a named header. */
+  "hmac_sha256",
 ]);
 export type WebhookSignatureScheme = z.infer<
   typeof WebhookSignatureSchemeSchema
 >;
+
+const HeaderNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^[A-Za-z0-9_-]{1,100}$/,
+    "A header name is letters, digits, dashes and underscores.",
+  );
+
+/** Where an `hmac_sha256` sender puts its signature, and what it signs. */
+export const WebhookTriggerHmacSchema = z
+  .object({
+    signatureHeader: HeaderNameSchema.describe(
+      "The header holding the signature: hex or base64 of the HMAC-SHA256.",
+    ),
+    signaturePrefix: z
+      .string()
+      .regex(/^[\x21-\x7e]{1,32}$/, "A prefix is up to 32 visible characters.")
+      .nullable()
+      .default(null)
+      .describe(
+        "Text before the signature in its header, such as `sha256=`. Null: none.",
+      ),
+    timestampHeader: HeaderNameSchema.nullable()
+      .default(null)
+      .describe(
+        "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+      ),
+    deliveryIdHeader: HeaderNameSchema.nullable()
+      .default(null)
+      .describe(
+        "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+      ),
+  })
+  .strict();
+export type WebhookTriggerHmac = z.infer<typeof WebhookTriggerHmacSchema>;
 
 export const WebhookTriggerDeliveryStatusSchema = z.enum([
   /** Accepted; waiting for the task queue. */
@@ -108,6 +140,7 @@ export const SelectWebhookTriggerSchema = createSelectSchema(
   schema.webhookTriggersTable,
   {
     signatureScheme: WebhookSignatureSchemeSchema,
+    hmac: WebhookTriggerHmacSchema.nullable(),
     fields: WebhookTriggerFieldsSchema,
     filters: WebhookTriggerFiltersSchema,
   },
@@ -132,7 +165,7 @@ const SecretInputSchema = z
   .min(1)
   .max(512)
   .describe(
-    "The signing secret the sender uses. Write-only: responses only say whether one is set. Sentry: the integration's client secret (64 hex characters). Standard Webhooks: whsec_ followed by base64. Grafana and GitHub: at least 16 characters.",
+    "The signing secret the sender uses. Write-only: responses only say whether one is set. Standard Webhooks: whsec_ followed by base64. HMAC-SHA256: at least 16 characters.",
   );
 
 const WebhookTriggerConfigInputSchema = z.object({
@@ -153,7 +186,7 @@ const WebhookTriggerConfigInputSchema = z.object({
     .max(WEBHOOK_TRIGGER_MAX_DEDUP_WINDOW_SECONDS)
     .nullable()
     .describe(
-      "For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
+      "For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
     ),
   groupFields: z
     .array(FieldNameSchema)
@@ -176,6 +209,9 @@ export const CreateWebhookTriggerBodySchema =
   WebhookTriggerConfigInputSchema.extend({
     agentId: z.string().uuid(),
     signatureScheme: WebhookSignatureSchemeSchema,
+    hmac: WebhookTriggerHmacSchema.nullable()
+      .optional()
+      .describe("Required with `hmac_sha256`, and not allowed otherwise."),
     secret: SecretInputSchema.optional(),
     enabled: z
       .boolean()
@@ -209,6 +245,11 @@ export const UpdateWebhookTriggerBodySchema =
     signatureScheme: WebhookSignatureSchemeSchema.optional().describe(
       "Changing the scheme needs a new secret in the same request.",
     ),
+    hmac: WebhookTriggerHmacSchema.nullable()
+      .optional()
+      .describe(
+        "The HMAC-SHA256 headers. Required when the scheme becomes `hmac_sha256`; cleared when it becomes `standard_webhooks`.",
+      ),
     secret: SecretInputSchema.optional().describe(
       "A new signing secret. The old one is discarded, or kept verifying for previousSecretValidSeconds.",
     ),

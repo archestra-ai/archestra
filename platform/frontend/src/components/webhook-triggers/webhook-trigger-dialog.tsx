@@ -43,6 +43,10 @@ type FormState = {
   name: string;
   signatureScheme: WebhookSignatureScheme;
   secret: string;
+  signatureHeader: string;
+  signaturePrefix: string;
+  timestampHeader: string;
+  deliveryIdHeader: string;
   instructions: string;
   fields: string;
   filters: string;
@@ -57,6 +61,10 @@ function initialState(trigger: WebhookTrigger | null): FormState {
     name: trigger?.name ?? "",
     signatureScheme: trigger?.signatureScheme ?? "standard_webhooks",
     secret: "",
+    signatureHeader: trigger?.hmac?.signatureHeader ?? "",
+    signaturePrefix: trigger?.hmac?.signaturePrefix ?? "",
+    timestampHeader: trigger?.hmac?.timestampHeader ?? "",
+    deliveryIdHeader: trigger?.hmac?.deliveryIdHeader ?? "",
     instructions: trigger?.instructions ?? "",
     fields: trigger ? fieldsToText(trigger.fields) : "",
     filters: trigger ? filtersToText(trigger.filters) : "",
@@ -92,12 +100,14 @@ export function WebhookTriggerDialog({
   const scheme = SIGNATURE_SCHEMES.find(
     (option) => option.value === form.signatureScheme,
   );
+  const isHmac = form.signatureScheme === "hmac_sha256";
   const patch = (next: Partial<FormState>) =>
     setForm((current) => ({ ...current, ...next }));
 
   const isValid =
     form.name.trim().length > 0 &&
     form.instructions.trim().length > 0 &&
+    (!isHmac || form.signatureHeader.trim().length > 0) &&
     (!schemeChanged || form.secret.trim().length > 0);
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -127,6 +137,15 @@ export function WebhookTriggerDialog({
       groupFields: parseNames(form.groupFields),
       cooldownSeconds: cooldown.value,
       dedupWindowSeconds: dedup.value,
+      hmac: isHmac
+        ? {
+            signatureHeader: form.signatureHeader.trim().toLowerCase(),
+            signaturePrefix: form.signaturePrefix.trim() || null,
+            timestampHeader: form.timestampHeader.trim().toLowerCase() || null,
+            deliveryIdHeader:
+              form.deliveryIdHeader.trim().toLowerCase() || null,
+          }
+        : null,
     };
     submitting.current = true;
     setError(null);
@@ -230,6 +249,23 @@ export function WebhookTriggerDialog({
         </Select>
       </div>
 
+      {isHmac && (
+        <div className="space-y-2">
+          <Label htmlFor="webhook-trigger-signature-header">
+            Signature header
+          </Label>
+          <Input
+            id="webhook-trigger-signature-header"
+            autoComplete="off"
+            className="font-mono text-xs"
+            value={form.signatureHeader}
+            onChange={(e) => patch({ signatureHeader: e.target.value })}
+            placeholder="x-signature"
+            maxLength={100}
+          />
+        </div>
+      )}
+
       <div className="space-y-2">
         <Label htmlFor="webhook-trigger-secret">Signing secret</Label>
         <p
@@ -321,6 +357,62 @@ export function WebhookTriggerDialog({
       </div>
 
       <AdvancedSection>
+        {isHmac && (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="webhook-trigger-signature-prefix">
+                  Signature prefix
+                </Label>
+                <Input
+                  id="webhook-trigger-signature-prefix"
+                  autoComplete="off"
+                  className="font-mono text-xs"
+                  value={form.signaturePrefix}
+                  onChange={(e) => patch({ signaturePrefix: e.target.value })}
+                  placeholder="None"
+                  maxLength={32}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="webhook-trigger-delivery-id-header">
+                  Delivery ID header
+                </Label>
+                <Input
+                  id="webhook-trigger-delivery-id-header"
+                  autoComplete="off"
+                  className="font-mono text-xs"
+                  value={form.deliveryIdHeader}
+                  onChange={(e) => patch({ deliveryIdHeader: e.target.value })}
+                  placeholder="None"
+                  maxLength={100}
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="webhook-trigger-timestamp-header">
+                Timestamp header
+              </Label>
+              <p
+                id="webhook-trigger-timestamp-header-description"
+                className="text-xs text-muted-foreground"
+              >
+                Set it if the sender signs <code>timestamp:body</code>. Old
+                requests are then refused.
+              </p>
+              <Input
+                id="webhook-trigger-timestamp-header"
+                aria-describedby="webhook-trigger-timestamp-header-description"
+                autoComplete="off"
+                className="font-mono text-xs"
+                value={form.timestampHeader}
+                onChange={(e) => patch({ timestampHeader: e.target.value })}
+                placeholder="None"
+                maxLength={100}
+              />
+            </div>
+          </>
+        )}
         <div className="space-y-2">
           <Label htmlFor="webhook-trigger-filters">Filters</Label>
           <p

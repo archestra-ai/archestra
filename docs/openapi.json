@@ -658322,10 +658322,47 @@
                         "type": "string",
                         "enum": [
                           "standard_webhooks",
-                          "sentry",
-                          "grafana",
-                          "github"
+                          "hmac_sha256"
                         ]
+                      },
+                      "hmac": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "signatureHeader": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                            "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                          },
+                          "signaturePrefix": {
+                            "default": null,
+                            "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                            "nullable": true,
+                            "type": "string",
+                            "pattern": "^[\\x21-\\x7e]{1,32}$"
+                          },
+                          "timestampHeader": {
+                            "default": null,
+                            "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                            "nullable": true,
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                          },
+                          "deliveryIdHeader": {
+                            "default": null,
+                            "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                            "nullable": true,
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                          }
+                        },
+                        "required": [
+                          "signatureHeader",
+                          "signaturePrefix",
+                          "timestampHeader",
+                          "deliveryIdHeader"
+                        ],
+                        "additionalProperties": false
                       },
                       "previousSecretExpiresAt": {
                         "nullable": true,
@@ -658413,6 +658450,7 @@
                       "enabled",
                       "actorUserId",
                       "signatureScheme",
+                      "hmac",
                       "previousSecretExpiresAt",
                       "instructions",
                       "fields",
@@ -658678,7 +658716,7 @@
         "tags": [
           "Webhook Triggers"
         ],
-        "description": "Create a webhook trigger: a URL a sender (Sentry, Grafana, GitHub, or any Standard Webhooks sender) posts signed events to, each starting a run of the agent. The secret is write-only.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Create a webhook trigger: a URL another app posts signed events to, each starting a run of the agent. The secret is write-only.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -658723,7 +658761,7 @@
                   },
                   "dedupWindowSeconds": {
                     "nullable": true,
-                    "description": "For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
+                    "description": "For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 604800
@@ -658754,16 +658792,51 @@
                     "type": "string",
                     "enum": [
                       "standard_webhooks",
-                      "sentry",
-                      "grafana",
-                      "github"
+                      "hmac_sha256"
                     ]
+                  },
+                  "hmac": {
+                    "description": "Required with `hmac_sha256`, and not allowed otherwise.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "signatureHeader": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                        "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                      },
+                      "signaturePrefix": {
+                        "default": null,
+                        "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                        "nullable": true,
+                        "type": "string",
+                        "pattern": "^[\\x21-\\x7e]{1,32}$"
+                      },
+                      "timestampHeader": {
+                        "default": null,
+                        "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                        "nullable": true,
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                      },
+                      "deliveryIdHeader": {
+                        "default": null,
+                        "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                        "nullable": true,
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                      }
+                    },
+                    "required": [
+                      "signatureHeader"
+                    ],
+                    "additionalProperties": false
                   },
                   "secret": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 512,
-                    "description": "The signing secret the sender uses. Write-only: responses only say whether one is set. Sentry: the integration's client secret (64 hex characters). Standard Webhooks: whsec_ followed by base64. Grafana and GitHub: at least 16 characters."
+                    "description": "The signing secret the sender uses. Write-only: responses only say whether one is set. Standard Webhooks: whsec_ followed by base64. HMAC-SHA256: at least 16 characters."
                   },
                   "enabled": {
                     "description": "Defaults to true when a secret is given. A trigger without a secret cannot be enabled.",
@@ -658820,10 +658893,47 @@
                       "type": "string",
                       "enum": [
                         "standard_webhooks",
-                        "sentry",
-                        "grafana",
-                        "github"
+                        "hmac_sha256"
                       ]
+                    },
+                    "hmac": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "signatureHeader": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                          "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                        },
+                        "signaturePrefix": {
+                          "default": null,
+                          "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[\\x21-\\x7e]{1,32}$"
+                        },
+                        "timestampHeader": {
+                          "default": null,
+                          "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        },
+                        "deliveryIdHeader": {
+                          "default": null,
+                          "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "required": [
+                        "signatureHeader",
+                        "signaturePrefix",
+                        "timestampHeader",
+                        "deliveryIdHeader"
+                      ],
+                      "additionalProperties": false
                     },
                     "previousSecretExpiresAt": {
                       "nullable": true,
@@ -658911,6 +659021,7 @@
                     "enabled",
                     "actorUserId",
                     "signatureScheme",
+                    "hmac",
                     "previousSecretExpiresAt",
                     "instructions",
                     "fields",
@@ -659224,10 +659335,47 @@
                       "type": "string",
                       "enum": [
                         "standard_webhooks",
-                        "sentry",
-                        "grafana",
-                        "github"
+                        "hmac_sha256"
                       ]
+                    },
+                    "hmac": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "signatureHeader": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                          "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                        },
+                        "signaturePrefix": {
+                          "default": null,
+                          "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[\\x21-\\x7e]{1,32}$"
+                        },
+                        "timestampHeader": {
+                          "default": null,
+                          "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        },
+                        "deliveryIdHeader": {
+                          "default": null,
+                          "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "required": [
+                        "signatureHeader",
+                        "signaturePrefix",
+                        "timestampHeader",
+                        "deliveryIdHeader"
+                      ],
+                      "additionalProperties": false
                     },
                     "previousSecretExpiresAt": {
                       "nullable": true,
@@ -659315,6 +659463,7 @@
                     "enabled",
                     "actorUserId",
                     "signatureScheme",
+                    "hmac",
                     "previousSecretExpiresAt",
                     "instructions",
                     "fields",
@@ -659622,7 +659771,7 @@
                   },
                   "dedupWindowSeconds": {
                     "nullable": true,
-                    "description": "For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
+                    "description": "For senders without a delivery id: a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 604800
@@ -659656,10 +659805,45 @@
                     "type": "string",
                     "enum": [
                       "standard_webhooks",
-                      "sentry",
-                      "grafana",
-                      "github"
+                      "hmac_sha256"
                     ]
+                  },
+                  "hmac": {
+                    "description": "The HMAC-SHA256 headers. Required when the scheme becomes `hmac_sha256`; cleared when it becomes `standard_webhooks`.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "signatureHeader": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                        "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                      },
+                      "signaturePrefix": {
+                        "default": null,
+                        "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                        "nullable": true,
+                        "type": "string",
+                        "pattern": "^[\\x21-\\x7e]{1,32}$"
+                      },
+                      "timestampHeader": {
+                        "default": null,
+                        "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                        "nullable": true,
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                      },
+                      "deliveryIdHeader": {
+                        "default": null,
+                        "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                        "nullable": true,
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                      }
+                    },
+                    "required": [
+                      "signatureHeader"
+                    ],
+                    "additionalProperties": false
                   },
                   "secret": {
                     "description": "A new signing secret. The old one is discarded, or kept verifying for previousSecretValidSeconds.",
@@ -659724,10 +659908,47 @@
                       "type": "string",
                       "enum": [
                         "standard_webhooks",
-                        "sentry",
-                        "grafana",
-                        "github"
+                        "hmac_sha256"
                       ]
+                    },
+                    "hmac": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "signatureHeader": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                          "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                        },
+                        "signaturePrefix": {
+                          "default": null,
+                          "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[\\x21-\\x7e]{1,32}$"
+                        },
+                        "timestampHeader": {
+                          "default": null,
+                          "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        },
+                        "deliveryIdHeader": {
+                          "default": null,
+                          "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "required": [
+                        "signatureHeader",
+                        "signaturePrefix",
+                        "timestampHeader",
+                        "deliveryIdHeader"
+                      ],
+                      "additionalProperties": false
                     },
                     "previousSecretExpiresAt": {
                       "nullable": true,
@@ -659815,6 +660036,7 @@
                     "enabled",
                     "actorUserId",
                     "signatureScheme",
+                    "hmac",
                     "previousSecretExpiresAt",
                     "instructions",
                     "fields",
@@ -660405,10 +660627,47 @@
                       "type": "string",
                       "enum": [
                         "standard_webhooks",
-                        "sentry",
-                        "grafana",
-                        "github"
+                        "hmac_sha256"
                       ]
+                    },
+                    "hmac": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "signatureHeader": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                          "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                        },
+                        "signaturePrefix": {
+                          "default": null,
+                          "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[\\x21-\\x7e]{1,32}$"
+                        },
+                        "timestampHeader": {
+                          "default": null,
+                          "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        },
+                        "deliveryIdHeader": {
+                          "default": null,
+                          "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "required": [
+                        "signatureHeader",
+                        "signaturePrefix",
+                        "timestampHeader",
+                        "deliveryIdHeader"
+                      ],
+                      "additionalProperties": false
                     },
                     "previousSecretExpiresAt": {
                       "nullable": true,
@@ -660496,6 +660755,7 @@
                     "enabled",
                     "actorUserId",
                     "signatureScheme",
+                    "hmac",
                     "previousSecretExpiresAt",
                     "instructions",
                     "fields",
@@ -660809,10 +661069,47 @@
                       "type": "string",
                       "enum": [
                         "standard_webhooks",
-                        "sentry",
-                        "grafana",
-                        "github"
+                        "hmac_sha256"
                       ]
+                    },
+                    "hmac": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "signatureHeader": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                          "description": "The header holding the signature: hex or base64 of the HMAC-SHA256."
+                        },
+                        "signaturePrefix": {
+                          "default": null,
+                          "description": "Text before the signature in its header, such as `sha256=`. Null: none.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[\\x21-\\x7e]{1,32}$"
+                        },
+                        "timestampHeader": {
+                          "default": null,
+                          "description": "A header holding a Unix timestamp the sender signs with the body, as `<timestamp>:<body>`. A timestamp more than five minutes off is refused. Null: the body alone is signed.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        },
+                        "deliveryIdHeader": {
+                          "default": null,
+                          "description": "A header holding the sender's id for a delivery, so a retry is recognized. Null: retries are recognized by identical signed bytes only.",
+                          "nullable": true,
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "required": [
+                        "signatureHeader",
+                        "signaturePrefix",
+                        "timestampHeader",
+                        "deliveryIdHeader"
+                      ],
+                      "additionalProperties": false
                     },
                     "previousSecretExpiresAt": {
                       "nullable": true,
@@ -660900,6 +661197,7 @@
                     "enabled",
                     "actorUserId",
                     "signatureScheme",
+                    "hmac",
                     "previousSecretExpiresAt",
                     "instructions",
                     "fields",

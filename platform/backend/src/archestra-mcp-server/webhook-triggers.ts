@@ -64,7 +64,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME,
     title: "List Webhook Triggers",
     description:
-      "List an agent's webhook triggers: signed URLs that start a run of the agent when a sender (Sentry, Grafana, GitHub, or any Standard Webhooks sender) posts an event. Needs read access to the agent.",
+      "List an agent's webhook triggers: signed URLs that start a run of the agent when another app posts an event. Needs read access to the agent.",
     schema: z.object({ agentId: z.string().uuid() }).strict(),
     outputSchema: z.object({ webhookTriggers: z.array(TriggerOutputSchema) }),
     async handler({ args, context }) {
@@ -77,7 +77,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME,
     title: "Get Webhook Trigger",
     description:
-      "Get a webhook trigger: its URL, signature scheme, instructions, payload fields and filters, cooldown, and whether a secret is set. Needs read access to its agent.",
+      "Get a webhook trigger: its URL, signature scheme and headers, instructions, payload fields and filters, cooldown, and whether a secret is set. Needs read access to its agent.",
     schema: z.object({ id: TriggerIdSchema }).strict(),
     outputSchema: TriggerOutputSchema,
     async handler({ args, context }) {

@@ -15,18 +15,22 @@ Webhook triggers are an Enterprise feature.
 
 ## Signature Formats
 
-Pick the format the sending app uses. Its webhook settings or docs name the header it signs with.
+Pick the format the sending app uses. Its webhook settings or docs say how it signs.
 
-| Signature format | What is signed | Retries recognized by |
-| --- | --- | --- |
-| [Standard Webhooks](https://www.standardwebhooks.com) | `webhook-signature` over the id, timestamp, and body | `webhook-id` |
-| HMAC-SHA256 in `X-Hub-Signature-256` | The body | `X-GitHub-Delivery`, or the same body |
-| HMAC-SHA256 in `Sentry-Hook-Signature` | The body | `Request-ID`, or the same body |
-| HMAC-SHA256 of timestamp and body in `X-Grafana-Alerting-Signature` | The timestamp from `X-Grafana-Alerting-Timestamp`, and the body | Field values, within the repeat window |
+- **Standard Webhooks:** the [open specification](https://www.standardwebhooks.com) many apps follow. There is nothing else to set.
+- **HMAC-SHA256:** for every other app. Name the **Signature header** the app sends. The signature can be hex or base64.
 
-A signed timestamp older or newer than five minutes is refused. A request carrying exactly what an earlier delivery signed is a repeat, whatever delivery id it carries, so a copied request cannot start a second run while that delivery is kept.
+HMAC-SHA256 has three optional settings under **Advanced**:
 
-With the timestamp-and-body format, the sender must send `X-Grafana-Alerting-Timestamp`. Without a signed timestamp, every delivery is refused.
+| Setting | Set it when |
+| --- | --- |
+| Signature prefix | The header has text before the signature, such as `sha256=` |
+| Timestamp header | The app signs `timestamp:body`, with a Unix timestamp in this header |
+| Delivery ID header | The app sends an id that stays the same when it retries |
+
+For example, an app that sends `X-Hub-Signature-256: sha256=<hex>` needs the signature header `X-Hub-Signature-256` and the prefix `sha256=`.
+
+Turn on signed timestamps when the app offers them. A signed timestamp more than five minutes off is refused, so an old request can't be sent again. Either way, a request carrying exactly what an earlier delivery signed is a repeat, whatever delivery id it carries, and starts nothing while that delivery is kept.
 
 ## Add a Trigger
 
@@ -47,7 +51,7 @@ These are under **Advanced**.
 
 - **Filters:** only events where every line matches start a run. `/action = created, unresolved` lets through only events whose `action` is one of those two. Other events get a `200` and are dropped.
 - **Cooldown:** after a run starts, events of the same group are recorded but start nothing for this many seconds. **Cooldown per field** names the fields that make a group, such as an agent id, so one noisy source doesn't silence the others.
-- **Ignore repeats within:** for formats without a delivery id, an event whose field values match a recent one is ignored.
+- **Ignore repeats within:** for apps that send no delivery id, an event whose field values match a recent one is ignored.
 
 A retry of an event already accepted is answered `200` and starts nothing.
 

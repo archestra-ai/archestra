@@ -923,7 +923,7 @@ describe("a battery with targets", () => {
       name: "acme_prod__list",
       rawName: "list",
     });
-    config.codeRuntime.enabled = true;
+    config.daggerRuntime.enabled = true;
     const { entry } = await uploadTargetedAcme({
       organizationId,
       userId,

@@ -102,6 +102,7 @@ const githubBattery = (installs: Install[] = []): Battery => ({
   credentials: ["APPA_PROVIDER_GITHUB_TOKEN"],
   optionalCredentials: [],
   principalCredentials: [],
+  principalFallbacks: {},
   credentialNotes: [],
   setup: null,
   installs,
@@ -128,6 +129,7 @@ const declaredGithub = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     ],
     helpers: ["github_read_repo"],
     principalCredentials: [],
+    principalFallbacks: {},
     credentialNotes: [],
     ...fields,
   });
@@ -792,7 +794,7 @@ test("the credentials section names each key, says whose it is and whether it is
     name: "Credentials",
   });
   expect(section).toHaveTextContent(
-    /GitHub sign-in ?Required ?Each person's own\./,
+    /GitHub sign-in ?Required ?Nothing to set here\..*stop until they do\./,
   );
   expect(section).toHaveTextContent(/Organization key ?Optional/);
   expect(
@@ -800,6 +802,30 @@ test("the credentials section names each key, says whose it is and whether it is
   ).toHaveAccessibleDescription(/Lists the organization's members\..*everyone/);
   // Nobody is asked to bind a key that each person supplies.
   expect(within(section).getAllByRole("combobox")).toHaveLength(1);
+});
+
+test("where either key serves, the section says so and whose each one is", async () => {
+  const shared = "APPA_PROVIDER_GITHUB_TOKEN";
+  const own = "APPA_PROVIDER_GITHUB_OWN_TOKEN";
+  batteries = [
+    {
+      ...githubBattery(),
+      optionalCredentials: [shared],
+      principalCredentials: [own],
+      principalFallbacks: { [own]: shared },
+    },
+  ];
+  declarations = emptyDeclarations({ batteries: [] });
+  show();
+  const section = within(await entry("github")).getByRole("region", {
+    name: "Credentials",
+  });
+  expect(section).toHaveTextContent("One of these is enough.");
+  expect(section).toHaveTextContent(
+    new RegExp(`${own} ?Each person's own ?Nothing to set here`),
+  );
+  expect(section).toHaveTextContent(new RegExp(`${shared} ?One for everyone`));
+  expect(section).not.toHaveTextContent(/Required|Optional/);
 });
 
 test("a battery that needs only each person's own key still says so", async () => {
@@ -841,6 +867,7 @@ const jevBattery = (installs: Install[] = []): Battery => ({
   credentials: ["APPA_PROVIDER_JEV_API_KEY"],
   optionalCredentials: [],
   principalCredentials: [],
+  principalFallbacks: {},
   credentialNotes: [],
   setup: null,
   installs,
@@ -867,6 +894,7 @@ const declaredJev = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     ],
     helpers: ["jev-annotator.py"],
     principalCredentials: [],
+    principalFallbacks: {},
     credentialNotes: [],
     ...fields,
   });

@@ -42,6 +42,7 @@ function battery(
     credentials: [],
     helpers: [],
     principalCredentials: [],
+    principalFallbacks: {},
     credentialNotes: [],
     served: {
       status: overrides.status ?? "active",

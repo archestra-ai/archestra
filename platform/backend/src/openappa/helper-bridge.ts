@@ -18,13 +18,12 @@ import { resolveCredentialValue } from "@/services/credentials";
 import { skillRootPath } from "@/skills-sandbox/runtime-image";
 import { shellQuote } from "@/utils/shell-quote";
 import { archestraAudience } from "./archestra-audience";
-import { deployedFromRow, WORKSPACE_BATTERY } from "./battery-target";
+import { deployedFromRow } from "./battery-target";
 import { boundGithubApiUrl } from "./bound-github-api-url";
 import { servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
 import { bundledGithubContextNoop } from "./github-context-noop";
-import { consultWorkspace } from "./google-workspace";
 import { HelperSlots } from "./helper-slots";
 import { personalCredential, type RefreshGrant } from "./personal-credential";
 
@@ -166,23 +165,6 @@ class OpenAppaHelperBridge {
   ): Promise<HelperConsultOutcome> {
     const install = await this.helperSource(params.installId);
     if (!install) return { kind: "not_found" };
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    // Neither the Directory key nor the session principal belongs in a sandbox.
-    if (
-      install.batteryName === WORKSPACE_BATTERY &&
-      install.packageHash === null
-    ) {
-      if (install.target !== "multi-user") return { kind: "not_found" };
-      probe.cohort =
-        params.externalName === WORKSPACE_BATTERY ? "audience" : "other";
-      return consultWorkspace({
-        ...params,
-        organizationId: install.organizationId,
-      });
-    }
-    // SPDX-SnippetEnd
     const battery = await openappaDeclarations.resolveInstalled({
       organizationId: install.organizationId,
       name: install.batteryName,
@@ -387,8 +369,8 @@ class OpenAppaHelperBridge {
   /**
    * Who a helper acts for and their own key, when its binding asks for either.
    * A person the host does not know, or who has not connected the battery's
-   * server, is told so by the runtime: the helper does not run, and no shared
-   * key stands in for theirs.
+   * server, is told so by the runtime and the helper does not run, unless the
+   * binding names a shared key that serves such people and one is bound.
    */
   private async resolvePerson(input: {
     params: HelperRequest;
@@ -396,6 +378,7 @@ class OpenAppaHelperBridge {
       id: string;
       organizationId: string;
       batteryName: string;
+      credentialBindings: Record<string, string>;
       catalogId?: string | null;
     };
     external: BatteryExternal;
@@ -433,10 +416,18 @@ class OpenAppaHelperBridge {
       this.personalCatalog(install),
     ]);
     if (member?.email !== principal) return refuse("unknown");
+    const fallback = external.principalTokenFallback;
+    const byShared =
+      fallback && install.credentialBindings[fallback]
+        ? { principal, secretEnv: [] }
+        : null;
     if (!catalogId)
-      return failed(
-        "credential",
-        "the battery is not attached to exactly one MCP server, so no connection is each person's own",
+      return (
+        byShared ??
+        failed(
+          "credential",
+          "the battery is not attached to exactly one MCP server, so no connection is each person's own",
+        )
       );
     let value: string | null;
     try {
@@ -456,9 +447,9 @@ class OpenAppaHelperBridge {
         `the person's own ${variable} could not be read`,
       );
     }
-    return value === null
-      ? refuse({ credential_missing: variable })
-      : { principal, secretEnv: [{ name: variable, value }] };
+    if (value !== null)
+      return { principal, secretEnv: [{ name: variable, value }] };
+    return byShared ?? refuse({ credential_missing: variable });
   }
 
   /**

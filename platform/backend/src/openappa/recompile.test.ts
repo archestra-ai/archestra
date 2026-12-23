@@ -38,6 +38,7 @@ const native = vi.hoisted(() => {
         policy: "[policy]\nversion = 2\n",
         helpers: [],
         credentials: [],
+        credentialNotes: [],
         externals: [],
         files: [],
       },

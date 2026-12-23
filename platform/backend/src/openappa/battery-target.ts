@@ -2,17 +2,6 @@ import type { BatteryExternal, BatteryPackage } from "@archestra/openappa-rs";
 import type { BatteryTargetName } from "@/types/openappa-batteries";
 import { type ToolEntry, toolEntries, toolHeaderLines } from "./policy-text";
 
-// The native package loader reserves this name for the bundled battery.
-export const WORKSPACE_BATTERY = "google-workspace";
-/** What the host answers about a Drive call with the member's own grant. */
-export const DRIVE_CHECKS = [
-  "google-workspace.drive-account",
-  "google-workspace.drive-search",
-  "google-workspace.file-readers",
-  "google-workspace.drive-readers",
-] as const;
-export const WORKSPACE_DIRECTORY = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
-
 /** A battery as this deployment composes it: its base, and the target before it. */
 export type DeployedBattery = {
   /** Null when the battery deploys as its base alone. */
@@ -23,6 +12,8 @@ export type DeployedBattery = {
   optionalCredentials: string[];
   /** The variables its helpers read with the value of the person a session acts for. */
   principalCredentials: string[];
+  /** The shared variable that serves a person without their own, by their variable. */
+  principalFallbacks: Record<string, string>;
   externals: BatteryExternal[];
   annotators: string[];
   routedAnnotators: string[];
@@ -43,9 +34,7 @@ export function deployBattery(params: {
   const multiUser = battery.multiUser;
   const deploysMultiUser =
     multiUser !== undefined &&
-    (sandboxEnabled ||
-      multiUser.externals.length === 0 ||
-      battery.name === WORKSPACE_BATTERY) &&
+    (sandboxEnabled || multiUser.externals.length === 0) &&
     multiUser.policy !== battery.base &&
     requiredCredentials(battery).every(isBound);
   return deployedFromRow(battery, deploysMultiUser ? "multi-user" : null);
@@ -179,6 +168,7 @@ export function deployedFromRow(
       credentials: battery.credentials,
       optionalCredentials: [],
       principalCredentials: [],
+      principalFallbacks: {},
       externals: battery.externals,
       annotators: battery.annotators,
       routedAnnotators: battery.routedAnnotators,
@@ -190,6 +180,7 @@ export function deployedFromRow(
     credentials: multiUser.credentials,
     optionalCredentials: multiUser.optionalCredentials,
     principalCredentials: multiUser.principalCredentials,
+    principalFallbacks: multiUser.principalFallbacks,
     externals: multiUser.externals,
     annotators: multiUser.annotators,
     routedAnnotators: multiUser.routedAnnotators,

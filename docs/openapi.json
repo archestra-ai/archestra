@@ -511608,6 +511608,12 @@
                           "type": "string"
                         }
                       },
+                      "principalFallbacks": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
                       "credentialNotes": {
                         "type": "array",
                         "items": {
@@ -511745,6 +511751,7 @@
                       "credentials",
                       "optionalCredentials",
                       "principalCredentials",
+                      "principalFallbacks",
                       "credentialNotes",
                       "setup",
                       "installs"
@@ -512135,6 +512142,12 @@
                               "type": "string"
                             }
                           },
+                          "principalFallbacks": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
                           "credentialNotes": {
                             "type": "array",
                             "items": {
@@ -512204,6 +512217,7 @@
                           "servers",
                           "credentials",
                           "principalCredentials",
+                          "principalFallbacks",
                           "credentialNotes",
                           "helpers",
                           "served"
@@ -514310,6 +514324,12 @@
                         "type": "string"
                       }
                     },
+                    "principalFallbacks": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "credentialNotes": {
                       "type": "array",
                       "items": {
@@ -514353,6 +514373,7 @@
                     "servers",
                     "credentials",
                     "principalCredentials",
+                    "principalFallbacks",
                     "credentialNotes",
                     "helpers"
                   ],
@@ -515123,6 +515144,12 @@
                         "type": "string"
                       }
                     },
+                    "principalFallbacks": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "credentialNotes": {
                       "type": "array",
                       "items": {
@@ -515166,6 +515193,7 @@
                     "servers",
                     "credentials",
                     "principalCredentials",
+                    "principalFallbacks",
                     "credentialNotes",
                     "helpers"
                   ],
@@ -516746,6 +516774,12 @@
                               "type": "string"
                             }
                           },
+                          "principalFallbacks": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
                           "credentialNotes": {
                             "type": "array",
                             "items": {
@@ -516815,6 +516849,7 @@
                           "servers",
                           "credentials",
                           "principalCredentials",
+                          "principalFallbacks",
                           "credentialNotes",
                           "helpers",
                           "served"

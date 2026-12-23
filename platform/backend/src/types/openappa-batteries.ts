@@ -314,6 +314,8 @@ export const BatterySummarySchema = z.object({
   optionalCredentials: z.array(z.string()),
   /** The variables it reads from each person's own connection, which nobody binds. */
   principalCredentials: z.array(z.string()),
+  /** The shared variable that serves a person without a connection, by the variable of their own. */
+  principalFallbacks: z.record(z.string(), z.string()),
   credentialNotes: z.array(BatteryCredentialNoteSchema),
   setup: z.string().nullable(),
   installs: z.array(BatteryInstallSchema),
@@ -353,6 +355,8 @@ export const PolicyBatteryViewSchema = z.object({
   credentials: z.array(BatteryCredentialViewSchema),
   /** The variables it reads from each person's own connection, which nobody binds. */
   principalCredentials: z.array(z.string()),
+  /** The shared variable that serves a person without a connection, by the variable of their own. */
+  principalFallbacks: z.record(z.string(), z.string()),
   credentialNotes: z.array(BatteryCredentialNoteSchema),
   helpers: z.array(z.string()),
 });

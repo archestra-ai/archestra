@@ -130943,6 +130943,9 @@ export type GetOpenappaBatteriesResponses = {
         credentials: Array<string>;
         optionalCredentials: Array<string>;
         principalCredentials: Array<string>;
+        principalFallbacks: {
+            [key: string]: string;
+        };
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -131071,6 +131074,9 @@ export type GetOpenappaPolicyDeclarationsResponses = {
                 readers: Array<string>;
             }>;
             principalCredentials: Array<string>;
+            principalFallbacks: {
+                [key: string]: string;
+            };
             credentialNotes: Array<{
                 variable: string;
                 label: string;
@@ -131639,6 +131645,9 @@ export type CreateOpenappaBatteryInstallResponses = {
             readers: Array<string>;
         }>;
         principalCredentials: Array<string>;
+        principalFallbacks: {
+            [key: string]: string;
+        };
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -131943,6 +131952,9 @@ export type UpdateOpenappaBatteryInstallResponses = {
             readers: Array<string>;
         }>;
         principalCredentials: Array<string>;
+        principalFallbacks: {
+            [key: string]: string;
+        };
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -132331,6 +132343,9 @@ export type SetOpenappaCredentialBindingResponses = {
                 readers: Array<string>;
             }>;
             principalCredentials: Array<string>;
+            principalFallbacks: {
+                [key: string]: string;
+            };
             credentialNotes: Array<{
                 variable: string;
                 label: string;

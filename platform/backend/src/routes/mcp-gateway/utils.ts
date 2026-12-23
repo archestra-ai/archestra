@@ -124,7 +124,7 @@ import {
   startActiveMcpSpan,
 } from "@/observability/tracing";
 import { isOpenappaFailure } from "@/openappa/failure";
-import { isBatteryDriveTool } from "@/openappa/google-workspace";
+import { checkedWithPersonalKey } from "@/openappa/personal-connection";
 import { openappaEnabled, openappaYellEnabled } from "@/openappa/service";
 import { sanitizeGeminiToolSchema } from "@/routes/proxy/adapters/gemini-schema";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
@@ -1739,11 +1739,19 @@ export async function createAgentServer(params: {
         organizationId: tokenAuth?.organizationId,
       }),
       toolName: name,
-      mayDetach: async () =>
-        !(await isBatteryDriveTool(
-          tokenAuth?.organizationId,
-          resolveRunToolTarget({ toolName: name, args }).toolName,
-        )),
+      // A server that acts for one person can ask them a question during the
+      // call, and Guardrails reads the result with the call, not in a later
+      // notice. Such a call answers its caller however long it takes.
+      mayDetach: async () => {
+        const organizationId = tokenAuth?.organizationId;
+        const target = resolveRunToolTarget({ toolName: name, args }).toolName;
+        const catalogId =
+          organizationId && (await ToolModel.findByName(target))?.catalogId;
+        return (
+          !catalogId ||
+          !(await checkedWithPersonalKey({ organizationId, catalogId }))
+        );
+      },
       // All results must include `resultType`.
       // Clients using protocol 2026-07-28 reject results without this property.
       // `InputRequiredResult` includes its own `resultType`.

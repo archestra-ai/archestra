@@ -424,7 +424,7 @@ describe("battery helper bridge", () => {
       stderr: "",
     };
 
-    const uploadAcme = async () => {
+    const uploadAcme = async (sharedServesAll: boolean) => {
       const annotators = ["acme.own", "acme.address", "acme.everyone"];
       const declared = annotators
         .map(
@@ -447,7 +447,7 @@ describe("battery helper bridge", () => {
           { path: "look.py", text: "print('{}')\n" },
           {
             path: "multi-user.toml",
-            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n`,
+            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n`,
           },
         ],
       });
@@ -482,13 +482,14 @@ describe("battery helper bridge", () => {
       credentialBindings: Record<string, string> = {
         [URL_VARIABLE]: "acme-url",
       },
+      sharedServesAll = false,
     ) => {
       await shareKey("acme-url", "https://acme.example");
       return attach({
         organizationId,
         batteryName: "acme",
         catalogId,
-        packageHash: await uploadAcme(),
+        packageHash: await uploadAcme(sharedServesAll),
         credentialBindings,
       });
     };
@@ -614,6 +615,82 @@ describe("battery helper bridge", () => {
           { name: SHARED, value: "shared-key" },
         ]),
       );
+    });
+
+    test("runs on the shared key for a person without their own, where the battery says it may", async ({
+      makeInternalMcpCatalog,
+      makeSecret,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
+      const email = (await UserModel.getById(userId))?.email;
+      const run = stubSandbox(answered);
+      const ask = async (principal?: string) =>
+        (
+          await consult({
+            installId: install.id,
+            externalName: "acme.own",
+            authorization: bridgeBearer(),
+            principal,
+          })
+        ).json();
+      const keysOf = (call: number) =>
+        run.mock.calls[call]?.[0]?.secretEnv?.map(({ name }) => name);
+
+      expect(await ask(email)).toEqual({ version: 1, answer: {} });
+      expect(keysOf(0)).toContain(SHARED);
+      expect(keysOf(0)).not.toContain(OWN);
+      expect(run.mock.calls[0]?.[0]?.command).toContain(
+        `APPA_PRINCIPAL='${email}' `,
+      );
+
+      // The shared key speaks for members only.
+      expect(await ask((await makeUser()).email)).toEqual({
+        version: 1,
+        refusal: { principal: "unknown" },
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+
+      // Once they connect, their own key is passed too.
+      await makeMcpServer({
+        catalogId,
+        ownerId: userId,
+        scope: "personal",
+        secretId: (
+          await makeSecret({ secret: { raw_access_token: "own-key" } })
+        ).id,
+      });
+      expect(await ask(email)).toEqual({ version: 1, answer: {} });
+      expect(keysOf(1)).toEqual(expect.arrayContaining([OWN, SHARED]));
+    });
+
+    test("does not run for them while no shared key is chosen", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const install = await installAcme(
+        (await makeInternalMcpCatalog({ organizationId })).id,
+        undefined,
+        true,
+      );
+      const run = stubSandbox(answered);
+      const response = await consult({
+        installId: install.id,
+        externalName: "acme.own",
+        authorization: bridgeBearer(),
+        principal: (await UserModel.getById(userId))?.email,
+      });
+      expect(response.json()).toEqual({
+        version: 1,
+        refusal: { principal: { credential_missing: OWN } },
+      });
+      expect(run).not.toHaveBeenCalled();
     });
 
     test("gives each script what its own binding asks for", async ({

@@ -624,6 +624,7 @@ function BatteryDialog({
 }) {
   const { summary, included } = row;
   const personalCredentials = (included ?? summary)?.principalCredentials ?? [];
+  const fallbacks = (included ?? summary)?.principalFallbacks ?? {};
   // The policy repository's own battery changes by its files alone.
   const inRepository = isRepositoryBattery(row);
   const changes = inRepository ? "none" : allowedChanges;
@@ -1021,6 +1022,7 @@ function BatteryDialog({
           batteryName={row.name}
           credentials={credentials}
           personal={personalCredentials}
+          fallbacks={fallbacks}
           notes={(included ?? summary)?.credentialNotes ?? []}
           onChange={(variable, key) =>
             bind.mutate({ variable, key: key === UNBOUND ? null : key })
@@ -1376,6 +1378,7 @@ function CredentialsSection({
   batteryName,
   credentials,
   personal,
+  fallbacks,
   notes,
   onChange,
   bindable,
@@ -1387,6 +1390,8 @@ function CredentialsSection({
   credentials: BatteryCredential[];
   /** The variables each person's own connection fills, so nobody binds them here. */
   personal: string[];
+  /** The shared variable that serves people without their own, by the variable of their own. */
+  fallbacks: Record<string, string>;
   notes: BatteryCredentialNote[];
   onChange: (variable: string, key: string) => void;
   bindable: boolean;
@@ -1407,15 +1412,27 @@ function CredentialsSection({
     return () => window.removeEventListener("focus", reload);
   }, [listable, refetch]);
   const options = available.data ?? [];
+  const standsIn = new Set(Object.values(fallbacks));
+  const eitherServes = standsIn.size > 0;
   const noteOf = (variable: string) =>
     notes.find((note) => note.variable === variable) ?? null;
   return (
     <DialogSection
       title="Credentials"
       description={
-        credentials.length > 0 && !bindable
-          ? "Changing a key takes permission to update guardrails and credentials."
-          : undefined
+        <>
+          {eitherServes && (
+            <span className="block">
+              One of these is enough. With both, a person's own is used first.
+            </span>
+          )}
+          {credentials.length > 0 && !bindable && (
+            <span className="block">
+              Changing a key takes permission to update guardrails and
+              credentials.
+            </span>
+          )}
+        </>
       }
       action={
         canSeeSettings && credentials.length > 0 ? (
@@ -1446,8 +1463,12 @@ function CredentialsSection({
             key={variable}
             variable={variable}
             note={noteOf(variable)}
-            optional={false}
-            supply="Each person's own. It comes from their connection to this server, and calls that need it stop until they connect."
+            need={variable in fallbacks ? "own" : "required"}
+            supply={
+              variable in fallbacks
+                ? "Nothing to set here. Each person signs in when they connect this server in MCP Registry, and their calls are checked with it."
+                : "Nothing to set here. Each person signs in when they connect this server in MCP Registry, and their calls stop until they do."
+            }
           />
         ))}
         {credentials.map((credential) => (
@@ -1456,6 +1477,7 @@ function CredentialsSection({
             batteryName={batteryName}
             credential={credential}
             note={noteOf(credential.variable)}
+            standsIn={standsIn.has(credential.variable)}
             value={credential.key ?? UNBOUND}
             options={options}
             listed={available.isSuccess}
@@ -1470,17 +1492,25 @@ function CredentialsSection({
   );
 }
 
+/** Whether the battery needs a key or, where either of two serves, whose it is. */
+const NEEDS = {
+  required: "Required",
+  optional: "Optional",
+  own: "Each person's own",
+  shared: "One for everyone",
+};
+
 /** What a credential is, whether the battery needs it, and who supplies it. */
 function CredentialHeading({
   variable,
   note,
-  optional,
+  need,
   supply,
   controlId,
 }: {
   variable: string;
   note: BatteryCredentialNote | null;
-  optional: boolean;
+  need: keyof typeof NEEDS;
   supply: string;
   /** The control that sets it, when this dialog does. */
   controlId?: string;
@@ -1499,10 +1529,10 @@ function CredentialHeading({
           <span className="text-sm font-medium leading-none">{name}</span>
         )}
         <Badge
-          variant={optional ? "outline" : "secondary"}
+          variant={need === "required" ? "secondary" : "outline"}
           className="font-normal"
         >
-          <span>{optional ? "Optional" : "Required"}</span>
+          <span>{NEEDS[need]}</span>
         </Badge>
       </div>
       <div
@@ -1525,6 +1555,7 @@ function CredentialRow({
   batteryName,
   credential,
   note,
+  standsIn,
   value,
   options,
   listed,
@@ -1536,6 +1567,8 @@ function CredentialRow({
   batteryName: string;
   credential: BatteryCredential;
   note: BatteryCredentialNote | null;
+  /** Whether it serves people who have no key of their own. */
+  standsIn: boolean;
   value: string;
   options: RuntimeCredentialDefinition[];
   /** The organization's credentials loaded, so a key missing from them is gone. */
@@ -1561,8 +1594,14 @@ function CredentialRow({
       <CredentialHeading
         variable={credential.variable}
         note={note}
-        optional={credential.optional}
-        supply="One key for everyone. Choose a saved credential."
+        need={
+          standsIn ? "shared" : credential.optional ? "optional" : "required"
+        }
+        supply={
+          standsIn
+            ? "Choose a saved credential."
+            : "One key for everyone. Choose a saved credential."
+        }
         controlId={id}
       />
       <Select

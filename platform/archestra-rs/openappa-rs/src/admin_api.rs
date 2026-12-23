@@ -601,6 +601,8 @@ pub struct BatteryExternal {
     pub token_env: Vec<String>,
     /// The variables it reads with the value of the person the session acts for.
     pub principal_token_env: Vec<String>,
+    /// The one of `tokenEnv` that serves a person without a value of their own.
+    pub principal_token_fallback: Option<String>,
     /// Whether it acts for that person, with or without their credential.
     pub principal: bool,
 }
@@ -649,6 +651,9 @@ pub struct BatteryTargetView {
     pub optional_credentials: Vec<String>,
     /// The variables each person supplies their own value for, apart from `credentials`.
     pub principal_credentials: Vec<String>,
+    /// The `credentials` variable that serves a person who supplied no value of their own,
+    /// by the variable of `principalCredentials`.
+    pub principal_fallbacks: std::collections::HashMap<String, String>,
     pub externals: Vec<BatteryExternal>,
     pub annotators: Vec<String>,
     pub routed_annotators: Vec<String>,
@@ -664,6 +669,7 @@ fn battery_externals(externals: &[batteries::HelperExternal]) -> Vec<BatteryExte
             command: external.command.clone(),
             token_env: external.token_env.clone(),
             principal_token_env: external.principal_token_env.clone(),
+            principal_token_fallback: external.principal_token_fallback.clone(),
             principal: external.principal,
         })
         .collect()
@@ -706,6 +712,7 @@ impl From<&batteries::BatteryInfo> for BatteryPackage {
                 target_credentials: target.target_credentials.clone(),
                 optional_credentials: target.optional_credentials.clone(),
                 principal_credentials: target.principal_credentials.clone(),
+                principal_fallbacks: target.principal_fallbacks.clone().into_iter().collect(),
                 externals: battery_externals(&target.externals),
                 annotators: target.annotators.clone(),
                 routed_annotators: target.routed_annotators.clone(),

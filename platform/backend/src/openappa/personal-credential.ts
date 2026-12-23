@@ -1,7 +1,7 @@
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpServerModel from "@/models/mcp-server";
 import { secretManager } from "@/secrets-manager";
-import type { InternalMcpCatalog } from "@/types";
+import type { InternalMcpCatalog, McpServer } from "@/types";
 
 /** The host's OAuth refresh, which this layer cannot import. */
 export type RefreshGrant = (params: {
@@ -23,17 +23,12 @@ export async function personalCredential(params: {
   refreshGrant?: RefreshGrant;
 }): Promise<string | null> {
   const { catalogId, organizationId, refreshGrant } = params;
-  const [personal, catalog] = await Promise.all([
-    McpServerModel.getUserPersonalServersForCatalog(params.userId, catalogId),
+  const [connection, catalog] = await Promise.all([
+    personalConnection(params),
     InternalMcpCatalogModel.findById(catalogId),
   ]);
-  const connections = personal.filter(
-    (server) => !server.teamId && !server.createdByServiceAccountId,
-  );
-  const [connection] = connections;
   if (
     !catalog ||
-    connections.length !== 1 ||
     !connection?.secretId ||
     connection.reinstallRequired ||
     connection.oauthRefreshError
@@ -58,6 +53,21 @@ export async function personalCredential(params: {
   // failed lookup and not a member without a connection.
   if (!outcome?.ok) throw new Error("the member's grant could not be renewed");
   return connectionKey(catalog, await storedSecret(secretId));
+}
+
+/** The member's one connection of their own to an MCP server. Two name none. */
+export async function personalConnection(params: {
+  catalogId: string;
+  userId: string;
+}): Promise<McpServer | null> {
+  const personal = await McpServerModel.getUserPersonalServersForCatalog(
+    params.userId,
+    params.catalogId,
+  );
+  const [connection, ...others] = personal.filter(
+    (server) => !server.teamId && !server.createdByServiceAccountId,
+  );
+  return connection && others.length === 0 ? connection : null;
 }
 
 // === Internal ===

@@ -1049,6 +1049,15 @@ export class PodSandboxBackend {
         enableServiceLinks: false,
         activeDeadlineSeconds: MAX_POD_LIFETIME_SECONDS,
         terminationGracePeriodSeconds: 1,
+        // A new pod can lose its first packets while the cluster still sets up
+        // its network. The default waits 5 seconds before it repeats a lookup,
+        // longer than a battery's script has to answer.
+        dnsConfig: {
+          options: [
+            { name: "timeout", value: "1" },
+            { name: "attempts", value: "5" },
+          ],
+        },
         securityContext: {
           runAsNonRoot: true,
           runAsUser: 1000,

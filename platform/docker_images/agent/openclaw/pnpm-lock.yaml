@@ -10,6 +10,7 @@ overrides:
   body-parser@>=2.0.0 <2.4.0: 2.4.0
   brace-expansion@>=5.0.0 <5.0.12: 5.0.12
   cross-spawn@>=7.0.0 <7.1.2: 7.1.2
+  domutils@<4.1.0: 4.1.0
   parse5@>=8.0.0 <8.1.1: 8.1.1
   tar@>=7.0.0 <7.5.21: 7.5.21
   undici@>=6.0.0 <6.29.1: 6.29.1
@@ -941,9 +942,6 @@ packages:
   dijkstrajs@1.0.3:
     resolution: {integrity: sha512-qiSlmBq9+BCdCA/L46dw8Uy93mloxsPSbwnm5yrKn2vMPiy8KyAskTF6zuV/j5BMsmOGZDPs7KjU+mjb670kfA==}
 
-  dom-serializer@2.0.0:
-    resolution: {integrity: sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg==}
-
   dom-serializer@3.1.1:
     resolution: {integrity: sha512-4MEa38/QexBob6gFNwu+EGdWvhJ1OKuNwdYY3Y3NyeWDQfnGeDYQUDfIRzWu5B5gsv03so2Uxd28YC6zrsx3Lw==}
     engines: {node: '>=20.19.0'}
@@ -963,11 +961,8 @@ packages:
     resolution: {integrity: sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==}
     engines: {node: '>=20.19.0'}
 
-  domutils@3.2.2:
-    resolution: {integrity: sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==}
-
-  domutils@4.0.2:
-    resolution: {integrity: sha512-qI4JLRKnSzqFqr7hAlS5xQDusBCjKSEG4t4+7aNrIQMHBcsC2TGEhuyABJdYkgSewL57PNLYEiibY2iPKhKpaA==}
+  domutils@4.1.0:
+    resolution: {integrity: sha512-2j2Mg7u7z5tx9Ib2er82239ScSssxVTk5xcRpjXUoohgWuroi7azJ7w7DmBaFlEUmKRX1OGHFei2aym+EO5l6g==}
     engines: {node: '>=20.19.0'}
 
   dotenv@18.0.9:
@@ -991,10 +986,6 @@ packages:
   encodeurl@2.0.0:
     resolution: {integrity: sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==}
     engines: {node: '>= 0.8'}
-
-  entities@4.5.0:
-    resolution: {integrity: sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==}
-    engines: {node: '>=0.12'}
 
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
@@ -2717,7 +2708,7 @@ snapshots:
       boolbase: 2.0.0
       css-what: 8.0.0
       domhandler: 6.0.1
-      domutils: 4.0.2
+      domutils: 4.1.0
       nth-check: 3.0.1
 
   css-what@8.0.0: {}
@@ -2735,12 +2726,6 @@ snapshots:
   diff@9.0.0: {}
 
   dijkstrajs@1.0.3: {}
-
-  dom-serializer@2.0.0:
-    dependencies:
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
-      entities: 4.5.0
 
   dom-serializer@3.1.1:
     dependencies:
@@ -2760,13 +2745,7 @@ snapshots:
     dependencies:
       domelementtype: 3.0.0
 
-  domutils@3.2.2:
-    dependencies:
-      dom-serializer: 2.0.0
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
-
-  domutils@4.0.2:
+  domutils@4.1.0:
     dependencies:
       dom-serializer: 3.1.1
       domelementtype: 3.0.0
@@ -2789,8 +2768,6 @@ snapshots:
   emoji-regex@8.0.0: {}
 
   encodeurl@2.0.0: {}
-
-  entities@4.5.0: {}
 
   entities@7.0.1: {}
 
@@ -3055,14 +3032,14 @@ snapshots:
     dependencies:
       domelementtype: 2.3.0
       domhandler: 5.0.3
-      domutils: 3.2.2
+      domutils: 4.1.0
       entities: 7.0.1
 
   htmlparser2@12.0.0:
     dependencies:
       domelementtype: 3.0.0
       domhandler: 6.0.1
-      domutils: 4.0.2
+      domutils: 4.1.0
       entities: 8.1.0
 
   http-errors@2.0.1:

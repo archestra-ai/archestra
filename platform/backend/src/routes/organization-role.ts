@@ -11,7 +11,10 @@ import {
   listRoles,
   PredefinedRoleNameOrCustomRoleIdSchema,
 } from "@/services/organization-role";
-import { constructResponseSchema, SelectOrganizationRoleSchema } from "@/types";
+import {
+  constructResponseSchema,
+  OrganizationRoleWithLabelsSchema,
+} from "@/types";
 
 const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
@@ -31,7 +34,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ),
         }),
         response: constructResponseSchema(
-          createPaginatedResponseSchema(SelectOrganizationRoleSchema),
+          createPaginatedResponseSchema(OrganizationRoleWithLabelsSchema),
         ),
       },
     },
@@ -62,7 +65,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: z.object({
           roleId: PredefinedRoleNameOrCustomRoleIdSchema,
         }),
-        response: constructResponseSchema(SelectOrganizationRoleSchema),
+        response: constructResponseSchema(OrganizationRoleWithLabelsSchema),
       },
     },
     async ({ params: { roleId }, organizationId }, reply) => {

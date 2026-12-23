@@ -721,6 +721,22 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: virtual API key × label; parent (virtual API key) audited",
   },
+  credentialDefinitionLabelsTable: {
+    audited: false,
+    reason: "join: credential × label; parent (credential) audited",
+  },
+  organizationRoleLabelsTable: {
+    audited: false,
+    reason: "join: custom role × label; parent (role) audited",
+  },
+  scheduleTriggerLabelsTable: {
+    audited: false,
+    reason: "join: schedule × label; parent (schedule) audited",
+  },
+  slackAgentBotLabelsTable: {
+    audited: false,
+    reason: "join: Slack agent bot × label; parent (chatops config) audited",
+  },
   mcpCatalogTeamsTable: {
     audited: false,
     reason: "join: catalog × team; parent (catalog) audited",

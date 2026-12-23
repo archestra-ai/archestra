@@ -93,9 +93,9 @@
     "auth_server_url": "https://accounts.google.com",
     "client_id": "",
     "redirect_uris": ["http://localhost:8080/oauth/callback"],
-    "scopes": ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.file"],
+    "scopes": ["https://www.googleapis.com/auth/drive"],
     "description": "Google Drive MCP Server (Google OAuth 2.0)",
-    "default_scopes": ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.file"],
+    "default_scopes": ["https://www.googleapis.com/auth/drive"],
     "supports_resource_metadata": true
   },
   "readme": null,

@@ -39,7 +39,7 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 - **File storage moved to Settings → Files.** Pick the database or a [blob provider](/docs/admin/blob-providers#file-storage) for uploaded, knowledge base, and room files. **Chat File Uploads** moved there from Settings → Agents.
   - If you set [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER) (or `archestra.fileStorage` in Helm), v1.6 adds and selects a **File storage (from environment)** provider with the same destination. Existing files stay put; new knowledge base and room files go there too.
   - During the rollout, v1.5 pods can't open files uploaded through v1.6 pods.
-- **Google Drive permissions.** Sign-in now asks Google only for the scopes listed in the Google Drive MCP server's catalog entry. Keep `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file` there; an entry that lists none needs them added.
+- **Google Drive permissions.** Sign-in now asks Google only for the scopes listed in the Google Drive MCP server's catalog entry. Keep `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file` there; an entry that lists none needs them added. To let agents also change files that people made themselves, list only `https://www.googleapis.com/auth/drive` instead, and ask each person to reconnect.
 - **RBAC.** With the default `archestra.orchestrator.kubernetes.rbac.create: true`, the chart updates the platform's Role for you. If you manage the Role yourself, add `create` on `persistentvolumeclaims` and `update` on `configmaps/finalizers` before you upgrade.
 
 ## Before You Upgrade

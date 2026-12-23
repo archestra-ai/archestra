@@ -11,7 +11,12 @@ import {
 export type RepositoryBatteries = ReadonlyMap<string, BatteryPackage>;
 
 /** One regular file of the repository, by its path and blob id. */
-export type RepositoryTreeFile = { path: string; blob: string };
+export type RepositoryTreeFile = {
+  path: string;
+  blob: string;
+  /** In bytes, where the host lists it. */
+  size?: number;
+};
 
 /** A submodule or a symbolic link of the repository. Neither is ever followed. */
 export type RepositoryTreeLink = {
@@ -28,6 +33,9 @@ export type RepositoryTree = {
 /** The folder, beside the policy file, the batteries are kept in. */
 export const REPOSITORY_BATTERIES_FOLDER = "batteries";
 
+/** The most bytes the batteries' files may hold together. */
+export const REPOSITORY_BATTERIES_MAX_BYTES = 8 * 1024 * 1024;
+
 /**
  * The battery folders among `files`, whose paths are relative to `batteries/`,
  * each with its files in path order. A folder is a battery's when it holds an
@@ -38,13 +46,13 @@ export function batteryFolders(
   files: Iterable<RepositoryTreeFile>,
 ): Map<string, RepositoryTreeFile[]> {
   const folders = new Map<string, RepositoryTreeFile[]>();
-  for (const { path, blob } of files) {
-    const segments = path.split("/");
+  for (const file of files) {
+    const segments = file.path.split("/");
     if (segments.length < 2 || segments.some(isIgnored)) continue;
     const [name, ...rest] = segments as [string, ...string[]];
     folders.set(name, [
       ...(folders.get(name) ?? []),
-      { path: rest.join("/"), blob },
+      { ...file, path: rest.join("/") },
     ]);
   }
   return new Map(
@@ -75,13 +83,50 @@ export function batteryFolderErrors(
     return [
       `${REPOSITORY_BATTERIES_FOLDER}/ holds ${folders.size} batteries; at most ${MAX_BATTERIES} are read`,
     ];
-  return [...folders].flatMap(([name, files]) =>
+  const crowded = [...folders].flatMap(([name, files]) =>
     files.length > BATTERY_PACKAGE_MAX_FILES
       ? [
           `${REPOSITORY_BATTERIES_FOLDER}/${name} holds ${files.length} files; a battery has at most ${BATTERY_PACKAGE_MAX_FILES}`,
         ]
       : [],
   );
+  if (crowded.length > 0) return crowded;
+  const files = [...folders.values()].flat();
+  if (files.length > MAX_FILES)
+    return [
+      `${REPOSITORY_BATTERIES_FOLDER}/ holds ${files.length} files; at most ${MAX_FILES} are read`,
+    ];
+  const bytes = files.reduce((sum, { size = 0 }) => sum + size, 0);
+  return bytes > REPOSITORY_BATTERIES_MAX_BYTES ? [batteriesSizeError()] : [];
+}
+
+export function batteriesSizeError(): string {
+  return `The batteries in ${REPOSITORY_BATTERIES_FOLDER}/ hold more than ${REPOSITORY_BATTERIES_MAX_BYTES / 1024 / 1024} MiB together, the most that is read`;
+}
+
+/**
+ * The files of battery folders a repository already holds that setup does not
+ * write. The policy's include would read them after the merge, though nothing
+ * in the proposal shows them. Every path is the repository's own.
+ */
+export function strayBatteryFiles(params: {
+  /** Where the repository keeps its batteries. */
+  folder: string;
+  held: Iterable<string>;
+  written: Iterable<string>;
+}): string[] {
+  const prefix = `${params.folder}/`;
+  const written = new Set(params.written);
+  const files = [...params.held].flatMap((path) =>
+    path.startsWith(prefix)
+      ? [{ path: path.slice(prefix.length), blob: "" }]
+      : [],
+  );
+  return [...batteryFolders(files)]
+    .flatMap(([name, held]) =>
+      held.map(({ path }) => `${prefix}${name}/${path}`),
+    )
+    .filter((path) => !written.has(path));
 }
 
 /**
@@ -118,6 +163,9 @@ const MANIFEST_FILE = "appa-package.toml";
 
 /** The most batteries one policy repository may hold. */
 const MAX_BATTERIES = 64;
+
+/** The most files they may hold together: each takes a request to the host. */
+const MAX_FILES = 1000;
 
 const LINK_NAMES: Record<RepositoryTreeLink["kind"], string> = {
   submodule: "a Git submodule",

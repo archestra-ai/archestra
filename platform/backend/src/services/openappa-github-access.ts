@@ -36,17 +36,23 @@ import {
   withoutRepositoryIncludes,
 } from "@/openappa/policy-text";
 import {
+  batteriesSizeError,
   batteryFolderErrors,
   batteryFolders,
   inspectBatteryFolders,
   REPOSITORY_BATTERIES_FOLDER,
+  REPOSITORY_BATTERIES_MAX_BYTES,
   type RepositoryBatteries,
   type RepositoryTree,
   type RepositoryTreeFile,
 } from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
-import { checkGrantsOnRefusal, githubFetch } from "@/services/openappa-github";
+import {
+  checkGrantsAfterRefusal,
+  checkGrantsOnRefusal,
+  githubFetch,
+} from "@/services/openappa-github";
 import {
   resolveGithubPatToken,
   resolveGithubSkillAppCredentials,
@@ -1001,9 +1007,12 @@ class OpenAppaRepositoryIncludes {
       if (errors.length > 0) return { errors };
       const pathOf = (name: string, file: RepositoryTreeFile) =>
         `${REPOSITORY_BATTERIES_FOLDER}/${name}/${file.path}`;
+      // GitLab lists no sizes, so there they count as the files are read.
+      const budget = { bytes: REPOSITORY_BATTERIES_MAX_BYTES };
       const texts = await this.texts({
         source,
         commit,
+        budget,
         wanted: new Map(
           [...folders].flatMap(([name, files]) =>
             files.map((file) => [pathOf(name, file), file.blob] as const),
@@ -1011,6 +1020,7 @@ class OpenAppaRepositoryIncludes {
         ),
         open,
       });
+      if (budget.bytes < 0) return { errors: [batteriesSizeError()] };
       return {
         folders: new Map(
           [...folders].map(([name, files]) => [
@@ -1032,23 +1042,35 @@ class OpenAppaRepositoryIncludes {
     /** Each file's blob id, by its path beside the policy file. */
     wanted: ReadonlyMap<string, string>;
     open: () => Promise<RepositoryReader>;
+    /** What the files may hold together. Once below zero, nothing more is read or returned. */
+    budget?: { bytes: number };
   }): Promise<Map<string, string>> {
     const { source, commit, wanted } = params;
-    const files = new Map<string, string>();
-    const misses: Array<[string, string]> = [];
+    const budget = params.budget ?? { bytes: Number.POSITIVE_INFINITY };
+    const texts = new Map<string, string>();
+    // One path for each blob: a file repeated at many paths is read once.
+    const misses = new Map<string, string>();
     for (const [path, blob] of wanted) {
       const cached = this.cache.get(blobKey(source, blob));
-      if (cached === undefined) misses.push([path, blob]);
-      else files.set(path, cached);
+      if (cached === undefined) misses.set(blob, path);
+      else texts.set(blob, cached);
     }
-    if (misses.length === 0) return files;
-    const { text } = await params.open();
-    const settled = await mapWithConcurrency(misses, 8, ([path]) =>
-      text(commit, repositoryPath(source, path)),
-    );
+    const missing = [...misses];
+    const reader = missing.length > 0 ? await params.open() : null;
+    let unread = budget.bytes;
+    const settled = await mapWithConcurrency(missing, 8, async ([, path]) => {
+      if (!reader || unread < 0) return null;
+      const text = await reader.text(commit, repositoryPath(source, path));
+      unread -= Buffer.byteLength(text ?? "");
+      return text;
+    });
+    if (unread < 0) {
+      budget.bytes = unread;
+      return new Map();
+    }
     for (const [index, result] of settled.entries()) {
       if (result.status === "rejected") throw result.reason;
-      const [path, blob] = misses[index] as [string, string];
+      const [blob, path] = missing[index] as [string, string];
       // Listed at this commit, so a file that cannot be read is an error,
       // never a file to leave out.
       if (result.value === null)
@@ -1057,7 +1079,13 @@ class OpenAppaRepositoryIncludes {
           `${path} could not be read at ${commit.slice(0, 7)}: it is over the 1 MiB limit or no longer there`,
         );
       this.cache.set(blobKey(source, blob), result.value);
-      files.set(path, result.value);
+      texts.set(blob, result.value);
+    }
+    const files = new Map<string, string>();
+    for (const [path, blob] of wanted) {
+      const text = texts.get(blob) as string;
+      budget.bytes -= Buffer.byteLength(text);
+      files.set(path, text);
     }
     return files;
   }
@@ -1361,6 +1389,12 @@ async function repositoryReader(
       gitlabTokenId: source.gitlabTokenId,
     });
     const client = gitClient(access);
+    const assertReadable = onceEach(async (commit) => {
+      const response = await client.request(
+        `${client.repoApi(source.repo)}/repository/commits/${commit}`,
+      );
+      if (!response.ok) throw unreadableCommit("GitLab", response, commit);
+    });
     const entries = (commit: string, folder: string, recursive: boolean) =>
       hostErrors(folder, async () => {
         const items: Array<{
@@ -1379,8 +1413,11 @@ async function repositoryReader(
               `${folder || "The repository's top folder"} holds too many files to read`,
             );
           const response = await client.request(url);
-          // A folder the commit does not hold.
-          if (response.status === 404) return items;
+          // A folder the commit does not hold, or a project out of reach.
+          if (response.status === 404) {
+            await assertReadable(commit);
+            return items;
+          }
           if (!response.ok)
             throw new ApiError(
               502,
@@ -1403,8 +1440,16 @@ async function repositoryReader(
         return names;
       },
       async tree(commit, folder) {
+        const below = await entries(commit, folder, true);
+        if (below.length === 0) {
+          const { parent, name } = splitPath(folder);
+          const entry = (await entries(commit, parent, false)).find(
+            (item) => item.name === name,
+          );
+          if (entry) throw notAFolder(folder);
+        }
         return repositoryTree(
-          (await entries(commit, folder, true)).flatMap((item) =>
+          below.flatMap((item) =>
             item.path?.startsWith(`${folder}/`)
               ? [
                   {
@@ -1446,7 +1491,6 @@ async function repositoryReader(
   };
   const json = async (url: string, what: string): Promise<unknown> => {
     const response = await get(url, "application/vnd.github+json", what);
-    // A folder the commit does not hold.
     if (response.status === 404) return null;
     if (!response.ok)
       throw new ApiError(
@@ -1462,12 +1506,24 @@ async function repositoryReader(
       throw new ApiError(502, `GitHub returned an invalid listing of ${what}`);
     }
   };
+  const assertReadable = onceEach(async (commit) => {
+    const response = await get(
+      `${api}/repos/${source.repo}/git/commits/${commit}`,
+      "application/vnd.github+json",
+      "the policy repository",
+    );
+    if (response.ok) return;
+    await checkGrantsAfterRefusal(token || undefined, response.status);
+    throw unreadableCommit("GitHub", response, commit);
+  });
   const entries = async (commit: string, folder: string) => {
     const what = folder || "the policy repository";
     const items = await json(
       `${api}/repos/${source.repo}/contents${folder ? `/${encodePath(folder)}` : ""}?ref=${commit}`,
       what,
     );
+    // GitHub also answers 404 for a repository the token cannot see.
+    if (items === null) await assertReadable(commit);
     // Absent, or a file, not a folder: it holds no include.
     if (!Array.isArray(items)) return [];
     // GitHub lists at most 1,000 entries of a folder, so a full page may
@@ -1488,20 +1544,22 @@ async function repositoryReader(
       return names;
     },
     async tree(commit, folder) {
-      const slash = folder.lastIndexOf("/");
-      const parent = await entries(
-        commit,
-        slash < 0 ? "" : folder.slice(0, slash),
+      const { parent, name } = splitPath(folder);
+      const entry = (await entries(commit, parent)).find(
+        (item) => item.name === name,
       );
-      const sha = parent.find(
-        (item) => item.type === "dir" && item.name === folder.slice(slash + 1),
-      )?.sha;
-      if (!sha) return { files: [], links: [] };
+      if (!entry) return { files: [], links: [] };
+      if (entry.type !== "dir") throw notAFolder(folder);
       const tree = (await json(
-        `${api}/repos/${source.repo}/git/trees/${sha}?recursive=1`,
+        `${api}/repos/${source.repo}/git/trees/${entry.sha}?recursive=1`,
         folder,
       )) as { truncated?: boolean; tree?: HostTreeEntry[] } | null;
-      if (!tree || tree.truncated)
+      if (!tree)
+        throw new ApiError(
+          502,
+          `GitHub does not show ${folder}, which it lists. Check repository access.`,
+        );
+      if (tree.truncated)
         throw new ApiError(400, `${folder} holds too many files to read`);
       return repositoryTree(tree.tree ?? []);
     },
@@ -1539,17 +1597,62 @@ type HostTreeEntry = {
   type?: string;
   mode?: string;
   sha?: string;
+  /** GitHub alone gives it. */
+  size?: number;
 };
+
+/**
+ * A commit the host does not show at all. The hosts answer 404 for this as for
+ * a missing folder, and read as "no such folder" it would drop what the policy
+ * includes from there.
+ */
+function unreadableCommit(
+  host: "GitHub" | "GitLab",
+  response: Response,
+  commit: string,
+): ApiError {
+  return new ApiError(
+    502,
+    `${host} returned HTTP ${response.status} for commit ${commit.slice(0, 7)} of the policy repository. Check repository access.`,
+  );
+}
+
+/** `check`, asked at most once for each commit it passes. */
+function onceEach(
+  check: (commit: string) => Promise<void>,
+): (commit: string) => Promise<void> {
+  const passed = new Set<string>();
+  return async (commit) => {
+    if (passed.has(commit)) return;
+    await check(commit);
+    passed.add(commit);
+  };
+}
+
+function notAFolder(path: string): ApiError {
+  return new ApiError(
+    400,
+    `${path} is a Git submodule, a symbolic link or a file, and only a folder is read. Commit the folder itself there instead.`,
+  );
+}
+
+function splitPath(path: string): { parent: string; name: string } {
+  const slash = path.lastIndexOf("/");
+  return {
+    parent: slash < 0 ? "" : path.slice(0, slash),
+    name: path.slice(slash + 1),
+  };
+}
 
 /** Tell the regular files of a listing from its submodules and symbolic links. */
 function repositoryTree(entries: readonly HostTreeEntry[]): RepositoryTree {
   const tree: RepositoryTree = { files: [], links: [] };
-  for (const { path, type, mode, sha } of entries) {
+  for (const { path, type, mode, sha, size } of entries) {
     if (!path) continue;
     if (type === "commit") tree.links.push({ path, kind: "submodule" });
     else if (type === "blob" && mode === "120000")
       tree.links.push({ path, kind: "symlink" });
-    else if (type === "blob" && sha) tree.files.push({ path, blob: sha });
+    else if (type === "blob" && sha) tree.files.push({ path, blob: sha, size });
   }
   return tree;
 }
@@ -1559,11 +1662,16 @@ function encodePath(path: string): string {
 }
 
 function utf8(path: string, bytes: Uint8Array): string {
+  let text: string;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     throw new ApiError(400, `${path} is not UTF-8 text`);
   }
+  // PostgreSQL stores no NUL, so the file would pass here and fail when saved.
+  if (text.includes("\u0000"))
+    throw new ApiError(400, `${path} holds a NUL character, so it is not text`);
+  return text;
 }
 
 /**

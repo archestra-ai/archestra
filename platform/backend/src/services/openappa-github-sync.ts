@@ -69,6 +69,7 @@ import {
 import {
   REPOSITORY_BATTERIES_FOLDER,
   type RepositoryBatteries,
+  strayBatteryFiles,
 } from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { serverValidationsRefusal } from "@/openappa/validation-inspection";
@@ -575,24 +576,30 @@ export async function createAppaGithubRepository(params: {
       // policy and what it reads beside it; identical bytes need no commit.
       // A copy that already holds files the policy's globs would read, and
       // that were never in the policy, loses them in the same commit.
+      const remove = await regularStrayFilesToRemove({
+        base,
+        token,
+        commit: parent,
+        content: seed,
+        policyPath: "appa.toml",
+        files,
+      });
       const outcome = await commitSetupFiles({
         base,
         token,
         branch,
         parent,
         files,
-        remove: await regularStrayFilesToRemove({
-          base,
-          token,
-          commit: parent,
-          content: seed,
-          policyPath: "appa.toml",
-          files,
-        }),
+        remove,
         message: await setupMessage(params.userId),
         pull: {
           title: SETUP_TITLE,
-          body: setupPullBody(transfer, false, "github"),
+          body: setupPullBody(
+            transfer,
+            false,
+            "github",
+            batteryFoldersOf("appa.toml", remove),
+          ),
         },
         direct: true,
       });
@@ -695,26 +702,33 @@ async function proposeSetupPullRequest(params: {
           )
         : []),
     ]);
+    // Files the repository holds that the policy's globs or its batteries
+    // include would read, and that were never in the policy, go in the same
+    // commit.
+    const remove = await regularStrayFilesToRemove({
+      base,
+      token,
+      commit: parent,
+      content: params.seed,
+      policyPath: path,
+      files,
+    });
     const outcome = await commitSetupFiles({
       base,
       token,
       branch,
       parent,
       files,
-      // Files the repository holds that the policy's globs would read, and
-      // that were never in the policy, go in the same commit.
-      remove: await regularStrayFilesToRemove({
-        base,
-        token,
-        commit: parent,
-        content: params.seed,
-        policyPath: path,
-        files,
-      }),
+      remove,
       message: await setupMessage(params.userId),
       pull: {
         title: SETUP_TITLE,
-        body: setupPullBody(params.transfer, true, "github"),
+        body: setupPullBody(
+          params.transfer,
+          true,
+          "github",
+          batteryFoldersOf(path, remove),
+        ),
       },
       direct: false,
     });
@@ -864,7 +878,13 @@ async function createAppaGitlabProject(params: {
             : []),
         ],
         title: "Seed current OpenAPPA policy",
-        summary: setupPullBody(transfer, true, "gitlab"),
+        summary: (removed) =>
+          setupPullBody(
+            transfer,
+            true,
+            "gitlab",
+            batteryFoldersOf(path, removed),
+          ),
       });
       seeded = {
         repo,
@@ -3086,7 +3106,7 @@ function governedFiles(
     if (
       path === source.path ||
       (within(path, folder) && path.endsWith(".toml")) ||
-      path.startsWith(`${batteries}/`) ||
+      within(path, batteries) ||
       isValidationFile(source, validationFolder, path)
     )
       return [{ path, prefix: null }];
@@ -3808,6 +3828,8 @@ function setupPullBody(
   transfer: SetupTransfer | SetupFile[],
   existing: boolean,
   host: "github" | "gitlab",
+  /** The battery folders of the repository it removes files from. */
+  removedFrom: string[] = [],
 ): string {
   const request = host === "gitlab" ? "merge request" : "pull request";
   const hostName = host === "gitlab" ? "GitLab" : "GitHub";
@@ -3818,9 +3840,30 @@ function setupPullBody(
     carried === 0
       ? ""
       : ` It also carries ${carried === 1 ? "the file" : `the ${carried} files`} the policy reads beside itself.`;
+  const removed =
+    removedFrom.length === 0
+      ? ""
+      : ` It removes files your current policy does not have but would start to read, from ${removedFrom.map((folder) => `\`${folder}/\``).join(", ")}. Restore them on this branch to keep those batteries.`;
   return existing
-    ? `This ${request} puts your current OpenAPPA policy in place of the one in this repository.${files} Merge it as it is, or change this branch first to combine the two. Your current policy stays active until this ${request} is merged.`
-    : `Review and merge this ${request} to finish ${hostName} policy sync setup.${files} Your current policy stays active until this ${request} is merged.`;
+    ? `This ${request} puts your current OpenAPPA policy in place of the one in this repository.${files}${removed} Merge it as it is, or change this branch first to combine the two. Your current policy stays active until this ${request} is merged.`
+    : `Review and merge this ${request} to finish ${hostName} policy sync setup.${files}${removed} Your current policy stays active until this ${request} is merged.`;
+}
+
+/** The battery folders `paths` are in, for a policy kept at `policyPath`. */
+function batteryFoldersOf(policyPath: string, paths: string[]): string[] {
+  const batteries = repositoryPath(
+    { path: policyPath },
+    REPOSITORY_BATTERIES_FOLDER,
+  );
+  return [
+    ...new Set(
+      paths.flatMap((path) =>
+        path.startsWith(`${batteries}/`)
+          ? [`${batteries}/${path.slice(batteries.length + 1).split("/")[0]}`]
+          : [],
+      ),
+    ),
+  ];
 }
 
 /** The commit a branch points at; `setup` waits for a repository GitHub is still creating. */
@@ -3849,17 +3892,19 @@ async function branchHead(params: {
 /** An entry of the repository's tree: a file, a link or a folder, with its mode. */
 type TreeEntry = { path: string; type: string; mode?: string; sha?: string };
 
-/** Everything the repository holds at `commit`, with each entry's mode. */
+/** Everything the repository holds at `commit`, or below a folder by its id, with each entry's mode. */
 async function treeEntries(params: {
   base: string;
   token: string;
   commit: string;
+  /** Only the entries directly there. */
+  shallow?: boolean;
 }): Promise<TreeEntry[]> {
   const tree = await githubJson<{
     truncated?: boolean;
-    tree?: Array<{ path?: string; type?: string; mode?: string }>;
+    tree?: Array<{ path?: string; type?: string; mode?: string; sha?: string }>;
   }>({
-    url: `${params.base}/git/trees/${params.commit}?recursive=1`,
+    url: `${params.base}/git/trees/${params.commit}${params.shallow ? "" : "?recursive=1"}`,
     token: params.token,
     errors: githubSyncErrors,
   });
@@ -3870,15 +3915,43 @@ async function treeEntries(params: {
     );
   return (tree.tree ?? []).flatMap((entry) =>
     entry.path && entry.type
-      ? [{ path: entry.path, type: entry.type, mode: entry.mode }]
+      ? [
+          {
+            path: entry.path,
+            type: entry.type,
+            mode: entry.mode,
+            sha: entry.sha,
+          },
+        ]
       : [],
   );
 }
 
+/** Everything below `folder`, by its path in the repository. Only the trees on the way there are read. */
+async function folderEntries(params: {
+  base: string;
+  token: string;
+  commit: string;
+  folder: string;
+}): Promise<TreeEntry[]> {
+  let commit = params.commit;
+  for (const segment of params.folder.split("/")) {
+    const entry = (
+      await treeEntries({ ...params, commit, shallow: true })
+    ).find((item) => item.path === segment);
+    if (entry?.type !== "tree" || !entry.sha) return [];
+    commit = entry.sha;
+  }
+  return (await treeEntries({ ...params, commit })).map((entry) => ({
+    ...entry,
+    path: `${params.folder}/${entry.path}`,
+  }));
+}
+
 /**
- * What setup removes from a repository whose policy includes globs: the
- * files those globs would read that it does not write. A path among the
- * written or removed ones that is not a regular file, a symbolic link or a
+ * What setup removes from a repository whose policy includes globs or its
+ * batteries: the files those would read that it does not write. A path among
+ * the written or removed ones that is not a regular file, a symbolic link or a
  * folder, is refused, as any proposal refuses it.
  */
 async function strayFilesToRemove(params: {
@@ -3889,17 +3962,28 @@ async function strayFilesToRemove(params: {
   policyPath: string;
   files: SetupFile[];
 }): Promise<string[]> {
-  if (!hasRepositoryIncludeGlob(params.content)) return [];
-  const entries = await treeEntries(params);
-  const remove = strayGlobMatches({
-    content: params.content,
-    policyPath: params.policyPath,
-    paths: entries
-      .filter((entry) => entry.type === "blob")
-      .map((entry) => entry.path),
-    written: params.files.map((file) => file.path),
+  const written = params.files.map((file) => file.path);
+  const blobs = (entries: TreeEntry[]) =>
+    entries.filter((entry) => entry.type === "blob").map((entry) => entry.path);
+  const matched = hasRepositoryIncludeGlob(params.content)
+    ? strayGlobMatches({
+        content: params.content,
+        policyPath: params.policyPath,
+        paths: blobs(await treeEntries(params)),
+        written,
+      })
+    : [];
+  if (!includesRepositoryBatteries(params.content)) return matched;
+  const folder = repositoryPath(
+    { path: params.policyPath },
+    REPOSITORY_BATTERIES_FOLDER,
+  );
+  const batteries = strayBatteryFiles({
+    folder,
+    held: blobs(await folderEntries({ ...params, folder })),
+    written,
   });
-  return remove;
+  return [...new Set([...matched, ...batteries])];
 }
 
 /**

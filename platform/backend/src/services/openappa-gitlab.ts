@@ -8,10 +8,16 @@ import {
   type GitlabProject,
 } from "@/git-hosts/git-host-client";
 import logger from "@/logging";
+import { includesRepositoryBatteries } from "@/openappa/policy-text";
+import {
+  REPOSITORY_BATTERIES_FOLDER,
+  strayBatteryFiles,
+} from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import {
   firstFileAtEachPath,
   hasRepositoryIncludeGlob,
+  repositoryPath,
   strayGlobMatches,
 } from "@/services/openappa-github-access";
 import { ApiError } from "@/types";
@@ -288,7 +294,8 @@ class OpenAppaGitlab {
     ref: string | null;
     files: { path: string; content: string }[];
     title: string;
-    summary: string;
+    /** The request's text, given the paths it removes. */
+    summary: (removed: string[]) => string;
     /** The policy text being written, for the globs it reads by. */
     policyPath: string;
     content: string;
@@ -306,33 +313,51 @@ class OpenAppaGitlab {
       client.gitlabBranchCommit(params.repo, branch),
     );
     const files = firstFileAtEachPath(params.files);
-    // Files the project holds that the policy's globs would read, and that
-    // were never in the policy, go with the merge request. Only a glob
-    // needs the project's whole tree; otherwise each file is read alone.
+    const written = files.map((file) => file.path);
+    // Files the project holds that the policy's globs or its batteries
+    // include would read, and that were never in the policy, go with the
+    // merge request. Only a glob needs the project's whole tree; otherwise
+    // the batteries are listed and each file is read alone.
     const tree = hasRepositoryIncludeGlob(params.content)
       ? await withGitlabErrors(() => client.listTree(params.repo, baseSha))
       : null;
-    const remove = tree
-      ? strayGlobMatches({
+    const folder = repositoryPath(
+      { path: params.policyPath },
+      REPOSITORY_BATTERIES_FOLDER,
+    );
+    const batteries = !includesRepositoryBatteries(params.content)
+      ? []
+      : (tree ??
+        (await withGitlabErrors(() =>
+          client.listGitlabFolder({
+            repo: params.repo,
+            commitSha: baseSha,
+            folder,
+          }),
+        )));
+    const remove = [
+      ...new Set([
+        ...strayGlobMatches({
           content: params.content,
           policyPath: params.policyPath,
-          paths: tree
-            .filter((entry) => entry.type === "blob")
-            .map((entry) => entry.path),
-          written: files.map((file) => file.path),
-        })
-      : [];
+          paths: blobPaths(tree ?? []),
+          written,
+        }),
+        ...strayBatteryFiles({ folder, held: blobPaths(batteries), written }),
+      ]),
+    ];
     // What is at each path now: the tree's entries with their modes, or,
     // without a tree, whether the path exists at all; the bounded read
     // alone would take a file over the limit for a missing one.
     const present = new Map<string, { type: string; mode?: string }>(
-      tree ? tree.map((entry) => [entry.path, entry]) : [],
+      (tree ?? batteries).map((entry) => [entry.path, entry]),
     );
     const unchanged = await withGitlabErrors(async () => {
       let same = remove.length === 0;
       for (const file of files) {
         if (
           !tree &&
+          !present.has(file.path) &&
           (await client.pathExists({
             repo: params.repo,
             ref: baseSha,
@@ -358,7 +383,7 @@ class OpenAppaGitlab {
         branch,
         baseSha,
         title: params.title,
-        summary: params.summary,
+        summary: params.summary(remove),
         upsert: files,
         delete: remove,
         present,
@@ -540,6 +565,9 @@ class OpenAppaGitlab {
 }
 
 export const openappaGitlab = new OpenAppaGitlab();
+
+const blobPaths = (entries: { path: string; type: string }[]) =>
+  entries.filter((entry) => entry.type === "blob").map((entry) => entry.path);
 
 /**
  * The open merge request from `head`, null when there is none, or undefined

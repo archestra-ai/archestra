@@ -90,17 +90,6 @@ function fakeGitData(
       state.treeReads++;
       const mode = (path: string) =>
         options.symlinks?.includes(path) ? "120000" : "100644";
-      if (new URL(request.url).searchParams.get("recursive")) {
-        state.recursiveReads++;
-        return HttpResponse.json({
-          truncated: false,
-          tree: Object.keys(options.head).map((path) => ({
-            path,
-            type: "blob",
-            mode: mode(path),
-          })),
-        });
-      }
       const folderId = (folder: string) =>
         createHash("sha1").update(`tree ${folder}`).digest("hex");
       const folders = new Set<string>();
@@ -112,6 +101,19 @@ function fakeGitData(
       const at =
         [...folders].find((folder) => folderId(folder) === params.sha) ?? "";
       const prefix = at ? `${at}/` : "";
+      if (new URL(request.url).searchParams.get("recursive")) {
+        state.recursiveReads++;
+        return HttpResponse.json({
+          truncated: false,
+          tree: Object.keys(options.head)
+            .filter((path) => path.startsWith(prefix))
+            .map((path) => ({
+              path: path.slice(prefix.length),
+              type: "blob",
+              mode: mode(path),
+            })),
+        });
+      }
       const direct = (path: string) =>
         path.startsWith(prefix) && !path.slice(prefix.length).includes("/");
       return HttpResponse.json({
@@ -1241,7 +1243,7 @@ describe("APPA GitHub sync", () => {
     );
   });
 
-  test("a repository's own files the policy's globs would read go out with the proposal, where the reviewer sees them", async () => {
+  test("a repository's own files the policy's globs would read, and its batteries, go out with the proposal, where the reviewer sees them", async () => {
     const root = `include = ["rules/*.toml"]\n\n${policy}`;
     const current =
       '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n';
@@ -1283,15 +1285,19 @@ describe("APPA GitHub sync", () => {
       secretId: secret.id,
     });
     // The target holds its own policy, an older copy of the current rules
-    // file, and a rules file the policy never had.
+    // file, and a rules file and a battery the policy never had.
     const git = fakeGitData("example/other-policy", {
       head: {
         "appa.toml": policy,
         "rules/current.toml": "# older\n",
         "rules/legacy.toml": legacy,
         "rules/README.md": "# Not a rules file\n",
+        "batteries/README.md": "# Not a battery\n",
+        "batteries/legacy/appa.toml": legacy,
+        "batteries/legacy/label.py": "print('{}')\n",
       },
     });
+    let body = "";
     let pull: { merged: boolean; state: string; head?: { sha: string } } = {
       merged: false,
       state: "open",
@@ -1320,8 +1326,12 @@ describe("APPA GitHub sync", () => {
         "https://api.github.com/repos/example/other-policy/git/refs",
         () => HttpResponse.json({}),
       ),
-      http.post("https://api.github.com/repos/example/other-policy/pulls", () =>
-        HttpResponse.json({ number: 8 }),
+      http.post(
+        "https://api.github.com/repos/example/other-policy/pulls",
+        async ({ request }) => {
+          body = ((await request.json()) as { body: string }).body;
+          return HttpResponse.json({ number: 8 });
+        },
       ),
       http.get(
         "https://api.github.com/repos/example/other-policy/pulls/8",
@@ -1356,8 +1366,13 @@ describe("APPA GitHub sync", () => {
       "appa.toml": await seeded(root),
       "rules/current.toml": current,
     });
-    // Removed in the same commit; a file the glob does not read stays.
-    expect(git.removed()).toEqual(["rules/legacy.toml"]);
+    // Removed in the same commit; a file nothing would read stays.
+    expect(git.removed()).toEqual([
+      "rules/legacy.toml",
+      "batteries/legacy/appa.toml",
+      "batteries/legacy/label.py",
+    ]);
+    expect(body).toContain("`batteries/legacy/`");
     expect(response.json().source).toMatchObject({
       setupPullRequestNumber: 8,
       ref: "main",

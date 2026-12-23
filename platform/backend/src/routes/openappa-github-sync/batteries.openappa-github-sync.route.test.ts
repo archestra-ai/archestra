@@ -85,6 +85,8 @@ type Host = {
    * `links` are links, not regular files.
    */
   commit(files: Record<string, string>, links?: Links): void;
+  /** Answer 404 for the folders and the commits, as for a repository out of reach. */
+  hide(): void;
 };
 
 type Links = Record<string, "submodule" | "symlink">;
@@ -153,6 +155,7 @@ function githubHost(): Host {
                     file: { type: "blob", mode: "100644" },
                   }[linked[file] ?? "file"],
                   sha: sha(text),
+                  size: Buffer.byteLength(text),
                 })),
             });
       }
@@ -166,6 +169,13 @@ function githubHost(): Host {
       linked = inFolder(links);
       tip = sha(JSON.stringify([commits.size, placed]));
       commits.set(tip, placed);
+    },
+    hide() {
+      const missing = () => new HttpResponse(null, { status: 404 });
+      server.use(
+        http.get(`${base}/contents/${FOLDER}`, missing),
+        http.get(`${base}/git/commits/:sha`, missing),
+      );
     },
   };
 }
@@ -200,6 +210,17 @@ async function gitlabHost(organizationId: string): Promise<Host> {
         "moved.txt": String(existing.commits.size),
       });
       existing.commits.set(sha, new Map(Object.entries(inFolder(files))));
+    },
+    hide() {
+      const project = `${GITLAB}/api/v4/projects/${encodeURIComponent(REPO)}`;
+      const missing = () => new HttpResponse(null, { status: 404 });
+      server.use(
+        http.get(`${project}/repository/tree`, missing),
+        // The branch still resolves; the commit it names is not shown.
+        http.get(`${project}/repository/commits/:sha`, ({ params }) =>
+          params.sha === "main" ? undefined : missing(),
+        ),
+      );
     },
   };
 }
@@ -370,6 +391,13 @@ describe.each(["github", "gitlab"] as const)(
             [path]: kind,
           }),
         ).toContain(`${path} is ${name}`);
+      // Nor is the whole folder taken for one that is not there.
+      for (const kind of ["submodule", "symlink"] as const)
+        expect(
+          await push({ batteries: "" }, root, { batteries: kind }),
+        ).toContain(
+          "batteries is a Git submodule, a symbolic link or a file, and only a folder is read",
+        );
       expect(await served()).toBe(kept);
 
       // Links where no battery belongs stay out, as files there do.
@@ -389,6 +417,25 @@ describe.each(["github", "gitlab"] as const)(
         ),
       ).toBeNull();
       expect(await served()).not.toBe(kept);
+    });
+
+    test("batteries that are too large together or hold no text are refused by name", async () => {
+      // The same bytes at every path: each copy counts.
+      const large = Object.fromEntries(
+        Array.from({ length: 9 }, (_, index) => [
+          `batteries/notes/data-${index}.txt`,
+          "x".repeat(1024 * 1024),
+        ]),
+      );
+      expect(await push({ ...battery("notes"), ...large })).toContain(
+        "The batteries in batteries/ hold more than 8 MiB together",
+      );
+      expect(
+        await push({
+          ...battery("notes"),
+          "batteries/notes/label.py": "print('\u0000')\n",
+        }),
+      ).toContain("batteries/notes/label.py holds a NUL character");
     });
 
     test("a policy that uses what a battery declares only once its key is bound is refused with the reason", async () => {
@@ -442,6 +489,16 @@ policy = "multi-user.toml"
           .map((row) => row.files.find(({ path }) => path === "label.py")?.text)
           .sort(),
       ).toEqual(["print('one')\n", "print('two')\n"]);
+    });
+
+    test("a repository that is out of reach is not read as one without batteries", async () => {
+      expect(await push(battery("notes"))).toBeNull();
+      const kept = await served();
+      host.hide();
+      expect(await push(battery("notes", "trusted"))).toContain(
+        "Check repository access",
+      );
+      expect(await served()).toBe(kept);
     });
 
     test("a host that stops answering changes nothing that is served", async () => {

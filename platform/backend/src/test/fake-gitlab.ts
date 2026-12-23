@@ -10,7 +10,7 @@ import { HttpResponse, http } from "msw";
 export class FakeGitlab {
   readonly projects = new Map<string, FakeProject>();
   readonly groups: { id: number; full_path: string }[] = [];
-  readonly requests: { method: string; path: string }[] = [];
+  readonly requests: { method: string; path: string; folder?: string }[] = [];
   /** Branches a direct commit is refused on, as GitLab does for protected branches. */
   readonly protectedBranches = new Set<string>();
   /** Commit statuses posted, in order. */
@@ -155,6 +155,7 @@ export class FakeGitlab {
           this.requests.push({
             method: request.method,
             path: segments.join("/"),
+            folder: url.searchParams.get("path") ?? undefined,
           });
           return this.route({ request, url, segments });
         },
@@ -235,6 +236,7 @@ export class FakeGitlab {
           source_branch: string;
           target_branch: string;
           title: string;
+          description?: string;
         };
         const created: FakeMergeRequest = {
           iid: project.mergeRequests.length + 1,
@@ -242,6 +244,7 @@ export class FakeGitlab {
           targetBranch: body.target_branch,
           baseSha: project.branches.get(body.target_branch) ?? null,
           title: body.title,
+          description: body.description,
           state: "opened",
         };
         project.mergeRequests.push(created);
@@ -430,6 +433,7 @@ interface FakeMergeRequest {
   sourceBranch: string;
   targetBranch: string;
   title: string;
+  description?: string;
   state: "opened" | "merged" | "closed";
   /** The target branch's tip when the request was opened. */
   baseSha: string | null;

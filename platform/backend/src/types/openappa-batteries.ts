@@ -346,7 +346,7 @@ const BatteryCredentialViewSchema = z.object({
  * each person's own key from their connection to the server whose tool is
  * called. A check that names no tool, such as who is in an audience, names no
  * server either, so only the shared key can answer it. A battery whose own-key
- * scripts are all annotators lacks none: an annotator is asked about a call.
+ * scripts are all annotators that are sent the call's name lacks none.
  */
 const MissingSharedKeySchema = z.object({
   /** The variable to bind; null when the battery names no shared key at all. */
@@ -374,10 +374,10 @@ export const PolicyBatteryViewSchema = z.object({
   /** The shared variable that serves a person without a connection, by the variable of their own. */
   principalFallbacks: z.record(z.string(), z.string()),
   /**
-   * Set while it is on more than one MCP server, a script of it other than
-   * an annotator reads each person's own key, and no shared key with a value
-   * stands in; null otherwise. Its status does not change: checks that name a
-   * tool still work.
+   * Set while it is on more than one MCP server, a script of it reads each
+   * person's own key for a question that names no tool, and no shared key
+   * with a value stands in; null otherwise. Its status does not change:
+   * checks that name a tool still work.
    */
   missingSharedKey: z.union([MissingSharedKeySchema, z.null()]),
   credentialNotes: z.array(BatteryCredentialNoteSchema),

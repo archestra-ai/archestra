@@ -494,14 +494,19 @@ describe("battery helper bridge", () => {
 
     const uploadAcme = async (
       sharedServesAll: boolean,
-      /** Also list an audience's members with each person's own key. */
-      listsAudience = false,
+      /**
+       * What reads each person's own key for a question that names no tool:
+       * a script that lists an audience's members, or the check of a call
+       * that is sent one argument of the call and not its name.
+       */
+      namesNoTool: "nothing" | "audience" | "check" = "nothing",
     ) => {
+      const listsAudience = namesNoTool === "audience";
       const annotators = ["acme.own", "acme.address", "acme.everyone"];
       const declared = annotators
         .map(
           (name) =>
-            `[[policy.annotator]]\nname = "${name}"\nranks = ["suspicious"]\naudiences = ["self"]\n[[policy.tool]]\nname = "mcp/acme/${name.slice(5)}"\nannotator = "${name}"\n`,
+            `[[policy.annotator]]\nname = "${name}"\n${name === "acme.own" && namesNoTool === "check" ? `inputs = { subject = "$tool_call.arguments.id" }\n` : ""}ranks = ["suspicious"]\naudiences = ["self"]\n[[policy.tool]]\nname = "mcp/acme/${name.slice(5)}"\n${name === "acme.own" && namesNoTool === "check" ? `parameters = { type = "object", properties = { id = { type = "string" } }, required = ["id"] }\n` : ""}annotator = "${name}"\n`,
         )
         .join("");
       const base = "[policy]\nversion = 2\n";
@@ -1289,7 +1294,10 @@ describe("battery helper bridge", () => {
             rawName: string;
           }) => Promise<unknown>;
         },
-        battery: { sharedServesAll: boolean; listsAudience: boolean },
+        battery: {
+          sharedServesAll: boolean;
+          namesNoTool: "nothing" | "audience" | "check";
+        },
       ) => {
         // Its scripts run in the sandbox, so only a deployment with one takes
         // the target that reads each person's key.
@@ -1305,7 +1313,7 @@ describe("battery helper bridge", () => {
         });
         const packageHash = await uploadAcme(
           battery.sharedServesAll,
-          battery.listsAudience,
+          battery.namesNoTool,
         );
         const lacks = async () =>
           (
@@ -1338,7 +1346,7 @@ describe("battery helper bridge", () => {
       }) => {
         const { attachTo, lacks } = await attaching(
           { makeInternalMcpCatalog, makeTool },
-          { sharedServesAll: true, listsAudience: true },
+          { sharedServesAll: true, namesNoTool: "audience" },
         );
         // One server: every check reads the person's connection to it.
         expect(await attachTo("acme_one")).toBeNull();
@@ -1372,7 +1380,7 @@ describe("battery helper bridge", () => {
       }) => {
         const { attachTo } = await attaching(
           { makeInternalMcpCatalog, makeTool },
-          { sharedServesAll: false, listsAudience: true },
+          { sharedServesAll: false, namesNoTool: "audience" },
         );
         expect(await attachTo("acme_one")).toBeNull();
         expect(await attachTo("acme_two")).toEqual({
@@ -1389,10 +1397,27 @@ describe("battery helper bridge", () => {
         // tool, with or without a shared key.
         const { attachTo } = await attaching(
           { makeInternalMcpCatalog, makeTool },
-          { sharedServesAll: false, listsAudience: false },
+          { sharedServesAll: false, namesNoTool: "nothing" },
         );
         expect(await attachTo("acme_one")).toBeNull();
         expect(await attachTo("acme_two")).toBeNull();
+      });
+
+      test("the key for a check that is not sent the name of the tool", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        // Sent one argument of the call, the check does not say which
+        // server's tool was called.
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          { sharedServesAll: true, namesNoTool: "check" },
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toEqual({
+          variable: SHARED,
+          key: null,
+        });
       });
     });
 

@@ -85,6 +85,7 @@ import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { Tool as CatalogTool } from "@/types";
 import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
+import { MAX_SELF_SIZED_RESULT_BYTES } from "@/utils/tool-result-cap";
 
 /** Gateway token selected for the current call (see selectMCPGatewayToken). */
 export interface McpGatewayToken {
@@ -350,6 +351,7 @@ export function buildMcpGatewayTool(params: {
                 // — and all of them put the result through this file's
                 // bounded media extraction before a model sees it.
                 deliversMediaAsImageParts: true,
+                maxResultTextBytes: MAX_SELF_SIZED_RESULT_BYTES,
                 // EncryptedChat: a run_tool dispatch persists via mcpClient, so
                 // its stored row needs the same treatment as a direct call —
                 // encrypted under the conversation key, not redacted.

@@ -193,4 +193,10 @@ export interface ArchestraContext {
    * new call site is image-free until it opts in deliberately.
    */
   deliversMediaAsImageParts?: boolean;
+  /**
+   * The most UTF-8 bytes of result text the caller passes on; it cuts the rest
+   * off. A tool that returns a ranked list can leave out whole items to fit.
+   * Absent when the caller hands the result back whole, as the gateway does.
+   */
+  maxResultTextBytes?: number;
 }

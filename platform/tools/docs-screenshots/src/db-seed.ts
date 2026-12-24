@@ -5,6 +5,7 @@ import {
   AUTO_ROUTER,
   CHANNEL_BINDINGS,
   COLLEAGUES,
+  GOOGLE_WORKSPACE_SERVERS,
   CONNECTIONS,
   DESKTOP_DEVICE,
   KNOWLEDGE_BASE_AGENTS,
@@ -66,26 +67,30 @@ ON CONFLICT DO NOTHING;`);
   seedDesktopDevice(state);
   seedConnections(state);
   seedAutoRoutingHistory(state);
-  seedGoogleDriveTools(state);
+  seedGoogleWorkspaceTools(state);
 }
 
-function seedGoogleDriveTools(state: SeedState): void {
+function seedGoogleWorkspaceTools(state: SeedState): void {
   const ownerId = sql(state.users[COLLEAGUES[0].key] ?? state.users.persona);
-  runSql(`UPDATE mcp_server SET owner_id = ${ownerId} WHERE name = 'Google Drive' AND deleted_at IS NULL;
+  for (const server of GOOGLE_WORKSPACE_SERVERS) {
+    const name = sql(server.name);
+    const tool = sql(`${server.prefix}__${server.tool}`);
+    runSql(`UPDATE mcp_server SET owner_id = ${ownerId} WHERE name = ${name} AND deleted_at IS NULL;
 INSERT INTO mcp_server (name, catalog_id, server_type, owner_id, scope)
 SELECT name, id, 'remote', ${ownerId}, 'personal'
 FROM internal_mcp_catalog
-WHERE name = 'Google Drive'
+WHERE name = ${name}
   AND NOT EXISTS (
     SELECT 1 FROM mcp_server s WHERE s.catalog_id = internal_mcp_catalog.id AND s.deleted_at IS NULL
   );
 INSERT INTO tools (catalog_id, name, raw_name, description, parameters)
-SELECT id, 'google_drive__get_file_content', 'get_file_content', 'Read the content of a Google Drive file', '{}'::jsonb
+SELECT id, ${tool}, ${sql(server.tool)}, ${sql(server.toolDescription)}, '{}'::jsonb
 FROM internal_mcp_catalog
-WHERE name = 'Google Drive'
+WHERE name = ${name}
   AND NOT EXISTS (
-    SELECT 1 FROM tools t WHERE t.catalog_id = internal_mcp_catalog.id AND t.name = 'google_drive__get_file_content' AND t.deleted_at IS NULL
+    SELECT 1 FROM tools t WHERE t.catalog_id = internal_mcp_catalog.id AND t.name = ${tool} AND t.deleted_at IS NULL
   );`);
+  }
 }
 
 /** Rebuild only reserved fixture records so session-head triggers and ownership stay current. */

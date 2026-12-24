@@ -7,13 +7,7 @@ import {
   waitForAppReady,
 } from "../src/determinism";
 import { ARCHESTRA_URL, ONLY } from "../src/env";
-import {
-  assetPath,
-  type Card,
-  cutOutCard,
-  type Theme,
-  writeIfChanged,
-} from "../src/image";
+import { assetPath, type Theme, writeIfChanged } from "../src/image";
 import { SHOTS } from "../src/manifest";
 import { readSeedState } from "../src/seed";
 
@@ -23,10 +17,6 @@ const DOCS_SCREENSHOT_COOKIE = "archestra_docs_screenshot";
 // development build also shows the Next.js issues badge.
 const HIDE_TOASTS =
   "[data-sonner-toaster], nextjs-portal { display: none !important; }";
-// Shows a dialog alone and at whole pixels: its translucent border would let the
-// dimmed app through, and a centered dialog can start between two pixels.
-const SHOW_DIALOG_ALONE =
-  '[data-slot="dialog-overlay"], [data-slot="sheet-overlay"] { display: none !important; } [data-aria-hidden="true"] { visibility: hidden !important; } [role="dialog"] { animation: none !important; transition: none !important; box-shadow: none !important; inset: 24px auto auto 24px !important; translate: none !important; transform: none !important; }';
 
 const selected = SHOTS.filter(
   (shot) =>
@@ -59,15 +49,19 @@ for (const shot of selected) {
       const target = shot.target?.(page);
       if (target) await expect(target).toBeVisible();
       await normalizeIdentifiers(page, seed, target);
-      const isDialog = (await target?.getAttribute("role")) === "dialog";
       const options = {
         animations: "disabled",
         caret: "hide",
-        style: isDialog ? `${HIDE_TOASTS} ${SHOW_DIALOG_ALONE}` : HIDE_TOASTS,
+        style: HIDE_TOASTS,
       } as const;
-      const png = target
-        ? await captureTarget(target, options)
-        : await page.screenshot(options);
+      const png = !target
+        ? await page.screenshot(options)
+        : shot.margin === undefined
+          ? await target.screenshot(options)
+          : await page.screenshot({
+              ...options,
+              clip: await clipAlone(target, shot.margin),
+            });
 
       if (process.env.DOCS_SCREENSHOTS_RAW_OUTPUT) {
         const file = path.join(
@@ -86,28 +80,35 @@ for (const shot of selected) {
   }
 }
 
-/** Captures one element, cut out along its rounded corners when it has them. */
-async function captureTarget(
-  target: Locator,
-  options: Parameters<Locator["screenshot"]>[0],
-): Promise<Buffer> {
-  // The styles of the capture can move the element, so they apply first.
-  const style = await target.page().addStyleTag({ content: options?.style });
-  const card = await target.evaluate((element): Card => {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    const radius = Number.parseFloat(getComputedStyle(element).borderRadius);
-    const scale = window.devicePixelRatio;
-    return {
-      x: (x - Math.floor(x)) * scale,
-      y: (y - Math.floor(y)) * scale,
-      width: width * scale,
-      height: height * scale,
-      radius: (radius || 0) * scale,
-    };
+/**
+ * Leaves the target alone on the plain page and returns its box with a margin
+ * on every side, at whole pixels. Everything else is hidden, a dialog's dimmed
+ * backdrop included, so the margin shows only the page color.
+ */
+async function clipAlone(target: Locator, margin: number) {
+  await target.evaluate((element) => {
+    for (
+      let node: Element = element;
+      node.parentElement && node !== document.body;
+      node = node.parentElement
+    ) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling !== node && sibling instanceof HTMLElement) {
+          sibling.style.visibility = "hidden";
+        }
+      }
+    }
   });
-  const png = await target.screenshot(options);
-  await style.evaluate((element) => (element as Element).remove());
-  return card.radius > 0 ? cutOutCard(png, card) : png;
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The target of the shot has no box.");
+  const x = Math.floor(box.x - margin);
+  const y = Math.floor(box.y - margin);
+  return {
+    x,
+    y,
+    width: Math.ceil(box.x + box.width + margin) - x,
+    height: Math.ceil(box.y + box.height + margin) - y,
+  };
 }
 
 /** Waits for fonts, images, and skeleton loaders so the frame is final. */

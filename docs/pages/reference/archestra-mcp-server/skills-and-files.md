@@ -113,7 +113,7 @@ Required RBAC permission: `update` on the skill (granted per item)
 | [`read_file`](#read_file) | Read a persistent file directly, without copying it into the sandbox. | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`save_file`](#save_file) | Write bytes you are providing inline in this call — text or base64 included in the arguments — to the conversation's persistent files. | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`edit_file`](#edit_file) | Edit an existing persistent file by replacing a snippet, keeping its id and filename. | [`agent:read`](/docs/reference/permissions#agent:read) |
-| [`delete_file`](#delete_file) | Permanently delete a persistent file, identified by `id` (the `id` or `ref` from search_files, or a fileId from save_file) or by `filename`. | [`agent:read`](/docs/reference/permissions#agent:read) |
+| [`delete_file`](#delete_file) | Permanently delete a persistent file, identified by `id` (the `id` or `ref` from archestra__search_files, or a fileId from archestra__save_file) or by `filename`. | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`copy_file`](#copy_file) | Exchange a file between this chat and the app the user has open: copy a chat/project file or a chat attachment INTO the open app's file store (so the app can load it), or copy a file OUT of the app... | [`agent:read`](/docs/reference/permissions#agent:read) |
 
 ### search_files
@@ -125,7 +125,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `query` | `string` | No | Case-insensitive substring matched against filenames only. Omit it (or pass empty) to list the files (the first 200). |
-| `scope` | `"chat" \| "app"` | No | "chat" (default) = this chat's files; "app" = the files of the app the user has open, which is how you find what the app has produced before copying one out with copy_file. |
+| `scope` | `"chat" \| "app"` | No | "chat" (default) = this chat's files; "app" = the files of the app the user has open, which is how you find what the app has produced before copying one out with archestra__copy_file. |
 | `project_id` | `string` | No | Use this project's files instead of the current chat's — how you reach project files when working outside a chat (get_project returns the id). Only projects you own or that are shared with you can be used. Cannot be used from a chat that already belongs to a different project, nor combined with scope: "app". |
 
 #### Output
@@ -134,7 +134,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 |-------|------|----------|-------------|
 | `files` | `object[]` | Yes |  |
 | `files[].id` | `string \| null` | Yes | Row id (UUID), or null for a hand-placed file with no row. |
-| `files[].ref` | `string` | Yes | Stable handle for this file — pass it to read_file / upload_file / edit_file / delete_file. Works for hand-placed files too (where `id` is null). |
+| `files[].ref` | `string` | Yes | Stable handle for this file — pass it to archestra__read_file / archestra__upload_file / archestra__edit_file / archestra__delete_file. Works for hand-placed files too (where `id` is null). |
 | `files[].filename` | `string` | Yes |  |
 | `files[].mimeType` | `string` | Yes |  |
 | `files[].sizeBytes` | `number` | Yes |  |
@@ -148,7 +148,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | No | Id or ref of the file to read — the `id` or `ref` from search_files, or a fileId from save_file. |
+| `id` | `string` | No | Id or ref of the file to read — the `id` or `ref` from archestra__search_files, or a fileId from archestra__save_file. |
 | `filename` | `string` | No | Filename to read instead of `id`; rejected as ambiguous if more than one file shares the name. |
 | `offset` | `integer` | No | 1-based line number to start reading from. Defaults to 1. |
 | `limit` | `integer` | No | Maximum number of lines to read. Defaults to 2000. |
@@ -167,7 +167,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 | `startLine` | `number` | No |  |
 | `returnedLines` | `number` | No |  |
 | `truncated` | `boolean` | No | True when more lines follow the returned window (raise `offset` to continue). |
-| `content` | `string` | No | The returned window's text, WITHOUT the line numbers — the file's own bytes. Present for text reads so a structured consumer (an app via archestra.tools.call, which unwraps to structuredContent and never sees the text block) gets usable content instead of only metadata. The numbered rendering stays in the text output, where line numbers are what makes edit_file addressable. |
+| `content` | `string` | No | The returned window's text, WITHOUT the line numbers — the file's own bytes. Present for text reads so a structured consumer (an app via archestra.tools.call, which unwraps to structuredContent and never sees the text block) gets usable content instead of only metadata. The numbered rendering stays in the text output, where line numbers are what makes archestra__edit_file addressable. |
 
 ### save_file
 
@@ -203,9 +203,9 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | No | Id of the file to edit — the `id` or `ref` from search_files, or a fileId from save_file. |
+| `id` | `string` | No | Id of the file to edit — the `id` or `ref` from archestra__search_files, or a fileId from archestra__save_file. |
 | `filename` | `string` | No | Filename to edit instead of `id`; rejected as ambiguous if more than one file shares the name. |
-| `old_string` | `string` | Yes | The exact text to replace; must match the file's current content (read it first with read_file). Include enough surrounding context to be unique unless replace_all is set. |
+| `old_string` | `string` | Yes | The exact text to replace; must match the file's current content (read it first with archestra__read_file). Include enough surrounding context to be unique unless replace_all is set. |
 | `new_string` | `string` | Yes | The text to insert in place of old_string. |
 | `replace_all` | `boolean` | No | Replace every occurrence of old_string. Default false replaces a single occurrence and errors if old_string is not unique. |
 | `project_id` | `string` | No | Use this project's files instead of the current chat's — how you reach project files when working outside a chat (get_project returns the id). Only projects you own or that are shared with you can be used. Cannot be used from a chat that already belongs to a different project, nor combined with scope: "app". |
@@ -228,7 +228,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | No | Id of the file to delete — the `id` or `ref` from search_files, or a fileId from save_file. |
+| `id` | `string` | No | Id of the file to delete — the `id` or `ref` from archestra__search_files, or a fileId from archestra__save_file. |
 | `filename` | `string` | No | Filename to delete instead of `id`; rejected as ambiguous if more than one file shares the name. |
 | `project_id` | `string` | No | Use this project's files instead of the current chat's — how you reach project files when working outside a chat (get_project returns the id). Only projects you own or that are shared with you can be used. Cannot be used from a chat that already belongs to a different project, nor combined with scope: "app". |
 
@@ -250,7 +250,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 |-----------|------|----------|-------------|
 | `from` | `object` | Yes | Where the bytes come from: {"type":"chat_file","id"\|"filename"} \| {"type":"chat_attachment","attachmentId"\|"filename"} \| {"type":"app_file","id"\|"filename"}. |
 | `from.type` | `"chat_file" \| "chat_attachment" \| "app_file"` | Yes |  |
-| `from.id` | `string` | No | When `type="chat_file"`: File id from search_files. When `type="app_file"`: File id in the app's store. |
+| `from.id` | `string` | No | When `type="chat_file"`: File id from archestra__search_files. When `type="app_file"`: File id in the app's store. |
 | `from.filename` | `string` | No | When `type="chat_file"`: Filename instead of `id`; ambiguous names rejected. When `type="chat_attachment"`: Original filename of an attachment in this conversation (when you have no id). If the same name was attached more than once, the newest one wins. When `type="app_file"`: Filename instead of `id`. |
 | `from.attachmentId` | `string` | No | Id of an attachment uploaded to THIS conversation. |
 | `to` | `object` | Yes | Where the copy lands. |
@@ -287,7 +287,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `command` | `string` | Yes | Shell command to execute (bash). Runs in the sandbox's working directory (or `cwd` when provided). Returns text output only — use download_file for generated files. |
+| `command` | `string` | Yes | Shell command to execute (bash). Runs in the sandbox's working directory (or `cwd` when provided). Returns text output only — use archestra__download_file for generated files. |
 | `cwd` | `string` | No | Optional absolute path inside the container. Defaults to the sandbox's working directory (/home/sandbox). |
 | `timeoutSeconds` | `integer` | No | Optional wall-clock limit in seconds, capped at the deployment maximum. |
 | `target` | `object` | No | Which sandbox to use. Omit (or leave empty) for the conversation's default sandbox (created on first use), which holds the conversation's attachments. Pass `{ "fresh": true }` for a new empty sandbox, or `{ "id": "<uuid>" }` to target a specific one. |
@@ -347,7 +347,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `path` | `string` | Yes | Destination path inside the container — absolute under /skills or /home/sandbox, or relative to the sandbox's working directory. |
-| `source` | `object` | Yes | Where the file bytes come from. One of four shapes, each tagged by a `type`: a chat attachment (`{"type":"chat_attachment","attachmentId"\|"filename":...}`), inline base64 (`{"type":"base64","dataBase64":...}`), inline text (`{"type":"text","text":"print(1)"}`), or a file from the user's persistent files (`{"type":"my_file","filename":...}`, found via search_files). Use this to place input bytes; to create a file the sandbox will then run or read, write it with run_command instead. |
+| `source` | `object` | Yes | Where the file bytes come from. One of four shapes, each tagged by a `type`: a chat attachment (`{"type":"chat_attachment","attachmentId"\|"filename":...}`), inline base64 (`{"type":"base64","dataBase64":...}`), inline text (`{"type":"text","text":"print(1)"}`), or a file from the user's persistent files (`{"type":"my_file","filename":...}`, found via archestra__search_files). Use this to place input bytes; to create a file the sandbox will then run or read, write it with archestra__run_command instead. |
 | `source.type` | `"chat_attachment" \| "base64" \| "text" \| "my_file"` | Yes |  |
 | `source.attachmentId` | `string` | No | Id of an attachment in the current conversation. The bytes are copied directly and never enter your context. |
 | `source.filename` | `string` | No | When `type="chat_attachment"`: Original filename of an attachment in this conversation (when you have no id). If the same name was attached more than once, the newest one wins. When `type="my_file"`: Exact filename of a persistent file (when you have no id). |
@@ -355,7 +355,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 | `source.mimeType` | `string` | No |  |
 | `source.originalName` | `string` | No |  |
 | `source.text` | `string` | When `type="text"` | UTF-8 text content of the file. |
-| `source.id` | `string` | No | Id or ref of a persistent file, as returned by search_files (`id` for stored files, `ref` for hand-placed ones). |
+| `source.id` | `string` | No | Id or ref of a persistent file, as returned by archestra__search_files (`id` for stored files, `ref` for hand-placed ones). |
 | `target` | `object` | No | Which sandbox to use. Omit (or leave empty) for the conversation's default sandbox (created on first use), which holds the conversation's attachments. Pass `{ "fresh": true }` for a new empty sandbox, or `{ "id": "<uuid>" }` to target a specific one. |
 | `target.fresh` | `boolean` | No | Set true for a brand-new empty sandbox, without the conversation's attachments or earlier work; its id is returned. |
 | `target.id` | `string` | No | An existing sandbox id (UUID) returned by an earlier call. |

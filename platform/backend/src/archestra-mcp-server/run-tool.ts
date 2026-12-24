@@ -255,7 +255,7 @@ async function runToolHandler({
       message:
         controlShortName === TOOL_GET_REMEDY_PLANS_SHORT_NAME
           ? "[appa] The platform places the remedy-plans call itself when it blocks a call, and its result is already in the conversation. Do not call it."
-          : `[appa] Call ${fullName} directly, not through run_tool. Pass the same arguments to it.`,
+          : `[appa] Call ${fullName} directly, not through ${archestraMcpBranding.getToolName(TOOL_RUN_TOOL_SHORT_NAME)}. Pass the same arguments to it.`,
       toolName: requestedName,
     });
   }

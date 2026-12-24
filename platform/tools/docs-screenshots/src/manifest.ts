@@ -752,7 +752,7 @@ export const SHOTS: Shot[] = [
       await page.getByRole("option", { name: "Organization" }).click();
     },
     target: (page) => page.getByRole("dialog"),
-    margin: 24,
+    flat: true,
   },
   {
     asset:
@@ -795,7 +795,7 @@ export const SHOTS: Shot[] = [
       );
     },
     target: (page) => page.getByRole("dialog"),
-    margin: 24,
+    flat: true,
   },
   {
     asset:
@@ -805,7 +805,7 @@ export const SHOTS: Shot[] = [
       await page.getByRole("button", { name: "Install Google Drive" }).click();
     },
     target: (page) => page.getByRole("dialog"),
-    margin: 24,
+    flat: true,
   },
   {
     asset:
@@ -830,9 +830,14 @@ export const SHOTS: Shot[] = [
             if (other !== list) (other as HTMLElement).style.display = "none";
           }
         });
+      // The marker of an audience change lies on the card's left edge, where
+      // the shot is cut. A little room on that side keeps it whole.
+      await requestsCard(page).evaluate((card) => {
+        (card as HTMLElement).style.paddingLeft = "10px";
+      });
     },
     target: requestsCard,
-    margin: 24,
+    flat: true,
   },
   {
     asset: "automated_screenshots/platform-openappa_policy",

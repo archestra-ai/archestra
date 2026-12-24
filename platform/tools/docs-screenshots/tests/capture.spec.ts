@@ -56,14 +56,10 @@ for (const shot of selected) {
         caret: "hide",
         style: HIDE_TOASTS,
       } as const;
-      const png = !target
-        ? await page.screenshot(options)
-        : shot.margin === undefined
-          ? await target.screenshot(options)
-          : await page.screenshot({
-              ...options,
-              clip: await clipAlone(target, shot.margin),
-            });
+      if (target && shot.flat) await flatten(target);
+      const png = target
+        ? await target.screenshot(options)
+        : await page.screenshot(options);
 
       if (process.env.DOCS_SCREENSHOTS_RAW_OUTPUT) {
         const file = path.join(
@@ -83,34 +79,28 @@ for (const shot of selected) {
 }
 
 /**
- * Leaves the target alone on the plain page and returns its box with a margin
- * on every side, at whole pixels. Everything else is hidden, a dialog's dimmed
- * backdrop included, so the margin shows only the page color.
+ * Makes the target a plain rectangle for the shot. Its corners are squared, so
+ * none shows what is behind it. A dialog also moves to whole pixels, and its
+ * dimmed backdrop takes the page color, which its translucent border lets through.
  */
-async function clipAlone(target: Locator, margin: number) {
+async function flatten(target: Locator) {
   await target.evaluate((element) => {
-    for (
-      let node: Element = element;
-      node.parentElement && node !== document.body;
-      node = node.parentElement
-    ) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling !== node && sibling instanceof HTMLElement) {
-          sibling.style.visibility = "hidden";
-        }
-      }
+    if (!(element instanceof HTMLElement)) return;
+    element.style.borderRadius = "0";
+    element.style.boxShadow = "none";
+    if (element.getAttribute("role") !== "dialog") return;
+    Object.assign(element.style, {
+      animation: "none",
+      inset: "24px auto auto 24px",
+      transform: "none",
+      translate: "none",
+    });
+    for (const overlay of document.querySelectorAll<HTMLElement>(
+      '[data-slot="dialog-overlay"], [data-slot="sheet-overlay"]',
+    )) {
+      overlay.style.background = "var(--background)";
     }
   });
-  const box = await target.boundingBox();
-  if (!box) throw new Error("The target of the shot has no box.");
-  const x = Math.floor(box.x - margin);
-  const y = Math.floor(box.y - margin);
-  return {
-    x,
-    y,
-    width: Math.ceil(box.x + box.width + margin) - x,
-    height: Math.ceil(box.y + box.height + margin) - y,
-  };
 }
 
 /** Waits for fonts, images, and skeleton loaders so the frame is final. */

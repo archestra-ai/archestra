@@ -25,8 +25,8 @@
     <filter id="f" x="-20%" y="-40%" width="140%" height="200%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#1c1917" flood-opacity=".25"/></filter>
     <clipPath id="w"><rect x="44" y="32" width="712" height="366" rx="14"/></clipPath>
   </defs>
-  <rect width="800" height="430" rx="16" fill="#fbf3ec"/>
-  <rect x=".5" y=".5" width="799" height="429" rx="15.5" fill="none" stroke="#e8d1c4"/>
+  <rect width="800" height="430" fill="#fbf3ec"/>
+  <rect x=".5" y=".5" width="799" height="429" fill="none" stroke="#e8d1c4"/>
   <rect x="44" y="32" width="712" height="366" rx="14" fill="#fff" filter="url(#s)"/>
   <g clip-path="url(#w)">
     <rect x="44" y="100" width="712" height="298" fill="#F3F1EF"/>

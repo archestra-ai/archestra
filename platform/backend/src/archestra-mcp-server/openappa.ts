@@ -1781,6 +1781,8 @@ async function enforced(
       served: battery.served,
       // What each person's own connection to the server supplies to its checks.
       principalCredentials: battery.principalCredentials,
+      // The shared key it needs on several servers and does not have.
+      missingSharedKey: battery.missingSharedKey,
       servers: battery.servers,
     })),
     credentialBindings: declarations.credentialBindings,

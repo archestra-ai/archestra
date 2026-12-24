@@ -492,12 +492,21 @@ describe("battery helper bridge", () => {
       stderr: "",
     };
 
-    const uploadAcme = async (sharedServesAll: boolean) => {
+    const uploadAcme = async (
+      sharedServesAll: boolean,
+      /**
+       * What reads each person's own key for a question that names no tool:
+       * a script that lists an audience's members, or the check of a call
+       * that is sent one argument of the call and not its name.
+       */
+      namesNoTool: "nothing" | "audience" | "check" = "nothing",
+    ) => {
+      const listsAudience = namesNoTool === "audience";
       const annotators = ["acme.own", "acme.address", "acme.everyone"];
       const declared = annotators
         .map(
           (name) =>
-            `[[policy.annotator]]\nname = "${name}"\nranks = ["suspicious"]\naudiences = ["self"]\n[[policy.tool]]\nname = "mcp/acme/${name.slice(5)}"\nannotator = "${name}"\n`,
+            `[[policy.annotator]]\nname = "${name}"\n${name === "acme.own" && namesNoTool === "check" ? `inputs = { subject = "$tool_call.arguments.id" }\n` : ""}ranks = ["suspicious"]\naudiences = ["self"]\n[[policy.tool]]\nname = "mcp/acme/${name.slice(5)}"\n${name === "acme.own" && namesNoTool === "check" ? `parameters = { type = "object", properties = { id = { type = "string" } }, required = ["id"] }\n` : ""}annotator = "${name}"\n`,
         )
         .join("");
       const base = "[policy]\nversion = 2\n";
@@ -515,7 +524,7 @@ describe("battery helper bridge", () => {
           { path: "look.py", text: "print('{}')\n" },
           {
             path: "multi-user.toml",
-            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n`,
+            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n${listsAudience ? `[externals.audience.acme]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}selectors = [{ template = "members" }]\n` : ""}`,
           },
         ],
       });
@@ -1269,6 +1278,147 @@ describe("battery helper bridge", () => {
       expect(
         installs.filter(({ batteryName }) => batteryName === "acme"),
       ).toHaveLength(2);
+    });
+
+    describe("says which shared key it lacks on several servers", () => {
+      /** Attaches the battery to one more server and reads what it lacks. */
+      const attaching = async (
+        make: {
+          makeInternalMcpCatalog: (params: {
+            organizationId: string;
+            name: string;
+          }) => Promise<{ id: string }>;
+          makeTool: (params: {
+            catalogId: string;
+            name: string;
+            rawName: string;
+          }) => Promise<unknown>;
+        },
+        battery: {
+          sharedServesAll: boolean;
+          namesNoTool: "nothing" | "audience" | "check";
+        },
+      ) => {
+        // Its scripts run in the sandbox, so only a deployment with one takes
+        // the target that reads each person's key.
+        vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(
+          true,
+        );
+        await shareKey("acme-url", "https://acme.example");
+        await openappaBatteriesService.setCredentialBinding({
+          userId,
+          organizationId,
+          variable: URL_VARIABLE,
+          key: "acme-url",
+        });
+        const packageHash = await uploadAcme(
+          battery.sharedServesAll,
+          battery.namesNoTool,
+        );
+        const lacks = async () =>
+          (
+            await openappaBatteriesService.policyDeclarations(organizationId)
+          ).batteries.find(({ name }) => name === "acme")?.missingSharedKey;
+        return {
+          lacks,
+          attachTo: async (name: string) => {
+            const catalogId = (
+              await make.makeInternalMcpCatalog({ organizationId, name })
+            ).id;
+            await make.makeTool({
+              catalogId,
+              name: `${name}__own`,
+              rawName: "own",
+            });
+            await openappaBatteriesService.createInstall({
+              userId,
+              organizationId,
+              install: { batteryName: "acme", catalogId, packageHash },
+            });
+            return lacks();
+          },
+        };
+      };
+
+      test("the key that stands in for each person's own, until it has a value", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        const { attachTo, lacks } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          { sharedServesAll: true, namesNoTool: "audience" },
+        );
+        // One server: every check reads the person's connection to it.
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toEqual({
+          variable: SHARED,
+          key: null,
+        });
+        await shareKey("acme-shared", "shared-key");
+        await openappaBatteriesService.setCredentialBinding({
+          userId,
+          organizationId,
+          variable: SHARED,
+          key: "acme-shared",
+        });
+        expect(await lacks()).toBeNull();
+        // A bound key whose value is gone answers nothing either.
+        await RuntimeCredentialConnectionModel.delete({
+          organizationId,
+          scope: "organization",
+          credentialId: "acme-shared",
+        });
+        expect(await lacks()).toEqual({
+          variable: SHARED,
+          key: "acme-shared",
+        });
+      });
+
+      test("none to bind, where the battery names no shared key", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          { sharedServesAll: false, namesNoTool: "audience" },
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toEqual({
+          variable: null,
+          key: null,
+        });
+      });
+
+      test("nothing, where only checks of tool calls read each person's key", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        // A check of a call reads the connection to the server that has the
+        // tool, with or without a shared key.
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          { sharedServesAll: false, namesNoTool: "nothing" },
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toBeNull();
+      });
+
+      test("the key for a check that is not sent the name of the tool", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        // Sent one argument of the call, the check does not say which
+        // server's tool was called.
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          { sharedServesAll: true, namesNoTool: "check" },
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toEqual({
+          variable: SHARED,
+          key: null,
+        });
+      });
     });
 
     describe("never takes for a person's own key", () => {

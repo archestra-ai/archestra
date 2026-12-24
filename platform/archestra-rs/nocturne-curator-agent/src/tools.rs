@@ -282,6 +282,19 @@ impl ScopeInsights {
         });
         Err(FinishRefusal::PendingLeftOpen(told.collect()))
     }
+
+    /// The open proposals `submitted` would replace with one of the same kind: often the same
+    /// again in other words, which people would have to read twice. One that adds policy rules
+    /// does more by itself.
+    fn restated(&self, submitted: &SubmitProposalArgs) -> Vec<&PendingProposal> {
+        let brings_policy = (submitted.handoff.as_ref()).is_some_and(|h| h.policy.is_some());
+        let same = |p: &&PendingProposal| {
+            p.change == submitted.change
+                && (p.has_policy || !brings_policy)
+                && (p.insight_ids.iter()).any(|id| submitted.insight_ids.contains(id))
+        };
+        self.pending.iter().filter(same).collect()
+    }
 }
 
 /// Deterministic progress ledger reconstructed from replayed tool calls.
@@ -381,6 +394,7 @@ pub fn build_tools(
         }),
         Arc::new(SubmitProposalTool {
             link: Arc::clone(link),
+            known_insights: Arc::clone(&known_insights),
             ledger: Arc::clone(&ledger),
         }),
         Arc::new(SkipInsightsTool {
@@ -1096,6 +1110,7 @@ impl Tool for ResolveTargetTool {
 
 struct SubmitProposalTool {
     link: Arc<HostLink>,
+    known_insights: Arc<ScopeInsights>,
     /// Shared progress ledger: an accepted submission marks its insights covered and clears any
     /// earlier skip for them.
     ledger: Arc<Mutex<CuratorLedger>>,
@@ -1166,7 +1181,7 @@ impl Tool for SubmitProposalTool {
                             "title": {"type": "string"},
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
                             "problem": {"type": "string", "description": "The observed symptoms and their impact."},
-                            "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
+                            "recommended_action": {"type": "string", "description": "The concrete next step. For a coding agent, the brief it starts from. For a human, the decision you recommend, written so that they can answer yes, then why it and not the next best option, and what it costs."},
                             "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."},
                             "policy": {
                                 "type": ["object", "null"],
@@ -1197,7 +1212,8 @@ impl Tool for SubmitProposalTool {
                             "additionalProperties": false
                         }
                     },
-                    "rationale": {"type": "string", "description": "In plain words: what broke, in which situation, and what this change does about it."}
+                    "rationale": {"type": "string", "description": "In plain words: what broke, in which situation, and what this change does about it."},
+                    "beyond_open": {"type": ["string", "null"], "description": "Only after this submission was refused for an open proposal of the same insight: what a person gets from this one that the open one does not give."}
                 },
                 "required": ["insight_ids", "change", "target", "edits", "citations", "grounding", "rationale"],
                 "additionalProperties": false
@@ -1205,10 +1221,25 @@ impl Tool for SubmitProposalTool {
         )
     }
 
-    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+    fn call(&self, mut args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
         let ledger = Arc::clone(&self.ledger);
+        let known = Arc::clone(&self.known_insights);
         Box::pin(async move {
+            // For this check alone: the host does not know the field.
+            let beyond = args.as_object_mut().and_then(|a| a.remove("beyond_open"));
+            let says_why = beyond.is_some_and(|b| b.as_str().is_some_and(|b| !b.trim().is_empty()));
+            if !says_why {
+                let typed = parse_args::<ModelSubmitProposalArgs>(args.clone())?;
+                let typed = SubmitProposalArgs::try_from(typed)
+                    .map_err(|err| eyre::eyre!("invalid arguments: {err}"))?;
+                let open = known.restated(&typed);
+                eyre::ensure!(
+                    open.is_empty(),
+                    "not submitted yet: people can already act on these open proposals of the same kind for the same insights, and yours would replace them. Does yours give them something more: a concrete edit, a decision they can say yes to, a cause the open one misses, new evidence that changes what to do? Then submit it again with beyond_open saying what. Other words, another order or a new title are not more: then skip those insights as pending_stands, and submit yours only for what is left.\n```json\n{}\n```",
+                    serde_json::to_string_pretty(&open)?
+                );
+            }
             let (submitted, result) = relay_host_call::<
                 ModelSubmitProposalArgs,
                 SubmitProposalArgs,
@@ -1965,6 +1996,7 @@ mod tests {
             target: "AGENTS.md".into(),
             rationale_excerpt: "why".into(),
             text_excerpt: "- a rule".into(),
+            has_policy: false,
         }
     }
 
@@ -1998,6 +2030,58 @@ mod tests {
         // The last turn keeps the reason it was given.
         let last = tool(true).settle(as_of("I-1", SkipReason::AlreadyCovered));
         assert_eq!(last.unwrap().skipped.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_proposal_like_the_open_one_says_what_it_adds() {
+        let link = Arc::new(HostLink::new(
+            PathBuf::from("/nonexistent.sock"),
+            BearerToken::new("t".into()),
+        ));
+        let submit = async |open: PendingProposal, change: &str, more: Value| {
+            let tools = build_tools(
+                None,
+                None,
+                &link,
+                vec![summary("I-1", 1.0, "a"), summary("I-2", 1.0, "b")],
+                &[open],
+                10,
+                Arc::new(Mutex::new(None)),
+            );
+            let mut args = json!({
+                "insight_ids": ["I-1", "I-2"], "change": change,
+                "target": {"kind": "repo_handoff"}, "edits": [], "citations": [],
+                "grounding": [], "rationale": "why",
+            });
+            let more = more.as_object().unwrap().clone();
+            args.as_object_mut().unwrap().extend(more);
+            let refused = call_in(&tools, "submit_proposal", args).await.unwrap_err();
+            // Else it went on to the host, which is not there.
+            refused.to_string().contains("\"proposal_id\": \"p1\"")
+        };
+        let handoff = |has_policy| PendingProposal {
+            change: crate::ipc::Change::Handoff,
+            has_policy,
+            ..open(&["I-1"])
+        };
+        let policy = json!({"handoff": {
+            "title": "t", "owner": "coding_agent", "problem": "p", "recommended_action": "a",
+            "done_condition": "d", "policy": {"rules": "r", "risk": "x", "allowed": "y"},
+        }});
+        assert!(submit(handoff(false), "handoff", json!({})).await);
+        assert!(submit(handoff(false), "handoff", json!({"beyond_open": " "})).await);
+        assert!(submit(handoff(true), "handoff", policy.clone()).await);
+        assert!(!submit(handoff(false), "handoff", policy).await);
+        assert!(
+            !submit(
+                handoff(false),
+                "handoff",
+                json!({"beyond_open": "an option"})
+            )
+            .await
+        );
+        assert!(!submit(handoff(false), "setup", json!({})).await);
+        assert!(!submit(open(&["I-3"]), "rule", json!({})).await);
     }
 
     #[test]

@@ -570,6 +570,7 @@ mod tests {
                 target: "AGENTS.md".into(),
                 rationale_excerpt: String::new(),
                 text_excerpt: String::new(),
+                has_policy: false,
             }],
             outcome: Some(ScopeOutcome::Done {
                 skipped: vec![Skipped {

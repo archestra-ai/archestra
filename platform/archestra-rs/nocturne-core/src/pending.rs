@@ -71,6 +71,9 @@ pub struct PendingProposal {
     pub rationale_excerpt: String,
     /// The text it adds, or what a handoff asks for and of whom.
     pub text_excerpt: String,
+    /// It is a handoff that carries tested policy rules.
+    #[serde(default)]
+    pub has_policy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -161,6 +164,7 @@ fn told(p: &StoredPending, insight_ids: Vec<InsightId>) -> PendingProposal {
         },
         rationale_excerpt: excerpt(body["rationale"].as_str().unwrap_or_default()),
         text_excerpt: excerpt(&text.join("\n")),
+        has_policy: body["handoff"]["policy"].is_object(),
     }
 }
 

@@ -2622,12 +2622,12 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
           await openappaBatteriesService.recompileOrganizations([
             pendingInvitation.organizationId,
           ]);
-          return;
+        } else {
+          logger.debug(
+            { email: user.email },
+            "[auth:afterHook] No pending invitation found for user",
+          );
         }
-        logger.debug(
-          { email: user.email },
-          "[auth:afterHook] No pending invitation found for user",
-        );
       } catch (error) {
         logger.error({ err: error }, "❌ Failed to auto-accept invitation:");
       }

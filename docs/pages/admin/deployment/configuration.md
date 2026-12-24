@@ -820,6 +820,15 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Before enabling, check that your providers use supported endpoints and that the environment permits their metadata, registration and token hosts. HTTP/private production providers and providers redirecting token POSTs require compatibility mode. Disabling restores compatibility without rotating tokens, clearing credentials or forcing reconnection.
   - This setting does not change incoming OAuth authentication to Archestra, the Connection page, LLM provider networking or other outbound URL consumers.
 
+- **`ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL`** - Public URL of this instance's OAuth client metadata document. Archestra signs in to MCP servers that support [Client ID Metadata Documents](/docs/mcp/servers/adding#headers-and-oauth-settings) with this URL as its client ID.
+  - Default: unset. Archestra uses `<ARCHESTRA_FRONTEND_URL>/api/mcp/oauth/client-metadata.json`, which the MCP server's sign-in service must reach.
+  - Set it when the sign-in service cannot reach [`ARCHESTRA_FRONTEND_URL`](/docs/admin/deployment/configuration#ARCHESTRA_FRONTEND_URL), for example in a private network. Then make the URL serve the document: forward it to `/api/mcp/oauth/client-metadata.json` on Archestra, or host a copy of that document there.
+  - Values: an HTTPS URL with a path, for example `https://cimd.example.com/archestra.json`. No fragment and no user name or password.
+  - With this set, the document has no `client_uri`. Its redirect URI stays `<ARCHESTRA_FRONTEND_URL>/oauth-callback`, which only the user's browser must reach.
+
+- **`ARCHESTRA_MCP_OAUTH_CLIENT_NAME`** - The name in this instance's OAuth client metadata document. MCP sign-in pages show it to the user.
+  - Default: unset. The name is `Archestra Platform`. With [`ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING`](/docs/admin/deployment/configuration#ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING) on, it is the **App Name** set in **Settings > Appearance**.
+
 - **`ARCHESTRA_MCP_SERVER_TOOLS_REFRESH_INTERVAL_MINUTES`** - Re-syncs every installed MCP server's tools and Skills from the live server at this interval, in minutes.
   - Default: unset (no periodic refresh)
   - Values: a positive whole number, for example `30`. `0` disables it.

@@ -79,6 +79,8 @@ import config, {
   parseOptionalNamespace,
   parseOptionalPort,
   parseOtelCaptureContent,
+  parseMcpOAuthClientMetadataUrl,
+  parseMcpOAuthClientName,
   parseProcessType,
   parseRefreshTokenReuseGraceSeconds,
   parseRetentionDays,
@@ -568,6 +570,44 @@ describe("parseSpiffeTrustDomain", () => {
         }),
       ).toThrow(/SPIFFE trust domain/);
     }
+  });
+});
+
+describe("parseMcpOAuthClientMetadataUrl", () => {
+  test("is unset when blank", () => {
+    expect(parseMcpOAuthClientMetadataUrl(undefined)).toBeUndefined();
+    expect(parseMcpOAuthClientMetadataUrl("  ")).toBeUndefined();
+  });
+
+  test("keeps a valid client ID URL exactly as written", () => {
+    expect(
+      parseMcpOAuthClientMetadataUrl(
+        " https://cimd.Example.com/archestra/client-metadata.json?v=1 ",
+      ),
+    ).toBe("https://cimd.Example.com/archestra/client-metadata.json?v=1");
+    expect(
+      parseMcpOAuthClientMetadataUrl("http://localhost:4000/cimd.json"),
+    ).toBe("http://localhost:4000/cimd.json");
+  });
+
+  test.each([
+    ["not a URL", "client-metadata.json", /it is not a URL/],
+    ["plain HTTP", "http://cimd.example.com/doc.json", /does not use https/],
+    ["no path", "https://cimd.example.com/", /has no path/],
+    ["a fragment", "https://cimd.example.com/doc.json#x", /fragment/],
+    ["an empty fragment", "https://cimd.example.com/doc.json#", /fragment/],
+    ["credentials", "https://u:p@cimd.example.com/doc.json", /credentials/],
+    ["a dot segment", "https://cimd.example.com/a/../doc.json", /segment/],
+  ])("rejects %s", (_name, rawValue, message) => {
+    expect(() => parseMcpOAuthClientMetadataUrl(rawValue)).toThrow(message);
+  });
+});
+
+describe("parseMcpOAuthClientName", () => {
+  test("trims a name and leaves a blank one unset", () => {
+    expect(parseMcpOAuthClientName(" Acme Archestra ")).toBe("Acme Archestra");
+    expect(parseMcpOAuthClientName(" ")).toBeUndefined();
+    expect(parseMcpOAuthClientName(undefined)).toBeUndefined();
   });
 });
 

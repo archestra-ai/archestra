@@ -48,7 +48,7 @@ overrides:
   shell-quote: '>=1.11.0'
   ws@>=8: '>=8.23.0'
   botframework-streaming>ws: '>=8.23.0'
-  websocket-driver: 0.8.3
+  websocket-driver: '>=0.8.3 <1'
   next: '-'
   form-data@>=4: '>=4.0.6'
   form-data@<4: '>=3.0.5 <4'
@@ -58,8 +58,8 @@ overrides:
   glob: 11.1.0
   esbuild: '>=0.28.1'
   adm-zip: 0.6.1
-  follow-redirects: 1.16.2
-  cross-spawn: 7.1.2
+  follow-redirects: '>=1.16.2 <2'
+  cross-spawn: '>=7.1.2 <8'
   mdast-util-to-hast: 13.2.1
   express: 5.2.0
   express-rate-limit: 8.3.1

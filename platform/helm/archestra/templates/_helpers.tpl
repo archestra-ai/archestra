@@ -188,8 +188,11 @@ When Kubernetes supplies the limit at pod startup, reserve its supported maximum
 {{/*
 Divide the connection budget across web and worker rollout pods. Each pod
 reserves its Guardrails pool, ten cache connections and two notification listeners. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
+Returns the split as JSON (budget, peakPods, connectionsPerPod, cache,
+listeners, guardrails, reserved, poolMax) so the pool env var and NOTES.txt
+read the same numbers.
 */}}
-{{- define "archestra-platform.databasePoolMax" -}}
+{{- define "archestra-platform.databaseBudgetSplit" -}}
 {{- $webReplicas := int .Values.archestra.replicaCount -}}
 {{- if .Values.archestra.horizontalPodAutoscaler.enabled -}}
   {{- $webReplicas = int .Values.archestra.horizontalPodAutoscaler.maxReplicas -}}
@@ -200,6 +203,65 @@ reserves its Guardrails pool, ten cache connections and two notification listene
   {{- $peakPods = add $peakPods $workerPods -}}
 {{- end -}}
 {{- $peakPods = max 1 $peakPods -}}
+{{- $budget := int .Values.archestra.database.connectionBudget -}}
+{{- $connectionsPerPod := div $budget $peakPods -}}
+{{- $cache := 10 -}}
+{{- $listeners := 2 -}}
+{{- $guardrails := int (include "archestra-platform.guardrailsPoolReserve" .) -}}
+{{- $reserved := add $cache $listeners $guardrails -}}
+{{- if le $connectionsPerPod $reserved -}}
+  {{- fail (printf "Configuration error: archestra.database.connectionBudget (%d) must provide at least %d connections (1 query, %d cache, %d listeners, %d Guardrails) for each of the %d peak backend pods." $budget (add1 $reserved) $cache $listeners $guardrails $peakPods) -}}
+{{- end -}}
+{{- dict "budget" $budget "peakPods" $peakPods "connectionsPerPod" $connectionsPerPod "cache" $cache "listeners" $listeners "guardrails" $guardrails "reserved" $reserved "poolMax" (min 500 (sub $connectionsPerPod $reserved)) | toJson -}}
+{{- end }}
+
+{{/*
+"true" when ARCHESTRA_DATABASE_POOL_MAX comes from somewhere other than the
+chart's pool sizing: archestra.env, envWithValueFrom, envFromSecrets, or an
+unprefixed envFrom source. Validates archestra.database.poolMaxFromEnvFrom.
+*/}}
+{{- define "archestra-platform.databasePoolProvided" -}}
+{{- $databasePoolProvided := hasKey .Values.archestra.env "ARCHESTRA_DATABASE_POOL_MAX" }}
+{{- range .Values.archestra.envWithValueFrom }}
+  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
+{{- end }}
+{{- range .Values.archestra.envFromSecrets }}
+  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
+{{- end }}
+{{- $bulkPool := .Values.archestra.database.poolMaxFromEnvFrom }}
+{{- if ne (toString $bulkPool) "<nil>" }}
+  {{- if not (kindIs "bool" $bulkPool) }}
+    {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom must be true, false, or null." }}
+  {{- end }}
+  {{- if $bulkPool }}
+    {{- if not .Values.archestra.envFrom }}
+      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires archestra.envFrom." }}
+    {{- end }}
+    {{- $hasUnprefixedSource := false }}
+    {{- range .Values.archestra.envFrom }}
+      {{- if not .prefix }}{{- $hasUnprefixedSource = true }}{{- end }}
+    {{- end }}
+    {{- if not $hasUnprefixedSource }}
+      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires an unprefixed envFrom source supplying ARCHESTRA_DATABASE_POOL_MAX." }}
+    {{- end }}
+    {{- if or $databasePoolProvided (ne (toString .Values.archestra.database.poolMax) "<nil>") }}
+      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom cannot be combined with an explicit pool override." }}
+    {{- end }}
+    {{- $databasePoolProvided = true }}
+  {{- end }}
+{{- else if and (not $databasePoolProvided) (eq (toString .Values.archestra.database.poolMax) "<nil>") }}
+  {{/* Preserve existing bulk environment imports on upgrade. Helm cannot
+       inspect their keys; explicit env would silently override a supplied pool.
+       Prefixed sources cannot supply ARCHESTRA_DATABASE_POOL_MAX. */}}
+  {{- range .Values.archestra.envFrom }}
+    {{- if not .prefix }}{{- $databasePoolProvided = true }}{{- end }}
+  {{- end }}
+{{- end }}
+{{- if $databasePoolProvided }}true{{ end }}
+{{- end }}
+
+{{/* Per-pod query pool: an explicit poolMax, else the connection budget split. */}}
+{{- define "archestra-platform.databasePoolMax" -}}
 {{- $configuredPoolMax := .Values.archestra.database.poolMax -}}
 {{- if ne (toString $configuredPoolMax) "<nil>" -}}
   {{- if or (lt (int $configuredPoolMax) 1) (gt (int $configuredPoolMax) 500) -}}
@@ -207,14 +269,7 @@ reserves its Guardrails pool, ten cache connections and two notification listene
   {{- end -}}
   {{- int $configuredPoolMax -}}
 {{- else -}}
-  {{- $budget := int .Values.archestra.database.connectionBudget -}}
-  {{- $connectionsPerPod := div $budget $peakPods -}}
-  {{- $guardrails := int (include "archestra-platform.guardrailsPoolReserve" .) -}}
-  {{- $reserved := add 12 $guardrails -}}
-  {{- if le $connectionsPerPod $reserved -}}
-    {{- fail (printf "Configuration error: archestra.database.connectionBudget (%d) must provide at least %d connections (1 query, 10 cache, 2 listeners, %d Guardrails) for each of the %d peak backend pods." $budget (add1 $reserved) $guardrails $peakPods) -}}
-  {{- end -}}
-  {{- min 500 (sub $connectionsPerPod $reserved) -}}
+  {{- (include "archestra-platform.databaseBudgetSplit" . | fromJson).poolMax | int -}}
 {{- end -}}
 {{- end }}
 
@@ -335,42 +390,7 @@ producing a duplicate env entry.
   value: {{ .Values.archestra.migrationJob.enabled | quote }}
 {{- end }}
 {{- include "archestra-platform.databaseEnv" . }}
-{{- $databasePoolProvided := hasKey .Values.archestra.env "ARCHESTRA_DATABASE_POOL_MAX" }}
-{{- range .Values.archestra.envWithValueFrom }}
-  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
-{{- end }}
-{{- range .Values.archestra.envFromSecrets }}
-  {{- if eq .name "ARCHESTRA_DATABASE_POOL_MAX" }}{{- $databasePoolProvided = true }}{{- end }}
-{{- end }}
-{{- $bulkPool := .Values.archestra.database.poolMaxFromEnvFrom }}
-{{- if ne (toString $bulkPool) "<nil>" }}
-  {{- if not (kindIs "bool" $bulkPool) }}
-    {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom must be true, false, or null." }}
-  {{- end }}
-  {{- if $bulkPool }}
-    {{- if not .Values.archestra.envFrom }}
-      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires archestra.envFrom." }}
-    {{- end }}
-    {{- $hasUnprefixedSource := false }}
-    {{- range .Values.archestra.envFrom }}
-      {{- if not .prefix }}{{- $hasUnprefixedSource = true }}{{- end }}
-    {{- end }}
-    {{- if not $hasUnprefixedSource }}
-      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom requires an unprefixed envFrom source supplying ARCHESTRA_DATABASE_POOL_MAX." }}
-    {{- end }}
-    {{- if or $databasePoolProvided (ne (toString .Values.archestra.database.poolMax) "<nil>") }}
-      {{- fail "Configuration error: archestra.database.poolMaxFromEnvFrom cannot be combined with an explicit pool override." }}
-    {{- end }}
-    {{- $databasePoolProvided = true }}
-  {{- end }}
-{{- else if and (not $databasePoolProvided) (eq (toString .Values.archestra.database.poolMax) "<nil>") }}
-  {{/* Preserve existing bulk environment imports on upgrade. Helm cannot
-       inspect their keys; explicit env would silently override a supplied pool.
-       Prefixed sources cannot supply ARCHESTRA_DATABASE_POOL_MAX. */}}
-  {{- range .Values.archestra.envFrom }}
-    {{- if not .prefix }}{{- $databasePoolProvided = true }}{{- end }}
-  {{- end }}
-{{- end }}
+{{- $databasePoolProvided := eq (include "archestra-platform.databasePoolProvided" . | trim) "true" }}
 {{/* An omitted budget preserves the backend default on upgrade. Check for nil
      explicitly so zero budgets still reach validation instead of opting out. */}}
 {{- $databasePoolConfigured := or (ne (toString .Values.archestra.database.poolMax) "<nil>") (ne (toString .Values.archestra.database.connectionBudget) "<nil>") }}

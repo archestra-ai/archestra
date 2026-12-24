@@ -72,9 +72,6 @@ pub struct ObservedApp {
     pub has_plan: bool,
     /// The revision of its setup.
     pub revision: u64,
-    /// Its LLM proxy, where that needs an admin's key for it.
-    #[serde(default)]
-    pub proxy: Option<manifest::ProxyOffer>,
 }
 
 /// One Nocturne proposal, as the menu shows it.
@@ -152,7 +149,6 @@ async fn observe_manifest(base_url: &str) -> Observation {
                         enabled: app.enabled,
                         has_plan: app.has_plan,
                         revision: app.revision,
-                        proxy: app.proxy,
                     })
                     .collect(),
             ),
@@ -377,7 +373,6 @@ mod tests {
                 enabled: true,
                 has_plan: true,
                 revision: 3,
-                proxy: Some(manifest::ProxyOffer::NeedsKey),
             }]),
             sign_in: true,
             proposals: vec![ObservedProposal {

@@ -212,8 +212,8 @@ export const INSTALLER_CLIENT_KEY_PROVIDERS: Record<
   "grok-build": ["xai", "openai", "anthropic"],
   "claude-code": ["anthropic", "bedrock"],
   "claude-desktop": ["anthropic"],
-  // Its gateway setting speaks the Gemini API.
-  antigravity: ["gemini"],
+  // Antigravity sends its model requests to its own service only.
+  antigravity: [],
   cursor: MODEL_ROUTER_SUPPORTED_PROVIDERS,
   codex: ["openai"],
   chatgpt: ["openai"],
@@ -459,13 +459,4 @@ export function oauthClientIdOf(agentId: string): string | null {
 export function connectAgentLabel(id: string): string | null {
   if (isInstallerClientId(id)) return INSTALLER_CLIENT_LABELS[id];
   return isOAuthRecognisedClient(id) ? OAUTH_AGENTS[id].label : null;
-}
-
-/**
- * Whether the app's LLM Proxy part needs an admin's key for the app: its
- * setting holds one key and takes the place of the person's own sign-in, so
- * without that key the setup leaves the part out.
- */
-export function needsAdminProxyKey(clientId: string): boolean {
-  return clientId === "antigravity";
 }

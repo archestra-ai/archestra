@@ -1,6 +1,4 @@
 import {
-  ANTIGRAVITY_CLIENT_ID,
-  ANTIGRAVITY_MARK,
   CHATGPT_MARK,
   CLAUDE_CODE_PROXY_ENV_KEYS,
   CLAUDE_DESKTOP_CLIENT_ID,
@@ -247,6 +245,8 @@ function markFields(mark: ClientMark) {
 // favicon for Droid). All but Droid's use the 24×24 box with even-odd fills.
 const AMP_PATH =
   "M15.087 23.18L12.03 24l-2.097-7.823-5.738 5.738-2.251-2.251 5.718-5.719-7.769-2.082.82-3.057 11.294 3.08 3.08 11.295zM19.505 18.762l-3.057.82-2.564-9.573-9.572-2.564.819-3.057 11.295 3.079 3.08 11.295zM23.893 14.374l-3.057.82-2.565-9.572L8.7 3.057 9.52 0l11.295 3.08 3.079 11.294z";
+const ANTIGRAVITY_PATH =
+  "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
 const KIRO_PATH =
   "M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z";
 const FACTORY_PATH =
@@ -285,39 +285,12 @@ const POPULAR_GENERIC_CLIENTS: (Pick<
     id: "antigravity",
     label: "Antigravity",
     sub: "Google agentic IDE",
-    ...markFields(ANTIGRAVITY_MARK),
+    svg: ANTIGRAVITY_PATH,
+    iconColor: "#3186ff",
+    tileBg: "#eef4ff",
     proxy: {
-      kind: "custom",
-      supportedProviders: [...INSTALLER_CLIENT_KEY_PROVIDERS.antigravity],
-      build: ({ url, tokenPlaceholder }) => ({
-        kind: "steps",
-        steps: [
-          {
-            title: "Add the gateway to ~/.gemini/config/config.json",
-            body: "Merge this entry and keep your other settings. The Antigravity app, its VS Code extension and its CLI all read this file. Use a virtual key as the API key.",
-            language: "json",
-            code: JSON.stringify(
-              {
-                gateway: {
-                  enabled: true,
-                  url,
-                  apiKey: tokenPlaceholder,
-                  wireProtocol: "genai",
-                  customHeaders: {
-                    [EXTERNAL_AGENT_ID_HEADER]: ANTIGRAVITY_CLIENT_ID,
-                  },
-                },
-              },
-              null,
-              2,
-            ),
-          },
-          {
-            title: "Restart Antigravity",
-            body: "Quit Antigravity and open it again. It then uses your organization's Gemini models, not your Google plan.",
-          },
-        ],
-      }),
+      kind: "unsupported",
+      reason: "Antigravity sends its model requests to its own service.",
     },
   },
   {

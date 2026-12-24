@@ -112,41 +112,6 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     ).toMatchObject({ enabled: false, hasPlan: false, revision: 0 });
   });
 
-  test("says whether Antigravity's LLM proxy has the admin's key it needs", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    const proxies = async () => {
-      const response = await ctx.app.inject({
-        url: "/api/archestra-cli/connect-manifest?platform=macos",
-      });
-      return response
-        .json()
-        .apps.filter((app: { proxy?: string }) => app.proxy !== undefined)
-        .map((app: { id: string; proxy: string }) => [app.id, app.proxy]);
-    };
-    await OrganizationModel.patch(ctx.organizationId, {
-      connectionLlmProxyEnabled: true,
-    });
-    expect(await proxies()).toEqual([["antigravity", "needsKey"]]);
-
-    const secret = await makeSecret();
-    const key = await makeLlmProviderApiKey(ctx.organizationId, secret.id, {
-      provider: "gemini",
-    });
-    await OrganizationModel.patch(ctx.organizationId, {
-      connectionClientProviderKeys: {
-        antigravity: [{ provider: "gemini", providerApiKeyId: key.id }],
-      },
-    });
-    expect(await proxies()).toEqual([["antigravity", "ready"]]);
-
-    await OrganizationModel.patch(ctx.organizationId, {
-      connectionLlmProxyEnabled: false,
-    });
-    expect(await proxies()).toEqual([]);
-  });
-
   test("every app is enabled while the admin shows all; no target, no hash", async () => {
     const response = await ctx.app.inject({
       url: "/api/archestra-cli/connect-manifest?platform=macos",

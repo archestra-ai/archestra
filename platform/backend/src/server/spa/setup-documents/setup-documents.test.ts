@@ -90,9 +90,6 @@ describe("setup documents and the archestra program", () => {
     expect(program).toContain("Run archestra disconnect antigravity");
     expect(program).toContain("~/.gemini/config/mcp_config.json");
     expect(program).toContain("~/.archestra/connect/antigravity/*.json");
-    expect(program).toContain(
-      "~/.gemini/config/config.json: the gateway entry, only when its url starts\n  with http",
-    );
     // Antigravity has no startup check.
     expect(program).not.toContain("startup check");
     expect(isSubsequence(lines(today), lines(program))).toBe(true);

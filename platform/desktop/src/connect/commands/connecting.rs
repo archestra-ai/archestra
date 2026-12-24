@@ -22,7 +22,7 @@ use crate::connect::command::CommandRunner;
 use crate::connect::events::{AppState, ApprovalState, Event, SignInState};
 use crate::connect::install::Installed;
 use crate::connect::legacy::{self, LegacySetup};
-use crate::connect::manifest::{self, Manifest, ManifestApp, ProxyOffer};
+use crate::connect::manifest::{self, Manifest, ManifestApp};
 use crate::connect::paths::Environment;
 use crate::connect::plan::{AppSpec, Ending, PROGRAM_VERSION, Part, Plan, parts_named};
 use crate::connect::progress::Progress;
@@ -411,11 +411,6 @@ fn run(
             {
                 first.push((row, stale));
             }
-            Reconnected::NeedsParts(_)
-                if ids.contains(&row.app.id) && proxy_waits_for_key(row, &args.parts) =>
-            {
-                ended.push((row, keep_for_key(&home, row, progress)));
-            }
             Reconnected::NeedsParts(parts) if ids.contains(&row.app.id) => {
                 wanted.push((row.app.id.clone(), parts));
                 first.push((row, None));
@@ -489,13 +484,6 @@ fn run(
             Reconnected::FirstTime(_) if args.again && !signed_in => {
                 moving::say_needs_approval(&engine, id, &row.app.label);
                 ended.push((*row, Ended::NeedsApproval));
-            }
-            // Also where the setup went with the admin's key: connected here
-            // still, and no approval brings the part.
-            Reconnected::FirstTime(_) | Reconnected::NeedsParts(_)
-                if row.status.is_own() && proxy_waits_for_key(row, &args.parts) =>
-            {
-                ended.push((*row, keep_for_key(&home, row, progress)));
             }
             Reconnected::FirstTime(stale) => first.push((*row, stale)),
             // The approval adds the parts the setup does not have.
@@ -924,33 +912,6 @@ fn run(
         ));
     }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })
-}
-
-/// The run turns on the LLM proxy alone, and the deployment gives the app
-/// none until an admin adds a key for it: no approval brings the part.
-fn proxy_waits_for_key(row: &Row<'_>, parts: &[Part]) -> bool {
-    parts == [Part::Proxy] && row.app.proxy == Some(ProxyOffer::NeedsKey)
-}
-
-/// The app stays as it was, and says what its LLM proxy waits for. The
-/// person wants the part: it is off here no more, so that the tray icon adds
-/// it once the key is there.
-fn keep_for_key(home: &Path, row: &Row<'_>, progress: &dyn Progress) -> Ended {
-    if let Ok(Some(mut receipt)) = receipt::load(home, &row.app.id)
-        && receipt.off.contains(&Part::Proxy)
-    {
-        receipt.off.retain(|part| *part != Part::Proxy);
-        if let Err(error) = receipt.save(home) {
-            tracing::warn!(%error, "the LLM proxy stays off in the setup of an app");
-        }
-    }
-    let reason = "its LLM proxy needs an API key from an admin".to_owned();
-    progress.event(&Event::ended(
-        &row.app.id,
-        AppState::Unchanged,
-        Some(reason.clone()),
-    ));
-    Ended::Refused(reason)
 }
 
 /// This run is the program in `~/.archestra/bin`. A link that starts the

@@ -4,10 +4,7 @@ import {
   providerSupportsChat,
   type SupportedProvider,
 } from "@archestra/shared";
-import {
-  type ConnectSetupPart,
-  needsAdminProxyKey,
-} from "@archestra/shared/connection-setup";
+import type { ConnectSetupPart } from "@archestra/shared/connection-setup";
 import { userHasPermission } from "@/auth";
 import { AgentModel, SkillModel, SkillTeamModel } from "@/models";
 import {
@@ -146,19 +143,7 @@ export async function defaultConnectionSetupBody(params: {
       userId: input.userId,
     });
     if (!proxy) return null;
-    const mapped = new Set(
-      (
-        input.organization.connectionClientProviderKeys?.[input.clientId] ?? []
-      ).map((key) => key.provider),
-    );
-    const virtualKey =
-      mapped.size > 0 && (await can("llmVirtualKey", "create"));
-    // It can send only a key of Archestra's: the admin's key for it decides
-    // at every connect, not the earlier setup. With none it stays on the
-    // person's Google plan. The program leaves out what the person turned off.
-    const followsAdminKey = needsAdminProxyKey(input.clientId);
-    if (followsAdminKey && !virtualKey) return null;
-    if (input.previous && !followsAdminKey) {
+    if (input.previous) {
       if (!input.previous.provider) return null;
       return {
         provider: input.previous.provider,
@@ -170,6 +155,13 @@ export async function defaultConnectionSetupBody(params: {
     const shown = (provider: SupportedProvider) =>
       providerSupportsChat(provider) &&
       !isIntegrationHidden(overrides, provider);
+    const mapped = new Set(
+      (
+        input.organization.connectionClientProviderKeys?.[input.clientId] ?? []
+      ).map((key) => key.provider),
+    );
+    const virtualKey =
+      mapped.size > 0 && (await can("llmVirtualKey", "create"));
     // As the page: the provider the app is made for first, then the rest it
     // supports; with an admin's keys for the app, only theirs.
     const provider = CLIENT_SUPPORTED_PROVIDERS[input.clientId].find(

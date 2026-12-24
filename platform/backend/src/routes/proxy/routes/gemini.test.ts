@@ -98,7 +98,7 @@ describe("Gemini streaming format", () => {
     // The route uses reply.raw.write() which produces SSE format
     const body = response.body;
     expect(body).toContain("data: ");
-    expect(body).not.toContain("[DONE]");
+    expect(body).toContain("data: [DONE]");
   });
 
   test("forwards a finish-only terminal chunk before closing the stream", async ({
@@ -151,8 +151,11 @@ describe("Gemini streaming format", () => {
       .split("\n")
       .filter((line) => line.startsWith("data: "))
       .map((line) => line.slice("data: ".length));
-    // Every event is JSON, the last one too: strict clients parse each.
-    const events = payloads.map((payload) => JSON.parse(payload));
+    expect(payloads.at(-1)).toBe("[DONE]");
+
+    const events = payloads
+      .filter((payload) => payload !== "[DONE]")
+      .map((payload) => JSON.parse(payload));
     expect(events[0].candidates[0].content.parts).toEqual([{ text: "Hello" }]);
     expect(events[1]).toMatchObject({
       candidates: [
@@ -663,7 +666,7 @@ describe("Gemini streaming mode", () => {
 
     const body = response.body;
     expect(body).toContain("data: ");
-    expect(body).not.toContain("[DONE]");
+    expect(body).toContain("data: [DONE]");
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 

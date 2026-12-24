@@ -1,6 +1,5 @@
 import { z } from "zod";
 import {
-  ANTIGRAVITY_MARK,
   CHATGPT_MARK,
   type ClientMark,
   COPILOT_CLI_MARK,
@@ -127,13 +126,6 @@ export const KILO_CLIENT_ID = "kilo";
  * ({@link isKimiCodeUserAgent}) is the fallback.
  */
 export const KIMI_CODE_CLIENT_ID = "kimi-code";
-
-/**
- * `external_agent_id` value for Google Antigravity: its app, its editor
- * extension and its CLI. Its connection setup sends it in a header of
- * Antigravity's gateway setting.
- */
-export const ANTIGRAVITY_CLIENT_ID = "antigravity";
 
 /**
  * First-party Codex originators. Codex stamps its client identity on every
@@ -471,7 +463,6 @@ export const ClientFilterSchema = z.enum([
   KILO_CLIENT_FILTER,
   "pi",
   KIMI_CODE_CLIENT_ID,
-  ANTIGRAVITY_CLIENT_ID,
 ]);
 
 export type ClientFilter = z.infer<typeof ClientFilterSchema>;
@@ -578,14 +569,6 @@ const CLIENT_FAMILIES: ReadonlyArray<ClientFamily> = [
     mark: KIMI_MARK,
     agentIds: [KIMI_CODE_CLIENT_ID],
     isClientAgentId: (id) => id?.trim().toLowerCase() === KIMI_CODE_CLIENT_ID,
-  },
-  {
-    filter: ANTIGRAVITY_CLIENT_ID,
-    label: "Antigravity",
-    provider: "gemini",
-    mark: ANTIGRAVITY_MARK,
-    agentIds: [ANTIGRAVITY_CLIENT_ID],
-    isClientAgentId: (id) => id?.trim().toLowerCase() === ANTIGRAVITY_CLIENT_ID,
   },
   {
     filter: COPILOT_CLI_CLIENT_FILTER,

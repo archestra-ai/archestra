@@ -119,6 +119,14 @@ describe("NextConnectionSettingsPage", () => {
     );
   });
 
+  it("has no keys to open for an agent that takes none", async () => {
+    const user = userEvent.setup();
+    render(<NextConnectionSettingsPage />);
+    expect(within(agentList()).getByText("No keys needed")).toBeVisible();
+    await user.click(within(agentList()).getByText("Antigravity"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("removes an agent and adds it back at the end", async () => {
     const user = userEvent.setup();
     render(<NextConnectionSettingsPage />);

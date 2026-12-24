@@ -1052,63 +1052,6 @@ describe("archestra connect: one approval for several apps", () => {
       });
     });
 
-    test("Antigravity goes through the LLM proxy only while an admin gives it a Gemini key", async ({
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const { OrganizationModel } = await import("@/models");
-      const key = await makeLlmProviderApiKey(
-        organizationId,
-        (await makeSecret()).id,
-        { provider: "gemini" },
-      );
-      const map = (mapped: boolean) =>
-        OrganizationModel.patch(organizationId, {
-          connectionLlmProxyEnabled: true,
-          connectionClientProviderKeys: mapped
-            ? {
-                antigravity: [{ provider: "gemini", providerApiKeyId: key.id }],
-              }
-            : {},
-        });
-      await signedIn();
-      let earlier: string | undefined;
-      const gateway = async () => {
-        const response = await prepare({
-          clients: [
-            {
-              clientId: "antigravity",
-              mode: earlier ? "update" : "new",
-              ...(earlier ? { previousSetupId: earlier } : {}),
-            },
-          ],
-        });
-        expect(response.statusCode, response.body).toBe(200);
-        const [setup] = response.json<{
-          setups: Array<{ setupId: string }>;
-        }>().setups;
-        earlier = setup.setupId;
-        const fresh = await refresh(setup.setupId);
-        expect(fresh.statusCode, fresh.body).toBe(200);
-        return fresh
-          .json<{
-            plan: { steps: Array<{ id: string; value?: unknown }> };
-          }>()
-          .plan.steps.find((step) => step.id === "antigravity.proxy")?.value;
-      };
-
-      await map(false);
-      expect(await gateway()).toBeUndefined();
-      await map(true);
-      expect(await gateway()).toMatchObject({
-        enabled: true,
-        url: expect.stringMatching(/^http:\/\/localhost.*\/gemini$/),
-        apiKey: expect.stringMatching(/^arch_/),
-      });
-      await map(false);
-      expect(await gateway()).toBeUndefined();
-    });
-
     test("the plan of Codex signs it in to the MCP gateway with the sign-in of the program: no sign-in of its own is ever left to the person", async () => {
       // The builder of Codex itself: the stand-in has no steps of an app.
       CONNECT_PLAN_BUILDERS.codex = codexBuilder;

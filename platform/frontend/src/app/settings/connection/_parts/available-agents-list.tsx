@@ -202,7 +202,9 @@ export function AvailableAgentsList({
                           )
                         }
                         onOpen={
-                          installerId ? () => setOpenId(installerId) : null
+                          installerId && takesProviderKeys(installerId)
+                            ? () => setOpenId(installerId)
+                            : null
                         }
                         onMove={(direction) => move(index, index + direction)}
                         onRemove={() => remove(client.id)}
@@ -458,6 +460,8 @@ function KeysBadge({
   includeFutureProviders: boolean;
 }) {
   const catalog = useModelProviderCatalog();
+  if (!takesProviderKeys(clientId))
+    return <Pill tone="manual">{NO_KEYS_LABEL}</Pill>;
   if (includeFutureProviders)
     return <Pill tone="admin">Current and future providers</Pill>;
   if (mapped.length === 0) {
@@ -544,13 +548,9 @@ export function ClientKeys({
     <fieldset disabled={disabled} className="min-w-0">
       <ProviderAccessField
         surface="connect"
-        // Antigravity's one provider is Gemini, by a key picked for it.
-        canIncludeFutureProviders={
-          clientId !== "antigravity" &&
-          INSTALLER_CLIENT_KEY_PROVIDERS[clientId].some(
-            (provider) => !providerRequiresPerUserCredential(provider),
-          )
-        }
+        canIncludeFutureProviders={INSTALLER_CLIENT_KEY_PROVIDERS[
+          clientId
+        ].some((provider) => !providerRequiresPerUserCredential(provider))}
         includeFutureProviders={includeFutureProviders}
         onIncludeFutureProvidersChange={onIncludeFutureProvidersChange}
         current={
@@ -576,10 +576,14 @@ export function asInstallerClientId(id: string): InstallerClientId | null {
   return INSTALLER_CLIENT_IDS.find((clientId) => clientId === id) ?? null;
 }
 
+/** An agent that keeps its own model service (Antigravity) takes no keys. */
+export function takesProviderKeys(clientId: InstallerClientId): boolean {
+  return INSTALLER_CLIENT_KEY_PROVIDERS[clientId].length > 0;
+}
+
+export const NO_KEYS_LABEL = "No keys needed";
+
 export function ownKeysLabel(clientId: InstallerClientId): string {
-  // Antigravity has no key of a person's: without an admin's it stays on
-  // their Google plan.
-  if (clientId === "antigravity") return "Users' own plans";
   return clientId === "cursor" || isOpenCodeFamilyClient(clientId)
     ? "Users' primary keys"
     : "Users' own keys";

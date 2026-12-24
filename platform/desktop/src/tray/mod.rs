@@ -1048,7 +1048,6 @@ mod tests {
                 enabled: true,
                 has_plan: true,
                 revision: 1,
-                proxy: None,
             }]),
             ..Observation::unreachable(base_url)
         };

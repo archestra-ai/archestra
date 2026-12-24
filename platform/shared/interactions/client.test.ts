@@ -76,7 +76,6 @@ describe("OpenCode client attribution", () => {
       "kilo",
       "pi",
       "kimi-code",
-      "antigravity",
       "copilot-cli",
     ]);
   });

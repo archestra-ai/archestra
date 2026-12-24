@@ -629,14 +629,6 @@ export const ConnectManifestSchema = z.object({
       /** This deployment can set the app up from the terminal. */
       hasPlan: z.boolean(),
       revision: z.number().int().nonnegative(),
-      /**
-       * Only for an app whose LLM Proxy part needs an admin's key for it
-       * (Antigravity), while the LLM Proxy is on for connections. `ready`:
-       * the key is there, and a connected app without the part can get it.
-       * `needsKey`: the setup leaves the part out until an admin adds one. A
-       * program of before ignores it.
-       */
-      proxy: z.enum(["ready", "needsKey"]).optional(),
       minProgramVersion: z.string().nullable(),
       command: z.string().nullable(),
       detect: z.array(ConnectProbeSchema),
@@ -1077,7 +1069,6 @@ export const CONNECT_APP_FOOTPRINT: Partial<
   ],
   antigravity: [
     footprint("home", ".gemini/config/mcp_config.json", antigravityRereads()),
-    footprint("home", ".gemini/config/config.json", antigravityRereads()),
     footprint(
       "home",
       ".gemini/antigravity-cli/settings.json",

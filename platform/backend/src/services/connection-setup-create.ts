@@ -250,13 +250,6 @@ export async function createConnectionSetup({
       "Cursor routes its models through the Unified Model API. Use primary-providers.",
     );
   }
-  // Antigravity sends its gateway one key, and no sign-in of its own.
-  if (clientId === "antigravity" && provider && proxyAuth !== "virtual-key") {
-    throw new ApiError(
-      400,
-      "Antigravity reaches the LLM proxy with a virtual key only. Use virtual-key.",
-    );
-  }
   const baseUrl = body.baseUrl.replace(/\/+$/, "");
 
   if (

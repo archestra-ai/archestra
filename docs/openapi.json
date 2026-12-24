@@ -131424,13 +131424,6 @@
                             "minimum": 0,
                             "maximum": 9007199254740991
                           },
-                          "proxy": {
-                            "type": "string",
-                            "enum": [
-                              "ready",
-                              "needsKey"
-                            ]
-                          },
                           "minProgramVersion": {
                             "nullable": true,
                             "type": "string"
@@ -333070,8 +333063,7 @@
                 "opencode",
                 "kilo",
                 "pi",
-                "kimi-code",
-                "antigravity"
+                "kimi-code"
               ]
             },
             "in": "query",
@@ -628346,8 +628338,7 @@
                 "opencode",
                 "kilo",
                 "pi",
-                "kimi-code",
-                "antigravity"
+                "kimi-code"
               ]
             },
             "in": "query",

@@ -1,5 +1,5 @@
 import { ADMIN_ROLE_NAME } from "@archestra/shared";
-import { HttpResponse, http } from "msw";
+import { HttpResponse, http, passthrough } from "msw";
 import config from "@/config";
 import {
   createFastifyInstance,
@@ -39,11 +39,11 @@ describe("POST /api/openappa/github-app/manifest", () => {
     await app.close();
   });
 
-  const start = (owner: string) =>
+  const start = (owner: string, githubUrl = "https://github.com") =>
     app.inject({
       method: "POST",
       url: "/api/openappa/github-app/manifest",
-      payload: { githubUrl: "https://github.com", owner },
+      payload: { githubUrl, owner },
     });
 
   test("the manifest asks for the sync's permissions and the policy check's, whether or not self-service is on, never Administration", async () => {
@@ -129,5 +129,29 @@ describe("POST /api/openappa/github-app/manifest", () => {
     expect(unanswered.json().error.message).toBe(
       "GitHub didn't return the down-org account.",
     );
+  });
+
+  test("names the address when GitHub cannot be reached at it", async () => {
+    server.use(
+      // `fetch` itself refuses this port before it connects.
+      http.get("https://github.example.test:6000/api/v3/users/:login", () =>
+        passthrough(),
+      ),
+      // An address that moved: the server follows no redirect from it.
+      http.get("https://old-github.example.test/api/v3/users/:login", () =>
+        HttpResponse.redirect("https://github.example.test/", 301),
+      ),
+    );
+
+    for (const host of [
+      "github.example.test:6000",
+      "old-github.example.test",
+    ]) {
+      const response = await start("acme", `https://${host}`);
+      expect(response.statusCode, response.body).toBe(502);
+      expect(response.json().error.message).toBe(
+        `Couldn't reach GitHub at ${host}. Check the address, and that this server can connect to it.`,
+      );
+    }
   });
 });

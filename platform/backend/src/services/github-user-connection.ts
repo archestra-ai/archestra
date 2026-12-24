@@ -298,7 +298,8 @@ export const githubUserConnectionManager = new GitHubUserConnectionManager();
 type Owner = { organizationId: string; userId: string; credentialId: string };
 const IdentitySchema = z.object({
   id: GitHubUserIdSchema,
-  login: z.string().regex(/^[a-zA-Z0-9-]+$/),
+  // Enterprise Managed Users logins end in an underscore and a short code.
+  login: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 });
 const FlowSchema = z.object({
   stateHash: z.string(),

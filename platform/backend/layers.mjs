@@ -426,6 +426,7 @@ const layerTable = [
       "src/routes/proxy/adapters/anthropic-openai.ts",
       "src/routes/proxy/adapters/anthropic.ts",
       "src/routes/proxy/adapters/archestra.ts",
+      "src/routes/proxy/adapters/assert-provider-api-key.ts",
       "src/routes/proxy/adapters/audio.ts",
       "src/routes/proxy/adapters/azure-image-edits.ts",
       "src/routes/proxy/adapters/azure-images.ts",

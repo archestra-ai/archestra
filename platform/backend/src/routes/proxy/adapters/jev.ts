@@ -30,6 +30,7 @@ import type {
   UsageView,
 } from "@/types";
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { openaiAdapterFactory } from "./openai";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
 
@@ -72,9 +73,7 @@ export const jevAdapterFactory: LLMProvider<
   spanName: "generate_content",
 
   createClient(apiKey: string | undefined, options: CreateClientOptions) {
-    if (!apiKey) {
-      throw new Error("API key required for Jev");
-    }
+    assertProviderApiKey(apiKey, "jev");
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch("jev", options.agent, options.source)
       : undefined;

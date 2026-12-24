@@ -481,3 +481,23 @@ describe("Connect agent ordering", () => {
     expect(visibleClients([], ["codex"]).map((c) => c.id)).toEqual(["generic"]);
   });
 });
+
+describe("Antigravity connection instructions", () => {
+  it("names the gateway in the form Antigravity reads", () => {
+    const client = CONNECT_CLIENTS.find(({ id }) => id === "antigravity");
+    if (client?.mcp.kind !== "custom" || !client.mcp.buildConfig)
+      throw new Error("Missing Antigravity instructions");
+    const url = "https://gateway.example/v1/mcp/gateway";
+    const config = (token: string | null = null) =>
+      JSON.parse(
+        client.mcp.kind === "custom" && client.mcp.buildConfig
+          ? client.mcp.buildConfig({ url, token, serverName: "gateway" })
+          : "",
+      ).mcpServers.gateway;
+    // `url` is the key of other clients: Antigravity has its own.
+    expect(config()).toEqual({ serverUrl: url });
+    expect(config("synthetic-token").headers.Authorization).toBe(
+      "Bearer synthetic-token",
+    );
+  });
+});

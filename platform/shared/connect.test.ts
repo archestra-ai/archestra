@@ -305,5 +305,22 @@ const EVERY_STEP = [
     cloneUrl: "https://token:secret@archestra.example/skills.git",
     part: "skills",
   },
+  {
+    id: "antigravity-server",
+    type: "localGateway",
+    file: { base: "home", rel: ".gemini/config/mcp_config.json" },
+    at: ["mcpServers", "archestra"],
+    url: "https://archestra.example/v1/mcp/gateway",
+    deployment: "https://archestra.example",
+    part: "tools",
+  },
+  {
+    id: "antigravity-plugin",
+    type: "antigravityPlugin",
+    folder: { base: "home", rel: ".gemini/config/plugins/skills" },
+    name: "skills",
+    cloneUrl: "https://token:secret@archestra.example/skills.git",
+    part: "skills",
+  },
   { id: "done", type: "note", level: "info", text: "Connected.", say: "Done" },
 ];

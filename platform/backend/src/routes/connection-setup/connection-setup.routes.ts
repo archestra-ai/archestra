@@ -461,6 +461,11 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
               400,
               "Desktop configuration requires a Claude Desktop setup.",
             );
+          if (setup.clientId === "antigravity")
+            throw new ApiError(
+              400,
+              "Antigravity has no setup script. Run `archestra connect antigravity` instead.",
+            );
         },
         render: ({ context }) =>
           desktopJson ? JSON.stringify(context) : renderSetupScript(context),

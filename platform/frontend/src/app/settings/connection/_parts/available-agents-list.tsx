@@ -202,7 +202,9 @@ export function AvailableAgentsList({
                           )
                         }
                         onOpen={
-                          installerId ? () => setOpenId(installerId) : null
+                          installerId && takesProviderKeys(installerId)
+                            ? () => setOpenId(installerId)
+                            : null
                         }
                         onMove={(direction) => move(index, index + direction)}
                         onRemove={() => remove(client.id)}
@@ -458,6 +460,8 @@ function KeysBadge({
   includeFutureProviders: boolean;
 }) {
   const catalog = useModelProviderCatalog();
+  if (!takesProviderKeys(clientId))
+    return <Pill tone="manual">{NO_KEYS_LABEL}</Pill>;
   if (includeFutureProviders)
     return <Pill tone="admin">Current and future providers</Pill>;
   if (mapped.length === 0) {
@@ -571,6 +575,13 @@ export function ClientKeys({
 export function asInstallerClientId(id: string): InstallerClientId | null {
   return INSTALLER_CLIENT_IDS.find((clientId) => clientId === id) ?? null;
 }
+
+/** An agent that keeps its own model service (Antigravity) takes no keys. */
+export function takesProviderKeys(clientId: InstallerClientId): boolean {
+  return INSTALLER_CLIENT_KEY_PROVIDERS[clientId].length > 0;
+}
+
+export const NO_KEYS_LABEL = "No keys needed";
 
 export function ownKeysLabel(clientId: InstallerClientId): string {
   return clientId === "cursor" || isOpenCodeFamilyClient(clientId)

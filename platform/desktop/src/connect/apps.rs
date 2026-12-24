@@ -26,6 +26,8 @@ pub struct App {
     /// terminal: a click on its line in the menu of the tray icon starts
     /// it. `None`: an app that runs in a terminal.
     pub desktop: Option<DesktopApp>,
+    /// The windows of an app that runs in a terminal too.
+    pub windows: Option<Windows>,
 }
 
 /// How an app of the desktop is started.
@@ -47,6 +49,21 @@ pub struct DesktopApp {
     /// app's setup look there first, so the setup needs no Codex of the
     /// person's own.
     pub command_dirs: &'static [&'static str],
+}
+
+/// The windows of an app that is also a command in a terminal (Antigravity):
+/// a click on its line in the menu opens the first one that is installed,
+/// and a terminal with the command where none is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Windows {
+    /// macOS: the bundle identifiers.
+    pub bundle_ids: &'static [&'static str],
+    /// Windows: the program files, from the home folder.
+    pub windows_programs: &'static [&'static str],
+    /// Linux: the commands on `PATH`.
+    pub linux_commands: &'static [&'static str],
+    /// Linux: the program files, from the home folder.
+    pub linux_programs: &'static [&'static str],
 }
 
 /// A way to find an app.
@@ -168,6 +185,56 @@ pub const APPS: &[App] = &[
             command_dirs: &[],
         },
     ),
+    // The app, its IDE and its CLI read one configuration, so they are one
+    // app here, found by any of the three. Not by `~/.gemini`: Gemini CLI
+    // has that folder too.
+    App {
+        windows: Some(Windows {
+            bundle_ids: &["com.google.antigravity", "com.google.antigravity-ide"],
+            windows_programs: &[
+                "AppData/Local/Programs/Antigravity/Antigravity.exe",
+                "AppData/Local/Programs/Antigravity IDE/Antigravity IDE.exe",
+            ],
+            linux_commands: &["antigravity-app", "antigravity", "antigravity-ide"],
+            linux_programs: &["Applications/Antigravity.AppImage"],
+        }),
+        ..app(
+            "antigravity",
+            "Antigravity",
+            Some("agy"),
+            &[
+                Probe::Command("agy"),
+                Probe::Home {
+                    rel: ".local/bin/agy",
+                    os: &["macos", "linux"],
+                },
+                windows("AppData/Local/agy/bin/agy.exe"),
+                // The one that the extension of VS Code keeps for itself.
+                Probe::Home {
+                    rel: ".gemini/bin/agy",
+                    os: &["macos", "linux"],
+                },
+                windows(".gemini/bin/agy.exe"),
+                Probe::App {
+                    rel: "Antigravity.app",
+                    os: &["macos"],
+                },
+                Probe::App {
+                    rel: "Antigravity IDE.app",
+                    os: &["macos"],
+                },
+                windows("AppData/Local/Programs/Antigravity"),
+                windows("AppData/Local/Programs/Antigravity IDE"),
+                Probe::Home {
+                    rel: "Applications/Antigravity.AppImage",
+                    os: &["linux"],
+                },
+                Probe::Command("antigravity-app"),
+                Probe::Command("antigravity"),
+                Probe::Command("antigravity-ide"),
+            ],
+        )
+    },
     app(
         "copilot-cli",
         "Copilot CLI",
@@ -216,6 +283,7 @@ pub fn install_page(id: &str) -> Option<&'static str> {
         "codex" => "https://developers.openai.com/codex/cli",
         "chatgpt" => "https://chatgpt.com/download",
         "claude-desktop" => "https://claude.com/download",
+        "antigravity" => "https://antigravity.google/download",
         "copilot-cli" => {
             "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"
         }
@@ -240,6 +308,7 @@ const fn app(
         command,
         detect,
         desktop: None,
+        windows: None,
     }
 }
 

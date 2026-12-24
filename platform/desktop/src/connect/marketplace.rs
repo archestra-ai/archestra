@@ -716,7 +716,7 @@ fn target(url: &str) -> Option<(String, String, String, String)> {
 }
 
 /// The `user:password` of a URL, decoded; `None` with no user part.
-fn credentials(url: &str) -> Option<String> {
+pub(crate) fn credentials(url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
     if parsed.username().is_empty() && parsed.password().is_none() {
         return None;

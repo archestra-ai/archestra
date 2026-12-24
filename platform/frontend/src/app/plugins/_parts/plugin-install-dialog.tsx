@@ -44,6 +44,8 @@ type InstallablePlugin = Pick<
   "id" | "displayName" | "clientType" | "supportedPlatforms"
 >;
 
+const CONNECT_ANTIGRAVITY = "archestra connect antigravity";
+
 export function PluginInstallDialog({
   plugins,
   open,
@@ -68,8 +70,10 @@ export function PluginInstallDialog({
   const clientType = compatibility.clientType ?? "claude-code";
   // A Claude Desktop setup writes its whole profile (gateway, tools, and
   // plugins together), so a plugin-only setup would drop the rest. Nothing
-  // sets Claude Desktop up yet: the dialog says so.
-  const installsThroughConnect = clientType === "claude-desktop";
+  // sets Claude Desktop up yet: the dialog says so. Antigravity has no setup
+  // script: the program on the computer adds its plugins.
+  const installsThroughConnect =
+    clientType === "claude-desktop" || clientType === "antigravity";
   const pluginIdsKey = plugins.map((plugin) => plugin.id).join(",");
   const pluginIds = useMemo(
     () => pluginIdsKey.split(",").filter(Boolean),
@@ -177,7 +181,7 @@ export function PluginInstallDialog({
       }
       description={
         installsThroughConnect
-          ? "Claude Desktop installs plugins with its Connect setup."
+          ? `${CLIENT_LABELS[clientType]} installs plugins with its Connect setup.`
           : "Review the target, then run the setup command."
       }
       size="medium"
@@ -268,6 +272,28 @@ export function PluginInstallDialog({
             <div className="rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
               Plugins on Connect is disabled for this organization. Existing
               plugin installs keep working.
+            </div>
+          </ConnectStep>
+        ) : clientType === "antigravity" ? (
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Connect Antigravity"
+            last
+          >
+            <div className="flex flex-col gap-3">
+              <TerminalCard>
+                <SetupCommandLine
+                  command={CONNECT_ANTIGRAVITY}
+                  pending={false}
+                  failed={false}
+                  onRetry={() => {}}
+                />
+              </TerminalCard>
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                Antigravity gets every plugin you can use when it connects. If
+                it is connected already, run the command again to add new ones.
+              </p>
             </div>
           </ConnectStep>
         ) : installsThroughConnect ? (

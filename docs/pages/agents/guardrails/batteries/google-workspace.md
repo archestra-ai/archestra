@@ -10,7 +10,7 @@ enterprise: "Guardrails"
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-![A launch plan in Google Slides: your agent adds a launch partner under NDA and a revenue forecast, while an external contractor selects the partner's name](/docs/google-workspace-leak.svg)
+![A launch plan in Google Slides: your agent adds a launch partner under NDA and a revenue forecast, while an external contractor selects the partner's name](/docs/google-workspace-leak.webp)
 
 Imagine your agent updates the team's launch plan. It pulls in revenue forecasts and unannounced partnerships from your internal board deck. But the plan is in a Google Drive folder shared with an external contractor, and neither you nor your agent knows it. What auto mode would catch that?
 

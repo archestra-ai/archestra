@@ -581,12 +581,15 @@ fn run(
                         .map(|(_, parts)| parts.exclude.clone())
                         .or_else(|| {
                             if stale.is_some() {
-                                return starts_again_without(
-                                    &row.app.id,
-                                    row.receipt.as_ref(),
-                                    off,
-                                    &args.parts,
-                                );
+                                let id = &row.app.id;
+                                let had = match &row.receipt {
+                                    Some(receipt) => Some(apps::parts_on(receipt)),
+                                    None => context
+                                        .as_ref()
+                                        .and_then(|context| remembered::load(&home, context, id))
+                                        .and_then(|kept| kept.on),
+                                };
+                                return starts_again_without(id, had.as_deref(), off, &args.parts);
                             }
                             new.then(|| starts_without(&row.app.id, off, args.unattended, env))?
                         })
@@ -2415,23 +2418,24 @@ fn starts_without(
 /// of one that ended there. `None`: none, as for [`starts_without`]. With the
 /// shared skills of ChatGPT off, all that is not on: the deployment gives a
 /// part that is not named here, also one that the ended setup did not have.
-/// With no `receipt` (the app is disconnected), only the parts that are off
-/// are known.
+/// `had`: the parts that were on in the ended one. `None`: not known (a
+/// program of before disconnected the app), so only the parts that are off
+/// stay out.
 fn starts_again_without(
     id: &str,
-    receipt: Option<&Receipt>,
+    had: Option<&[Part]>,
     off: &[Part],
     turned_on: &[Part],
 ) -> Option<Vec<Part>> {
     if id != "chatgpt" || !off.contains(&Part::Skills) || off.contains(&Part::Tools) {
         return None;
     }
-    let had = |part: Part| receipt.is_none_or(|receipt| apps::has_part(receipt, part));
+    let had = |part: &Part| had.is_none_or(|had| had.contains(part));
     Some(
         Part::ALL
             .into_iter()
             .filter(|part| part.is_resource())
-            .filter(|part| off.contains(part) || !(had(*part) || turned_on.contains(part)))
+            .filter(|part| off.contains(part) || !(had(part) || turned_on.contains(part)))
             .collect(),
     )
 }

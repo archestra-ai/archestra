@@ -27,6 +27,7 @@ import {
 } from "@/services/archestra-cli-grant";
 import { cliSetupCodeService } from "@/services/cli-setup-code";
 import { connectTicket } from "@/services/connect-tickets";
+import { revokeConnectionSetupById } from "@/services/connection-setup-revocation";
 import { deleteLlmProviderApiKey } from "@/services/llm-provider-api-key";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import {
@@ -1337,18 +1338,26 @@ describe("archestra connect: one approval for several apps", () => {
       }) => {
         await signedIn();
         const admin = await makeUser();
-        // As Archestra up to 1.5 kept it when an admin disconnected a client.
-        const revokedBy = async (revokedByUserId: string | null) => {
+        const revoked = async (revokedByUserId?: string, gone = false) => {
           const setup = await withGateway();
-          await db
-            .update(schema.connectionSetupsTable)
-            .set({ revokedAt: new Date(), revokedByUserId })
-            .where(eq(schema.connectionSetupsTable.id, setup.id));
+          await withDbTransaction((tx) =>
+            revokeConnectionSetupById({
+              setupId: setup.id,
+              revokedByUserId,
+              tx,
+            }),
+          );
+          // As the database leaves it once that account is deleted.
+          if (gone) {
+            await db
+              .update(schema.connectionSetupsTable)
+              .set({ revokedByUserId: null })
+              .where(eq(schema.connectionSetupsTable.id, setup.id));
+          }
           return (await connectAgain(setup.id)).json();
         };
-        // null: the account of whoever revoked it is gone.
-        for (const other of [admin.id, null]) {
-          expect(await revokedBy(other)).toEqual({
+        for (const gone of [false, true]) {
+          expect(await revoked(admin.id, gone)).toEqual({
             setups: [],
             refused: [
               {
@@ -1358,7 +1367,7 @@ describe("archestra connect: one approval for several apps", () => {
             ],
           });
         }
-        expect(await revokedBy(user.id)).toEqual({
+        expect(await revoked()).toEqual({
           setups: [{ clientId: "claude-code", setupId: expect.any(String) }],
           refused: [],
         });
@@ -1371,10 +1380,13 @@ describe("archestra connect: one approval for several apps", () => {
         for (const revokedByUserId of [undefined, admin.id]) {
           const setup = await withGateway();
           if (revokedByUserId) {
-            await db
-              .update(schema.connectionSetupsTable)
-              .set({ revokedAt: new Date(), revokedByUserId })
-              .where(eq(schema.connectionSetupsTable.id, setup.id));
+            await withDbTransaction((tx) =>
+              revokeConnectionSetupById({
+                setupId: setup.id,
+                revokedByUserId,
+                tx,
+              }),
+            );
           }
           const pending = await started({
             signIn: true,

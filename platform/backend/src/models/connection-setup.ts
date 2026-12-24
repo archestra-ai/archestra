@@ -416,6 +416,8 @@ class ConnectionSetupModel {
   /** Mark one setup revoked, keeping its original revocation time if present. */
   static async revokeById(params: {
     id: string;
+    /** Who revokes it, when that is not the setup's own person. */
+    revokedByUserId?: string;
     tx: Transaction;
   }): Promise<ConnectionSetup | null> {
     const table = schema.connectionSetupsTable;
@@ -423,7 +425,7 @@ class ConnectionSetupModel {
       .update(table)
       .set({
         revokedAt: sql`coalesce(${table.revokedAt}, now())`,
-        revokedByUserId: sql`case when ${table.revokedAt} is null then ${table.userId} else ${table.revokedByUserId} end`,
+        revokedByUserId: sql`case when ${table.revokedAt} is null then ${params.revokedByUserId ?? table.userId} else ${table.revokedByUserId} end`,
       })
       .where(eq(table.id, params.id))
       .returning();

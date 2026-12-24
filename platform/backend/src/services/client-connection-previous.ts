@@ -13,9 +13,8 @@ import type {
 type ReviewedConnectClient = ConnectionRequestClient & {
   /**
    * The setup a `current` app names was revoked, and not by its own person:
-   * by an admin, whose account may be gone since. Archestra up to 1.5 let an
-   * admin disconnect another person's client and kept who did it. Today only
-   * the person revokes a setup, so only setups of before are like this.
+   * by an admin, whose account may be gone since. No route lets an admin do
+   * that today; one that does names them in `revokeConnectionSetupById`.
    */
   revokedByAnother: boolean;
 };

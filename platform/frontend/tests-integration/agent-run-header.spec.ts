@@ -138,7 +138,8 @@ test("keeps the session title, status, and actions readable in narrow panels", a
   await page.keyboard.press("Escape");
   await expect(
     page.getByRole("heading", { name: "Live terminal" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByText("Opening the terminal")).toBeVisible();
 });
 
 test("keeps mobile liveness notices on one compact row without hiding deadlines", async ({

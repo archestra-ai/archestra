@@ -5,11 +5,13 @@ import {
   ROUTE_MANIFEST_FILE,
   type RouteManifest,
 } from "@archestra/shared/route-table";
+import { ApiError } from "@/types";
 import {
   type DevServerFetch,
   fetchingDevServer,
   startingDevServerOnDemand,
 } from "./dev-server-start";
+import { isFillableTemplate } from "./document";
 
 /**
  * The frontend the backend serves: its page URLs, its `index.html`, and the
@@ -47,6 +49,11 @@ export function builtFrontend(distDir: string): FrontendSource {
     );
   }
   const template = readFileSync(path.join(distDir, "index.html"), "utf8");
+  if (!isFillableTemplate(template)) {
+    throw new Error(
+      `${path.join(distDir, "index.html")} is not a frontend build this server can serve: it lacks the root tag or head placeholder the backend fills. Point ARCHESTRA_FRONTEND_DIST_DIR at the frontend's build output, or rebuild it (pnpm --dir frontend build).`,
+    );
+  }
   const manifest = JSON.parse(
     readFileSync(path.join(distDir, ROUTE_MANIFEST_FILE), "utf8"),
   ) as RouteManifest;
@@ -97,7 +104,19 @@ export function devServerFrontend(params: {
           `The frontend dev server at ${params.devServerUrl} answered ${response.status} for index.html`,
         );
       }
-      return response.text();
+      const template = await response.text();
+      // Another web server on that address answers too, with its own page.
+      // That is the deployment's setting to correct, not a fault here.
+      if (!isFillableTemplate(template)) {
+        throw Object.assign(
+          new ApiError(
+            502,
+            `The server at ${params.devServerUrl} (ARCHESTRA_FRONTEND_DEV_SERVER_URL) answered an index.html that is not this app's frontend. Point the setting at the frontend dev server, or unset it to serve the built frontend.`,
+          ),
+          { upstream: true },
+        );
+      }
+      return template;
     },
     fontUrl: () => undefined,
     preloads: () => [],

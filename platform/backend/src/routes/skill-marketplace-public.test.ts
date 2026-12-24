@@ -793,8 +793,9 @@ describe.skipIf(!GIT_HTTP_BACKEND_AVAILABLE)(
       };
       const own = await seed("Own", user.id);
       const notShared = await seed("Not shared", author.id);
-      const link = (pluginIds: string[]) =>
+      const link = (pluginIds: string[], expiresAt: Date | null = null) =>
         SkillShareLinkModel.create({
+          expiresAt,
           organizationId: org.id,
           createdByUserId: user.id,
           skillIds: [],
@@ -834,8 +835,13 @@ describe.skipIf(!GIT_HTTP_BACKEND_AVAILABLE)(
       expect(given).toContain(own.pluginSlug);
       expect(given).not.toContain(notShared.pluginSlug);
       // A link that someone shared by hand is not one of a setup.
-      const shared = await link([own.id]);
+      const shared = await link([own.id], new Date(Date.now() + 60_000));
       expect((await clone(shared.rawToken, "shared")).code).not.toBe(0);
+      const sharedClone = await runGitClone(
+        `${baseUrl}/skills/m/${shared.rawToken}/repo.git`,
+        path.join(cloneDir, "shared-by-hand"),
+      );
+      expect(sharedClone.code, sharedClone.stderr).toBe(0);
 
       await ResourcePermissionPolicyModel.removeUserGrants({
         userId: user.id,
@@ -900,18 +906,23 @@ describe.skipIf(!GIT_HTTP_BACKEND_AVAILABLE)(
         });
         if (end === "membership")
           await MemberModel.deleteByMemberOrUserId(user.id, org.id);
-        const response = await app.inject({
+        const ofSetup = await app.inject({
           method: "GET",
           url: "/skills/m/setup/repo.git/info/refs?service=git-upload-pack",
           headers: {
             authorization: `Basic ${Buffer.from(`token:${rawToken}`).toString("base64")}`,
           },
         });
-        return response.statusCode;
+        // The address of other links has none of these checks.
+        const ofLink = await app.inject({
+          method: "GET",
+          url: `/skills/m/${rawToken}/repo.git/info/refs?service=git-upload-pack`,
+        });
+        return [ofSetup.statusCode, ofLink.statusCode];
       };
-      expect(await ask("nothing")).toBe(200);
-      expect(await ask("setup")).toBe(404);
-      expect(await ask("membership")).toBe(404);
+      expect(await ask("nothing")).toEqual([200, 404]);
+      expect(await ask("setup")).toEqual([404, 404]);
+      expect(await ask("membership")).toEqual([404, 404]);
     }, 30_000);
 
     test("the static URL clones with the token as the URL password", async ({

@@ -331,6 +331,16 @@ async function buildShareLinkServeContext(
 ): Promise<ServeContext | null> {
   const validated = await SkillShareLinkModel.validate({ rawToken: token });
   if (!validated) return null;
+  // The link of an Antigravity setup has no end of its own, so it works only
+  // where each request is checked. A link shared by hand always has an end.
+  // This asks the link, because its setup can be gone.
+  if (
+    !ofSetup &&
+    validated.link.pluginClientType === "antigravity" &&
+    !validated.link.expiresAt
+  ) {
+    return null;
+  }
 
   const setup = await ConnectionSetupModel.findBySkillShareLinkId(
     validated.link.id,

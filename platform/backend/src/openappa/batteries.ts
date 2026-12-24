@@ -2557,9 +2557,11 @@ function batteryStatus(params: {
 
 /**
  * The shared key a battery lacks once it governs more than one MCP server and
- * reads each person's own key. A consult that names no tool then names no
- * server whose connection holds that key, and the helper bridge answers it
- * with the shared key alone (`resolvePerson`), which needs a value.
+ * one of its scripts reads each person's own key for a question that can be
+ * about no tool call. Such a consult names no server whose connection holds
+ * that key, and the helper bridge answers it with the shared key alone
+ * (`resolvePerson`), which needs a value. An annotator is always asked about a
+ * tool call, which names its server, so it needs no shared key for this.
  */
 function missingSharedKey(params: {
   deployed: DeployedBattery | undefined;
@@ -2569,8 +2571,10 @@ function missingSharedKey(params: {
 }): PolicyBatteryView["missingSharedKey"] {
   const { deployed, catalogIds, keyOf, bindable } = params;
   if (!deployed || catalogIds.length < 2) return null;
-  for (const own of deployed.principalCredentials) {
-    const variable = deployed.principalFallbacks[own];
+  for (const external of deployed.externals) {
+    if (external.kind === "annotators") continue;
+    if (external.principalTokenEnv.length === 0) continue;
+    const variable = external.principalTokenFallback;
     if (variable === undefined) return { variable: null, key: null };
     const key = keyOf(variable);
     if (!(key && bindable.has(key))) return { variable, key };
@@ -2647,8 +2651,10 @@ function heldBackRemedy(battery: HeldBackBattery): string {
 // revisions (v14), rows composed before client web_search aliases and
 // session-local built-in rules were supplied to saved revisions (v15), and
 // rows composed before Kilo Code built-ins, background_process management
-// selectors and posture-gated subagent parity rules were supplied (v16).
-const COMPOSITION_VERSION = "v16:";
+// selectors and posture-gated subagent parity rules were supplied (v16), and
+// rows refused for an exception of the retired `google-workspace-text` tag,
+// which composition now leaves out (v17).
+const COMPOSITION_VERSION = "v17:";
 
 /**
  * Whether a stored composition answers `root`. Revision zero is shipped policy

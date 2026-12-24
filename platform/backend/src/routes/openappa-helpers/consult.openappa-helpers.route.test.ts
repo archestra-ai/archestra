@@ -492,7 +492,11 @@ describe("battery helper bridge", () => {
       stderr: "",
     };
 
-    const uploadAcme = async (sharedServesAll: boolean) => {
+    const uploadAcme = async (
+      sharedServesAll: boolean,
+      /** Also list an audience's members with each person's own key. */
+      listsAudience = false,
+    ) => {
       const annotators = ["acme.own", "acme.address", "acme.everyone"];
       const declared = annotators
         .map(
@@ -515,7 +519,7 @@ describe("battery helper bridge", () => {
           { path: "look.py", text: "print('{}')\n" },
           {
             path: "multi-user.toml",
-            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n`,
+            text: `${base}${declared}[externals.annotators."acme.own"]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}[externals.annotators."acme.address"]\ncommand = ["python3", "look.py"]\nprincipal = true\n[externals.annotators."acme.everyone"]\ncommand = ["python3", "look.py"]\ntoken_env = "${URL_VARIABLE}"\n${listsAudience ? `[externals.audience.acme]\ncommand = ["python3", "look.py"]\nprincipal_token_env = "${OWN}"\ntoken_env = ["${URL_VARIABLE}", "${SHARED}"]\n${sharedServesAll ? `principal_token_fallback = "${SHARED}"\n` : ""}selectors = [{ template = "members" }]\n` : ""}`,
           },
         ],
       });
@@ -1285,7 +1289,7 @@ describe("battery helper bridge", () => {
             rawName: string;
           }) => Promise<unknown>;
         },
-        sharedServesAll: boolean,
+        battery: { sharedServesAll: boolean; listsAudience: boolean },
       ) => {
         // Its scripts run in the sandbox, so only a deployment with one takes
         // the target that reads each person's key.
@@ -1299,7 +1303,10 @@ describe("battery helper bridge", () => {
           variable: URL_VARIABLE,
           key: "acme-url",
         });
-        const packageHash = await uploadAcme(sharedServesAll);
+        const packageHash = await uploadAcme(
+          battery.sharedServesAll,
+          battery.listsAudience,
+        );
         const lacks = async () =>
           (
             await openappaBatteriesService.policyDeclarations(organizationId)
@@ -1331,7 +1338,7 @@ describe("battery helper bridge", () => {
       }) => {
         const { attachTo, lacks } = await attaching(
           { makeInternalMcpCatalog, makeTool },
-          true,
+          { sharedServesAll: true, listsAudience: true },
         );
         // One server: every check reads the person's connection to it.
         expect(await attachTo("acme_one")).toBeNull();
@@ -1365,13 +1372,27 @@ describe("battery helper bridge", () => {
       }) => {
         const { attachTo } = await attaching(
           { makeInternalMcpCatalog, makeTool },
-          false,
+          { sharedServesAll: false, listsAudience: true },
         );
         expect(await attachTo("acme_one")).toBeNull();
         expect(await attachTo("acme_two")).toEqual({
           variable: null,
           key: null,
         });
+      });
+
+      test("nothing, where only checks of tool calls read each person's key", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        // A check of a call reads the connection to the server that has the
+        // tool, with or without a shared key.
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          { sharedServesAll: false, listsAudience: false },
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toBeNull();
       });
     });
 

@@ -11,6 +11,7 @@ import {
 } from "@/services/agent-runtime/runtime-contract";
 import { resolveRunResources } from "@/services/agent-runtime/runtime-tiers";
 import {
+  buildAgentRuntimeEgressSecret,
   buildAgentRuntimePlatformEgressPolicy,
   buildAgentRuntimeSandbox,
   buildAgentRuntimeSecret,
@@ -35,6 +36,7 @@ const SPEC: KubernetesAgentRunLaunchSpec = {
   resources: { cpuRequest: "500m", memoryRequest: "1Gi", memoryLimit: "4Gi" },
   tier: null,
   warmTiers: [],
+  egress: null,
   env: {
     ARCHESTRA_AGENT_RUNTIME_AGENT_ID: "11111111-2222-3333-4444-555555555555",
   },
@@ -560,6 +562,82 @@ describe("the container bootstrap", () => {
     expect(script().indexOf("/var/run/archestra/attach")).toBeLessThan(
       script().indexOf("tmux new-session"),
     );
+  });
+});
+
+describe("the credential sidecar", () => {
+  const upstream = "http://archestra-platform.archestra.svc:9000";
+  const egressSpec: KubernetesAgentRunLaunchSpec = {
+    ...SPEC,
+    egress: { image: "ghcr.io/archestra-ai/runtime-egress:1.6.0", upstream },
+    env: {
+      ...SPEC.env,
+      ARCHESTRA_MCP_GATEWAY_URL: `${upstream}/v1/mcp/agent-1`,
+    },
+    secretEnv: {
+      ARCHESTRA_MCP_GATEWAY_TOKEN: "arch_secret",
+      ARCHESTRA_VIRTUAL_KEY: "arch_virtual",
+      OPENAI_API_KEY: "arch_virtual",
+    },
+  };
+  const secretValues = ["arch_secret", "arch_virtual"];
+
+  it("gives the agent container placeholders and the sidecar's address", () => {
+    const sandbox = buildAgentRuntimeSandbox(egressSpec);
+    const pod = sandbox.spec.podTemplate.spec;
+    const agent = pod?.containers[0];
+
+    expect(pod?.initContainers?.map((container) => container.name)).toEqual([
+      "initialize-workspace",
+      "runtime-egress",
+    ]);
+    expect(
+      agent?.env?.find(({ name }) => name === "ARCHESTRA_MCP_GATEWAY_URL")
+        ?.value,
+    ).toBe("http://127.0.0.1:39391/v1/mcp/agent-1");
+    // The sidecar's volumes are its own.
+    expect(agent?.volumeMounts?.map(({ name }) => name)).not.toEqual(
+      expect.arrayContaining(["runtime-egress-live"]),
+    );
+    expect(agent?.volumeMounts?.map(({ name }) => name)).not.toEqual(
+      expect.arrayContaining(["runtime-egress-credentials"]),
+    );
+    expect(
+      pod?.volumes?.find(({ name }) => name === "runtime-egress-credentials")
+        ?.secret?.secretName,
+    ).toBe(`${SPEC.frozenName}-egress-credentials`);
+  });
+
+  it("keeps every credential out of the agent's Secret and turn requests", () => {
+    const agentSecret = buildAgentRuntimeSecret(egressSpec);
+    const decoded = Object.values(agentSecret.data ?? {}).map((value) =>
+      Buffer.from(value, "base64").toString("utf8"),
+    );
+    const turn = buildAgentRuntimeTurnScript({
+      ...egressSpec,
+      runtimeScope: SPEC.namespace,
+    });
+    for (const secret of secretValues) {
+      expect(decoded.join("\n")).not.toContain(secret);
+      expect(turn).not.toContain(secret);
+    }
+    expect(turn).toContain("archestra-egress-gateway-token-");
+  });
+
+  it("hands the sidecar the real values in a Secret of its own", () => {
+    const secret = buildAgentRuntimeEgressSecret(egressSpec);
+    expect(secret?.metadata?.name).toBe(
+      `${SPEC.frozenName}-egress-credentials`,
+    );
+    expect(JSON.parse(secret?.stringData?.["bundle.json"] ?? "")).toEqual({
+      taskId: SPEC.taskId,
+      upstream,
+      replacements: [
+        [`archestra-egress-virtual-key-${SPEC.taskId}`, "arch_virtual"],
+        [`archestra-egress-gateway-token-${SPEC.taskId}`, "arch_secret"],
+      ],
+    });
+    expect(buildAgentRuntimeEgressSecret(SPEC)).toBeNull();
   });
 });
 

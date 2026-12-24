@@ -15,6 +15,13 @@ import {
   AGENT_RUNTIME_STEER_FIFO,
 } from "@/services/agent-runtime/runtime-contract";
 import type { AgentRuntimeResources } from "@/types";
+import {
+  AGENT_RUNTIME_EGRESS_SECRET_KEY,
+  type AgentRuntimeEgressBundle,
+  applyEgressSidecar,
+  buildEgressSidecar,
+  buildEgressVolumes,
+} from "./egress-sidecar";
 import { buildRuntimeFailureEnvelopeScript } from "./failure-envelope";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
 import {
@@ -69,12 +76,30 @@ export interface AgentSandbox {
   };
 }
 
+/**
+ * The environment the agent container gets. With the credential sidecar, its
+ * Archestra credentials are placeholders and its platform URLs point at the
+ * sidecar, which holds the bundle.
+ */
+export function agentEnvironment(
+  spec: Pick<AgentRunLaunchSpec, "taskId" | "env" | "secretEnv" | "egress">,
+): {
+  env: Record<string, string>;
+  secretEnv: Record<string, string>;
+  bundle: AgentRuntimeEgressBundle | null;
+} {
+  if (!spec.egress)
+    return { env: spec.env, secretEnv: spec.secretEnv, bundle: null };
+  return applyEgressSidecar(spec, spec.egress);
+}
+
 /** Render a turn request without interpolating credentials into exec arguments. */
 export function buildAgentRuntimeTurnScript(
   spec: AgentRunLaunchSpec,
   options: { inheritedVariableNames?: string[]; initial?: boolean } = {},
 ): string {
   const { inheritedVariableNames = [], initial = false } = options;
+  const agent = agentEnvironment(spec);
   const variables = {
     LANG: "C.UTF-8",
     LC_ALL: "C.UTF-8",
@@ -87,8 +112,8 @@ export function buildAgentRuntimeTurnScript(
     ARCHESTRA_AGENT_RUNTIME_ATTACHMENTS_DIR: AGENT_RUNTIME_ATTACHMENTS_DIR,
     ARCHESTRA_AGENT_RUNTIME_ATTACHMENTS_MANIFEST:
       AGENT_RUNTIME_ATTACHMENTS_MANIFEST,
-    ...spec.env,
-    ...spec.secretEnv,
+    ...agent.env,
+    ...agent.secretEnv,
     ARCHESTRA_AGENT_RUNTIME_CONTINUE: initial ? "0" : "1",
     ARCHESTRA_AGENT_RUNTIME_CREDENTIALS_FILE: AGENT_RUNTIME_CREDENTIALS_FILE,
   };
@@ -205,6 +230,7 @@ export function buildAgentRuntimeSandbox(
   spec: KubernetesAgentRunLaunchSpec,
 ): AgentSandbox {
   const names = agentRuntimeNames(spec.frozenName);
+  const agent = agentEnvironment(spec);
   const imagePullPolicy = usesFloatingAgentImageTag(spec.image)
     ? ("Always" as const)
     : undefined;
@@ -317,6 +343,14 @@ export function buildAgentRuntimeSandbox(
                 { name: "workspace", mountPath: "/mnt/workspace" },
               ],
             },
+            ...(spec.egress
+              ? [
+                  buildEgressSidecar({
+                    image: spec.egress.image,
+                    credentialsSecret: true,
+                  }),
+                ]
+              : []),
           ],
           containers: [
             {
@@ -339,7 +373,7 @@ export function buildAgentRuntimeSandbox(
                   ENV: AGENT_RUNTIME_SHELL_INIT_SCRIPT,
                   PROMPT_COMMAND: `. ${AGENT_RUNTIME_SHELL_INIT_SCRIPT}`,
                   ARCHESTRA_AGENT_RUNTIME_AUTO_ATTACH: "1",
-                  ...spec.env,
+                  ...agent.env,
                   ARCHESTRA_AGENT_RUNTIME_CREDENTIALS_FILE:
                     AGENT_RUNTIME_CREDENTIALS_FILE,
                 }).map(([name, value]) => ({ name, value })),
@@ -362,7 +396,7 @@ export function buildAgentRuntimeSandbox(
                   value: AGENT_RUNTIME_ATTACHMENTS_MANIFEST,
                 },
               ],
-              ...(Object.keys(spec.secretEnv).length > 0
+              ...(Object.keys(agent.secretEnv).length > 0
                 ? {
                     envFrom: [{ secretRef: { name: names.secret } }],
                   }
@@ -412,6 +446,11 @@ export function buildAgentRuntimeSandbox(
                 ],
               },
             },
+            ...(spec.egress
+              ? buildEgressVolumes({
+                  credentialsSecretName: names.egressSecret,
+                })
+              : []),
           ],
         },
       },
@@ -438,7 +477,7 @@ export function buildAgentRuntimeSecret(
     type: "Opaque",
     data: Object.fromEntries(
       Object.entries({
-        ...spec.secretEnv,
+        ...agentEnvironment(spec).secretEnv,
         [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]: JSON.stringify({
           taskId: spec.taskId,
           credentials: spec.renewableCredentials ?? {},
@@ -448,6 +487,32 @@ export function buildAgentRuntimeSecret(
         Buffer.from(value, "utf8").toString("base64"),
       ]),
     ),
+  };
+}
+
+/**
+ * The run's credential bundle, which only the egress sidecar mounts. Kept out
+ * of the `-env` Secret: the agent container imports every key of that one.
+ */
+export function buildAgentRuntimeEgressSecret(
+  spec: KubernetesAgentRunLaunchSpec,
+): k8s.V1Secret | null {
+  const { bundle } = agentEnvironment(spec);
+  if (!bundle) return null;
+  return {
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: {
+      name: agentRuntimeNames(spec.frozenName).egressSecret,
+      namespace: spec.namespace,
+      labels: agentRuntimeLabels({
+        taskId: spec.taskId,
+        agentRuntimeId: spec.agentRuntimeId,
+      }),
+      ownerReferences: spec.ownerReferences,
+    },
+    type: "Opaque",
+    stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: JSON.stringify(bundle) },
   };
 }
 

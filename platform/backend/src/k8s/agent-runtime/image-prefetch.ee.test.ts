@@ -77,10 +77,10 @@ beforeEach(() => {
   );
 });
 
-test("warms the catalog on the runtime pool, skips unchanged writes, and removes obsolete versions", async () => {
+test("warms the catalog and the credential sidecar on the runtime pool, skips unchanged writes, and removes obsolete versions", async () => {
   await agentImagePrefetcher.reconcile();
   expect(fleet.size).toBe(
-    Object.keys(config.agentRuntime.catalogImages).length,
+    Object.keys(config.agentRuntime.catalogImages).length + 1,
   );
   for (const ds of fleet.values()) {
     expect(ds.spec?.template.spec).toMatchObject({
@@ -113,8 +113,14 @@ test("warms the catalog on the runtime pool, skips unchanged writes, and removes
     [...fleet.values()]
       .map((ds) => ds.spec?.template.spec?.initContainers?.[1].image)
       .sort(),
-  ).toEqual(Object.values(config.agentRuntime.catalogImages).sort());
-  expect(writes).toBe(initialWrites * 3);
+  ).toEqual(
+    [
+      config.agentRuntime.egressImage,
+      ...Object.values(config.agentRuntime.catalogImages),
+    ].sort(),
+  );
+  // The catalog moved and the sidecar did not: only the catalog is rewritten.
+  expect(writes).toBe(initialWrites + 2 * (initialWrites - 1));
 });
 
 test("a transient API failure never breaks startup and a later pass retries", async () => {
@@ -124,7 +130,7 @@ test("a transient API failure never breaks startup and a later pass retries", as
   server.use(http.get(API, () => HttpResponse.json({ items: [] })));
   await agentImagePrefetcher.reconcile();
   expect(fleet.size).toBe(
-    Object.keys(config.agentRuntime.catalogImages).length,
+    Object.keys(config.agentRuntime.catalogImages).length + 1,
   );
 });
 
@@ -174,8 +180,9 @@ test("disabled, it pulls nothing and removes the DaemonSets an earlier run creat
   expect(fleet.size).toBe(0);
 });
 
-test("in-use scope pulls only the catalog images some Agent launches", async () => {
+test("in-use scope pulls only the catalog images some Agent launches, and the credential sidecar", async () => {
   const { codex, opencode } = config.agentRuntime.catalogImages;
+  const { egressImage } = config.agentRuntime;
   config.agentRuntime.imagePrefetchScope = "in-use";
   vi.spyOn(AgentModel, "findRuntimeImages").mockResolvedValue([
     // Any tag of a maintained image launches as this release's.
@@ -189,14 +196,14 @@ test("in-use scope pulls only the catalog images some Agent launches", async () 
     [...fleet.values()]
       .map((ds) => ds.spec?.template.spec?.initContainers?.[1].image)
       .sort(),
-  ).toEqual([codex, opencode].sort());
+  ).toEqual([codex, opencode, egressImage].sort());
 
   // The last Agent on an image is deleted: its DaemonSet goes.
   vi.spyOn(AgentModel, "findRuntimeImages").mockResolvedValue([opencode]);
   await agentImagePrefetcher.reconcile();
   expect(
-    [...fleet.values()].map(
-      (ds) => ds.spec?.template.spec?.initContainers?.[1].image,
-    ),
-  ).toEqual([opencode]);
+    [...fleet.values()]
+      .map((ds) => ds.spec?.template.spec?.initContainers?.[1].image)
+      .sort(),
+  ).toEqual([opencode, egressImage].sort());
 });

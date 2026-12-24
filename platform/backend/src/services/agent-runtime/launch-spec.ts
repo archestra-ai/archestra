@@ -17,6 +17,7 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import { selectMCPGatewayToken } from "@/clients/chat-mcp-client";
 import config from "@/config";
+import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
@@ -629,6 +630,7 @@ export async function buildAgentRunLaunchSpec(params: {
         : [],
       env: nonSecretEnv,
       secretEnv,
+      egress: resolveAgentRunEgress(),
       systemPromptParts,
       ...(Object.keys(credentials.renewableCredentials).length
         ? { renewableCredentials: credentials.renewableCredentials }

@@ -11,6 +11,7 @@ import {
   tierResources,
 } from "@/services/agent-runtime/runtime-tiers";
 import { useMswServer } from "@/test/msw";
+import { resolveAgentRunEgress } from "./egress-image";
 import type { KubernetesAgentRunLaunchSpec } from "./manifests";
 import { agentSandboxApi } from "./sandbox-api";
 import {
@@ -51,6 +52,29 @@ test("shares warm capacity across tasks and Agents without exposing their instru
   );
   // An upstream default public-internet policy would bypass restricted Environment egress.
   expect(second.spec.networkPolicyManagement).toBe("Unmanaged");
+});
+
+test("keeps the credential sidecar in a pool Pod without any run's Secret", () => {
+  const template = warmPoolTemplate({
+    ...SPEC,
+    egress: {
+      image: "ghcr.io/archestra-ai/runtime-egress:1.6.0",
+      upstream: "http://archestra-platform.archestra.svc:9000",
+    },
+    secretEnv: { ARCHESTRA_MCP_GATEWAY_TOKEN: "private-gateway-token" },
+  });
+  const pod = template.spec.podTemplate.spec;
+  const sidecar = pod.initContainers?.find(
+    ({ name }) => name === "runtime-egress",
+  );
+
+  expect(sidecar?.volumeMounts?.map(({ name }) => name)).toEqual([
+    "runtime-egress-live",
+  ]);
+  expect(pod.volumes?.map(({ name }) => name)).toEqual(["runtime-egress-live"]);
+  expect(JSON.stringify(template)).not.toMatch(
+    /private-gateway-token|workspace-egress-credentials/,
+  );
 });
 
 test.for([
@@ -342,6 +366,7 @@ test("keeps tier L spares apart: none by default, and no pool slot taken from th
       resources: sized,
       poolScope: "org:default",
       effectiveNetworkPolicy,
+      egress: resolveAgentRunEgress(),
     }).name;
   };
   const replicasByPool = () =>
@@ -973,6 +998,7 @@ const SPEC: KubernetesAgentRunLaunchSpec = {
   resources: { cpuRequest: "500m", memoryRequest: "1Gi" },
   tier: null,
   warmTiers: [],
+  egress: null,
   env: {},
   secretEnv: { PRIVATE: "secret-value" },
   inputFileCount: 0,

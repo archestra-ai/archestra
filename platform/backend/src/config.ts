@@ -2928,6 +2928,17 @@ const config = {
      * bypasses the proxy loses all observability, so a missing URL fails the
      * spawn loudly instead of falling back to a direct provider call.
      */
+    /**
+     * The sidecar in every run Pod that holds the run's Archestra credentials,
+     * so the agent container never does. Its tag is the platform version,
+     * pinned to the digest its release shipped with.
+     */
+    egressImage:
+      process.env.ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE?.trim() ||
+      pinReleaseImage({
+        image: `ghcr.io/archestra-ai/runtime-egress:${appVersion}`,
+        digests: releaseImageDigests,
+      }),
     platformBaseUrl:
       process.env.ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL?.trim() ||
       process.env.ARCHESTRA_INTERNAL_API_BASE_URL?.trim() ||

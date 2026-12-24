@@ -3340,6 +3340,7 @@ mod tests {
             sign_in: true,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         }
     }
 

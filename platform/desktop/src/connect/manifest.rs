@@ -87,6 +87,11 @@ pub struct Manifest {
     /// deployment of before has no such field: there the device has a key.
     #[serde(default)]
     pub grant_device: bool,
+    /// The deployment says which setups of the CLI grant no longer work
+    /// ([`super::setup_check`]). A deployment of before has no such field:
+    /// there a setup is connected for as long as its receipt is here.
+    #[serde(default)]
+    pub setup_check: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -35720,6 +35720,7 @@ export type GetArchestraCliConnectManifestResponses = {
         startFields: Array<'exclude'>;
         grantFields?: Array<'lifetimeSeconds'>;
         setupRefresh: boolean;
+        setupCheck?: boolean;
         cliGrant?: boolean;
         grantDevice?: boolean;
         apps: Array<{
@@ -60002,6 +60003,104 @@ export type PrepareClientConnectionSetupsResponses = {
 };
 
 export type PrepareClientConnectionSetupsResponse = PrepareClientConnectionSetupsResponses[keyof PrepareClientConnectionSetupsResponses];
+
+export type CheckClientConnectionSetupsData = {
+    body: {
+        token: string;
+        setups: Array<{
+            setupId: string;
+            exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+        }>;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/setups/check';
+};
+
+export type CheckClientConnectionSetupsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type CheckClientConnectionSetupsError = CheckClientConnectionSetupsErrors[keyof CheckClientConnectionSetupsErrors];
+
+export type CheckClientConnectionSetupsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        setups: Array<{
+            setupId: string;
+            ended: {
+                reason: string;
+                remedy: 'connect' | 'admin';
+            } | null;
+        }>;
+    };
+};
+
+export type CheckClientConnectionSetupsResponse = CheckClientConnectionSetupsResponses[keyof CheckClientConnectionSetupsResponses];
 
 export type ReissueClientConnectionTicketData = {
     body: {

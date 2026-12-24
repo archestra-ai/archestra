@@ -827,6 +827,11 @@ pub enum Command {
     Status {
         json: bool,
     },
+    /// `archestra ended-setups <url>`, for the tray icon: the setups of this
+    /// computer that no longer work in the Archestra at the address.
+    EndedSetups {
+        url: String,
+    },
     Update(UpdateArgs),
     Uninstall,
     /// `archestra setup`, or the program opened with a double-click on
@@ -1048,6 +1053,7 @@ const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const SESSIONS: &str = "sessions";
 const NOCTURNE: &str = "nocturne";
+const ENDED_SETUPS: &str = archestra_desktop::connect::setup_check::COMMAND;
 const APP: &str = "app";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
@@ -1077,6 +1083,11 @@ pub fn parse(
         CONTEXT => parse_context(arguments),
         TRAY => parse_tray(arguments),
         STATUS => parse_status(arguments),
+        // For the tray icon only: not in the help.
+        ENDED_SETUPS => match (arguments.next(), arguments.next()) {
+            (Some(url), None) => Ok(Invocation::Run(Command::EndedSetups { url })),
+            _ => Err(CliError::UnknownCommand(command)),
+        },
         UPDATE => parse_update(arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
         SETUP => no_more_arguments(
@@ -4191,6 +4202,18 @@ mod tests {
             assert_eq!(error.help(), Help::Nocturne);
         }
     }
+    #[test]
+    fn ended_setups_takes_the_address_of_one_archestra() {
+        assert_eq!(
+            parse_strs(&["ended-setups", "https://acme.example.com"]),
+            Ok(Invocation::Run(Command::EndedSetups {
+                url: "https://acme.example.com".to_owned(),
+            }))
+        );
+        assert!(parse_strs(&["ended-setups"]).is_err());
+        assert!(parse_strs(&["ended-setups", "https://a.example.com", "more"]).is_err());
+    }
+
     #[test]
     fn serve_and_run_local_parse_their_flags() {
         assert_eq!(

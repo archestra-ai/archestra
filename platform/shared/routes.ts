@@ -1297,6 +1297,7 @@ export const RouteId = {
   GetClientConnectionPlan: "getClientConnectionPlan",
   RefreshClientConnectionPlan: "refreshClientConnectionPlan",
   PrepareClientConnectionSetups: "prepareClientConnectionSetups",
+  CheckClientConnectionSetups: "checkClientConnectionSetups",
   ReissueClientConnectionTicket: "reissueClientConnectionTicket",
   ReportClientConnectionResult: "reportClientConnectionResult",
   RevokeClientConnectionSetup: "revokeClientConnectionSetup",

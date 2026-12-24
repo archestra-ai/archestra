@@ -985,3 +985,267 @@ fn a_cancelled_run_ends_its_sign_in() {
     // The setup is in place; its sign-in is still needed.
     assert_eq!(world.sign_in_state().as_deref(), Some("needed"));
 }
+
+/// Claude Code, connected with the sign-in of this computer, at a
+/// deployment that says which setups no longer work (`checks`) or is from
+/// before that.
+fn connected_with_the_sign_in(checks: bool) -> (World, String) {
+    let world = World::new().connected();
+    let home = world.computer.home();
+    let mut receipt = world.receipt().expect("a receipt");
+    receipt.revoke_token = archestra_desktop::grant::marker(&receipt.setup_id);
+    std::fs::write(
+        receipt::receipt_path(&home, "claude-code"),
+        serde_json::to_string_pretty(&receipt).expect("text"),
+    )
+    .expect("the receipt");
+    archestra_desktop::grant::sign_in_for_tests(&home, &world.mock.base_url, "ada@example.com");
+    let mut offered = manifest();
+    offered["cliGrant"] = json!(true);
+    if checks {
+        offered["setupCheck"] = json!(true);
+    }
+    world.mock.set_manifest(offered);
+    (world, receipt.setup_id)
+}
+
+fn key_deleted() -> Value {
+    json!({ "reason": "The key it used for the LLM proxy was deleted.", "remedy": "connect" })
+}
+
+impl World {
+    /// `archestra connect --list`, and the same with `--json`.
+    fn listed(&self) -> (Vec<String>, Value) {
+        let list = ConnectArgs {
+            list: true,
+            ..ConnectArgs::default()
+        };
+        let mut person = Person::away();
+        assert_eq!(
+            self.connect(list.clone(), &mut person, &Machine::default()),
+            Exit::Done
+        );
+        let mut as_json = Person::away();
+        let json_list = ConnectArgs { json: true, ..list };
+        assert_eq!(
+            self.connect(json_list, &mut as_json, &Machine::default()),
+            Exit::Done
+        );
+        let listed: Value = serde_json::from_str(&as_json.text()).expect("JSON");
+        (person.said, listed["apps"][0].clone())
+    }
+}
+
+#[test]
+fn a_list_says_that_a_setup_no_longer_works_and_what_to_do() {
+    let (world, setup) = connected_with_the_sign_in(true);
+    let receipt = world.receipt();
+
+    world.mock.check_says(&setup, key_deleted());
+    let (lines, app) = world.listed();
+    let at = lines
+        .iter()
+        .position(|line| line == "  Claude Code   No longer works")
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    assert_eq!(
+        lines[at + 1..at + 3],
+        [
+            "      The key it used for the LLM proxy was deleted.",
+            "      Connect it again: `archestra connect claude-code`",
+        ]
+    );
+    assert!(
+        !lines.iter().any(|line| line.starts_with("      LLM proxy")),
+        "no part of it says that it works: {lines:?}"
+    );
+    assert_eq!(app["status"], "setup_ended");
+    assert_eq!(app["detail"], "No longer works");
+    assert_eq!(
+        app["ended"],
+        json!({
+            "reason": "The key it used for the LLM proxy was deleted.",
+            "remedy": "connect",
+            "howTo": "Connect it again: `archestra connect claude-code`",
+        })
+    );
+    assert_eq!(
+        world.mock.checked_setups()[0],
+        json!([{ "setupId": setup }])
+    );
+
+    // Only an admin can bring it back.
+    world.mock.check_says(
+        &setup,
+        json!({ "reason": "You are no longer a member of the organization.", "remedy": "admin" }),
+    );
+    let (lines, app) = world.listed();
+    assert!(
+        lines.contains(&"      Ask an admin of your Archestra to give you access".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(app["ended"]["remedy"], "admin");
+
+    // A list changes nothing, here and in Archestra.
+    assert_eq!(world.receipt(), receipt);
+    assert!(world.mock.refreshes().is_empty());
+    assert!(world.mock.revokes().is_empty());
+}
+
+#[test]
+fn a_list_says_connected_unless_archestra_says_that_the_setup_ended() {
+    let connected = |world: &World, why: &str| {
+        let (lines, app) = world.listed();
+        assert!(
+            lines.contains(&"  Claude Code   Connected".to_owned()),
+            "{why}: {lines:?}"
+        );
+        assert_eq!(app["status"], "connected", "{why}");
+        assert_eq!(app.get("ended"), None, "{why}");
+    };
+
+    let (world, setup) = connected_with_the_sign_in(true);
+    connected(&world, "the answer leaves the setup out");
+    world.mock.check_says(&setup, Value::Null);
+    connected(&world, "it works");
+    world.mock.check_says(&setup, key_deleted());
+    for status in [
+        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::NOT_FOUND,
+        StatusCode::UNAUTHORIZED,
+    ] {
+        world.mock.refuse_setup_checks(Some(status));
+        connected(&world, status.as_str());
+    }
+
+    // An Archestra from before the check is not asked.
+    let (world, setup) = connected_with_the_sign_in(false);
+    world.mock.check_says(&setup, key_deleted());
+    connected(&world, "an Archestra of before");
+    assert!(world.mock.checked_setups().is_empty());
+}
+
+/// What the agent finds: it asks about the setups once, not at each look,
+/// also when no answer came, and keeps the last answer when the next one
+/// does not come.
+#[test]
+fn the_agent_finds_the_setups_that_no_longer_work() {
+    use archestra_desktop::agent::watch::observe;
+    use archestra_desktop::connect::setup_check::LastAnswer;
+
+    let (world, setup) = connected_with_the_sign_in(true);
+    let home = world.computer.home();
+    let base_url = world.mock.base_url.clone();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let mut last = LastAnswer::default();
+    let look = |last: &mut LastAnswer| {
+        let found = runtime.block_on(observe(&home, &base_url, None, last));
+        assert!(found.is_whole());
+        found
+            .ended_setups
+            .into_iter()
+            .map(|ended| ended.setup_id)
+            .collect::<Vec<_>>()
+    };
+
+    world
+        .mock
+        .refuse_setup_checks(Some(StatusCode::BAD_GATEWAY));
+    world.mock.check_says(&setup, key_deleted());
+    assert!(look(&mut last).is_empty(), "no answer: not known");
+    assert!(look(&mut last).is_empty());
+    assert_eq!(world.mock.checked_setups().len(), 1, "it waits as long");
+    world.mock.refuse_setup_checks(None);
+    last.ask_again();
+    assert_eq!(look(&mut last), std::slice::from_ref(&setup));
+    assert_eq!(look(&mut last), std::slice::from_ref(&setup));
+    assert_eq!(
+        world.mock.checked_setups().len(),
+        2,
+        "the last look asked nothing"
+    );
+
+    world
+        .mock
+        .refuse_setup_checks(Some(StatusCode::BAD_GATEWAY));
+    last.ask_again();
+    assert_eq!(look(&mut last), std::slice::from_ref(&setup));
+    assert_eq!(world.mock.checked_setups().len(), 3);
+
+    // It works again.
+    world.mock.refuse_setup_checks(None);
+    world.mock.check_says(&setup, Value::Null);
+    last.ask_again();
+    assert!(look(&mut last).is_empty());
+
+    // An Archestra that does not answer: nothing is said of the setups.
+    world.mock.check_says(&setup, key_deleted());
+    last.ask_again();
+    assert_eq!(look(&mut last), [setup]);
+    let nowhere = "http://127.0.0.1:9";
+    let found = runtime.block_on(observe(&home, nowhere, None, &mut last));
+    assert!(!found.reachable && found.ended_setups.is_empty());
+}
+
+/// The person turned the LLM proxy off here: Archestra gets to know that the
+/// app does without it, as the setup there still has it.
+#[test]
+fn the_check_names_the_parts_that_the_app_does_not_use_here() {
+    let (world, setup) = connected_with_the_sign_in(true);
+    let home = world.computer.home();
+    let mut receipt = world.receipt().expect("a receipt");
+    receipt.turn_off(&[archestra_desktop::connect::plan::Part::Proxy]);
+    std::fs::write(
+        receipt::receipt_path(&home, "claude-code"),
+        serde_json::to_string_pretty(&receipt).expect("text"),
+    )
+    .expect("the receipt");
+    world.listed();
+    assert_eq!(
+        world.mock.checked_setups()[0],
+        json!([{ "setupId": setup, "exclude": ["proxy"] }])
+    );
+}
+
+/// `archestra ended-setups`, which the tray icon runs: one line of JSON, or
+/// nothing and a failure when it is not known.
+#[cfg(unix)]
+#[test]
+fn the_real_program_prints_the_setups_that_no_longer_work() {
+    let (world, setup) = connected_with_the_sign_in(true);
+    let run = || {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_archestra"))
+            .args(["ended-setups", &world.mock.base_url])
+            .env_clear()
+            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
+            .env("HOME", world.computer.home())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("the program runs");
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).expect("UTF-8"),
+        )
+    };
+    world.mock.check_says(&setup, key_deleted());
+    let (known, out) = run();
+    assert!(known);
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).expect("JSON"),
+        json!([{
+            "setupId": setup,
+            "reason": "The key it used for the LLM proxy was deleted.",
+            "remedy": "connect",
+        }])
+    );
+    world.mock.check_says(&setup, Value::Null);
+    assert_eq!(run(), (true, "[]\n".to_owned()));
+    world
+        .mock
+        .refuse_setup_checks(Some(StatusCode::INTERNAL_SERVER_ERROR));
+    assert_eq!(run(), (false, String::new()));
+}

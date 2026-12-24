@@ -272,6 +272,12 @@ fn main() -> ExitCode {
         },
         Command::Uninstall => or_report(uninstall::run()),
         Command::Status { json } => or_report(archestra_desktop::status::run(json)),
+        Command::EndedSetups { url } => or_report(
+            archestra_desktop::connect::setup_check::run(&url).map(|known| match known {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            }),
+        ),
         Command::Setup { by_double_click } => {
             for_the_apps_with(shown, |host| commands::setup(by_double_click, host))
         }

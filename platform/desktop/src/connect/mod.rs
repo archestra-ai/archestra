@@ -78,6 +78,7 @@ pub mod remembered;
 pub mod remote;
 pub mod removal;
 pub mod running_sessions;
+pub mod setup_check;
 pub mod sign_out;
 pub mod status;
 mod steps;

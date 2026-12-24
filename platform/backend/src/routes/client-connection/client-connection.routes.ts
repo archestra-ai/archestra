@@ -63,6 +63,8 @@ import {
 } from "@/types/connection-setup";
 import { PLUGIN_DELIVERY_MAX_COUNT } from "@/types/plugin";
 import {
+  type ConnectionSetupEnd,
+  findConnectionSetupEnd,
   redeemConnectionSetup,
   refreshConnectionSetup,
   SETUP_EXPIRED_OR_USED,
@@ -508,6 +510,84 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         origin: getPublicRequestOrigin(request),
       });
       return reply.header("Cache-Control", "no-store").send(result);
+    },
+  );
+
+  app.post(
+    "/api/client-connections/setups/check",
+    {
+      schema: {
+        operationId: RouteId.CheckClientConnectionSetups,
+        tags: ["Connection Setups"],
+        description:
+          "Says which setups of the connect token's CLI grant still work, for the status that `archestra` shows of each app. Read-only. A setup ended when its app is refused now: it was revoked, its person was deactivated, left the organization or lost the MCP gateway, or its LLM proxy key is gone. A setup that is missing from the answer is not known: it is not of this grant, or could not be checked now.",
+        body: z.object({
+          token: RevokeTokenSchema,
+          /** The setups of the program's receipts: one per app at most. */
+          setups: z
+            .array(
+              z.object({
+                setupId: z.string().uuid(),
+                /** The parts the app does not use on this computer: these do not end it. */
+                exclude: z.array(z.enum(CONNECT_SETUP_PARTS)).max(4).optional(),
+              }),
+            )
+            .min(1)
+            .max(INSTALLER_CLIENT_IDS.length),
+        }),
+        response: constructResponseSchema(
+          z.object({
+            setups: z.array(
+              z.object({
+                setupId: z.string().uuid(),
+                /** Why the setup ended. Null: it works. */
+                ended: z
+                  .object({
+                    /** One plain sentence, for the person. */
+                    reason: z.string(),
+                    /** Who can help: a new connect, or an admin. */
+                    remedy: z.enum(["connect", "admin"]),
+                  })
+                  .nullable(),
+              }),
+            ),
+          }),
+        ),
+      },
+    },
+    async (request, reply) => {
+      await rateLimit({
+        ip: request.ip,
+        action: "setups-check",
+        maxRequests: 120,
+      });
+      const { token, setups: asked } = request.body;
+      const subject = await authenticateArchestraCliConnectToken(token);
+      const excluded = new Map(
+        asked.map(({ setupId, exclude }) => [setupId, exclude ?? []]),
+      );
+      const held = await ConnectionSetupModel.findByGrantId(subject.grantId);
+      const setups: Array<{
+        setupId: string;
+        ended: ConnectionSetupEnd | null;
+      }> = [];
+      for (const setup of held) {
+        const exclude = excluded.get(setup.id);
+        if (!exclude) continue;
+        try {
+          setups.push({
+            setupId: setup.id,
+            ended: await findConnectionSetupEnd(setup, exclude),
+          });
+        } catch (error) {
+          // Not known now: the program keeps what it showed.
+          logger.warn(
+            { err: error, clientId: setup.clientId, setupId: setup.id },
+            "connect: a setup could not be checked",
+          );
+        }
+      }
+      return reply.header("Cache-Control", "no-store").send({ setups });
     },
   );
 

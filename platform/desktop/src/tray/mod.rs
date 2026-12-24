@@ -587,6 +587,9 @@ struct Looked {
 /// So the menu is never without a check for long.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn look(home: &Path, base_url: Option<&str>, woken: bool) -> Looked {
+    if woken {
+        snapshot::ask_for_setups_again();
+    }
     look_with(home, base_url, woken, AGENT_FIRST_LOOK, snapshot::check)
 }
 

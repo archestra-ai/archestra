@@ -3,6 +3,8 @@
 //! turns the [`Entry`]s into its own menu, and a click gives back the
 //! [`Action`] of the entry.
 
+use crate::connect::setup_check::{self, EndedSetup, Remedy};
+
 /// The name of the product, everywhere the program shows one.
 pub const PRODUCT: &str = "Archestra";
 
@@ -337,7 +339,24 @@ pub struct Setup {
     /// A step needs the person, or failed: the note under it says what to
     /// do.
     pub needs_person: bool,
+    /// The setup no longer works in Archestra, and why. It has no steps
+    /// then: what they say does not hold.
+    pub ended: Option<EndedSetup>,
 }
+
+impl Setup {
+    /// The state of an ended setup, as the line of its client says it.
+    fn ended_words(ended: &EndedSetup) -> &'static str {
+        match ended.remedy {
+            Remedy::Connect => CONNECT_AGAIN,
+            Remedy::Admin => "Ask an admin",
+        }
+    }
+}
+
+/// The state of a client whose setup ended and that the person can connect
+/// again, and the line under it that does so.
+pub const CONNECT_AGAIN: &str = "Connect again";
 
 /// The line of the sign-in step once it is done: a part of the connection,
 /// as the parts above it are, with its sign and a check mark.
@@ -1025,6 +1044,19 @@ pub fn overview(state: &State) -> Overview {
                     ..Line::of(&step.label, &step.state, step.sign)
                 })
                 .collect();
+            if let Some(ended) = app
+                .setup
+                .as_ref()
+                .filter(|_| app.run.is_empty() && app.status == AppStatus::Connected)
+                .and_then(|setup| setup.ended.as_ref())
+            {
+                lines.push(Line::of(
+                    "Setup",
+                    format!("{}. {}", setup_check::ENDED, ended.reason),
+                    Sign::Needs,
+                ));
+                lines.push(Line::of("What to do", ended.how_to(app.id), Sign::Needs));
+            }
             if app.status == AppStatus::Connected
                 && matches!(app.shared, Some(Shared::Whole { too_old: true, .. }))
             {
@@ -1621,6 +1653,8 @@ pub fn host_state(context: &ContextLine, state: &State) -> (Sign, &'static str) 
 /// connected here, in this line and in its own.
 fn clients_state(apps: &[AppLine]) -> (Sign, String) {
     let busy = any_in_work(apps);
+    // Connected on this computer, with a setup that no longer works.
+    let ended = apps.iter().filter(|app| has_ended(app)).count();
     let connected: Vec<&AppLine> = apps
         .iter()
         .filter(|app| app.status == AppStatus::Connected)
@@ -1639,11 +1673,34 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
     };
     let words = match connected.len() {
         _ if busy => "Working".to_owned(),
+        count if ended > 0 => {
+            let verb = if ended == 1 { "works" } else { "work" };
+            let ended_words = format!("{ended} no longer {verb}");
+            match count - ended {
+                0 => ended_words,
+                count => format!("{count} connected, {ended_words}"),
+            }
+        }
         _ if sign_in_needed => "Finish connecting".to_owned(),
         0 => "None connected".to_owned(),
         count => format!("{count} connected"),
     };
     (sign, words)
+}
+
+/// The setup that a client is connected through: its own, or the one of
+/// the client that it shares its settings with.
+fn setup_behind(app: &AppLine) -> Option<&Setup> {
+    match &app.shared {
+        Some(Shared::Whole { setup, .. }) => Some(setup),
+        _ => app.setup.as_ref(),
+    }
+}
+
+/// The client is connected through a setup that no longer works.
+fn has_ended(app: &AppLine) -> bool {
+    app.status == AppStatus::Connected
+        && setup_behind(app).is_some_and(|setup| setup.ended.is_some())
 }
 
 /// The sign of a connected client, from its setup: red when a step
@@ -1750,6 +1807,18 @@ fn clients_entries(state: &State) -> Vec<Entry> {
                 Mark::None,
             ));
         }
+        // So has one whose setup ended, when a connect brings it back.
+        let ended = app.setup.as_ref().and_then(|setup| setup.ended.as_ref());
+        if ended.is_some_and(|ended| ended.remedy == Remedy::Connect)
+            && has_ended(app)
+            && !in_work(state)
+        {
+            entries.push(item(
+                CONNECT_AGAIN.to_owned(),
+                Action::Connect { app: app.id },
+                Mark::None,
+            ));
+        }
     }
     if entries.is_empty() {
         // Until the deployment says what it offers, the menu does not know
@@ -1842,7 +1911,10 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
     let (sign, words) = app_face(app)?;
     // The line is a switch: a connected client is on, also while a step of
     // its setup needs the person or a run works on it. Its help says what.
-    let sign = if app.status == AppStatus::Connected || app.connected_here {
+    // One whose setup ended is not: the app gets no answer through it.
+    let sign = if has_ended(app) {
+        Sign::Needs
+    } else if app.status == AppStatus::Connected || app.connected_here {
         Sign::On
     } else {
         sign
@@ -1954,6 +2026,17 @@ fn too_old_state(label: &str) -> String {
 
 /// The steps of a setup that need the person or failed, one line each.
 fn setup_help(setup: &Setup) -> Vec<String> {
+    if let Some(ended) = &setup.ended {
+        let what_to_do = match ended.remedy {
+            Remedy::Connect => format!("Click {CONNECT_AGAIN}"),
+            Remedy::Admin => setup_check::ASK_AN_ADMIN.to_owned(),
+        };
+        return vec![
+            format!("Its setup {}", setup_check::ENDED.to_lowercase()),
+            ended.reason.clone(),
+            what_to_do,
+        ];
+    }
     let mut lines: Vec<String> = setup
         .steps
         .iter()
@@ -1987,15 +2070,12 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         AppStatus::NotInstalled => (Sign::Missing, "Not installed"),
         AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotKnown => return None,
         AppStatus::Connected => {
-            let setup = match &app.shared {
-                Some(Shared::Whole { setup, .. }) => Some(setup),
-                _ => app.setup.as_ref(),
-            };
-            let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
-            let words = if sign_in_needed {
-                "Finish connecting"
-            } else {
-                "Connected"
+            let words = match setup_behind(app) {
+                Some(Setup {
+                    ended: Some(ended), ..
+                }) => Setup::ended_words(ended),
+                Some(setup) if setup.sign_in_needed => "Finish connecting",
+                _ => "Connected",
             };
             (connected_sign(app), words)
         }
@@ -4155,6 +4235,144 @@ mod tests {
         }
     }
 
+    fn ended(remedy: Remedy) -> Setup {
+        Setup {
+            needs_person: true,
+            ended: Some(EndedSetup {
+                setup_id: "setup-1".to_owned(),
+                reason: "The key it used for the LLM proxy was deleted.".to_owned(),
+                remedy,
+            }),
+            ..Setup::default()
+        }
+    }
+
+    /// A client whose setup no longer works in Archestra is not connected in
+    /// any word of the menu: its line is amber and says what to do, and a
+    /// line under it does it.
+    #[test]
+    fn a_client_whose_setup_ended_says_what_to_do_and_is_not_connected() {
+        let with = |remedy: Remedy| State {
+            signs: true,
+            apps: vec![
+                AppLine {
+                    setup: Some(ended(remedy)),
+                    ..app("codex", "Codex", AppStatus::Connected)
+                },
+                app("pi", "Pi", AppStatus::Connected),
+            ],
+            ..state()
+        };
+        let help = |state: &State| match &clients_menu(state)[0] {
+            Entry::Stated { help, icon, .. } => (help.clone(), icon.sign),
+            Entry::Item { help, icon, .. } => (help.clone(), icon.and_then(|icon| icon.sign)),
+            other => panic!("{other:?}"),
+        };
+
+        let state_again = with(Remedy::Connect);
+        assert_eq!(
+            help(&state_again),
+            (
+                Some(
+                    "Its setup no longer works\n\
+                     The key it used for the LLM proxy was deleted.\n\
+                     Click Connect again"
+                        .to_owned()
+                ),
+                Some(Sign::Needs)
+            )
+        );
+        let connect = format!("{CONNECT_AGAIN} -> Connect {{ app: \"codex\" }}");
+        assert!(clients(&state_again)[1].ends_with(&connect));
+        // Not while a run is in work.
+        let busy = State {
+            busy: true,
+            ..state_again.clone()
+        };
+        assert!(!clients(&busy).iter().any(|line| line.ends_with(&connect)));
+
+        // An admin has to act: no line that would not help.
+        let state_admin = with(Remedy::Admin);
+        assert_eq!(
+            help(&state_admin).0.as_deref(),
+            Some(
+                "Its setup no longer works\n\
+                 The key it used for the LLM proxy was deleted.\n\
+                 Ask an admin of your Archestra to give you access"
+            )
+        );
+        assert!(
+            !clients(&state_admin)
+                .iter()
+                .any(|line| line.contains(CONNECT_AGAIN))
+        );
+
+        // `archestra status` says it in words.
+        let clients_line = |state: &State| overview(state).clients.expect("clients");
+        let line = clients_line(&state_again);
+        assert_eq!(
+            (line.state.as_str(), line.sign),
+            ("1 connected, 1 no longer works", Sign::Needs)
+        );
+        let codex = &line.lines[0];
+        assert_eq!(
+            (codex.state.as_str(), codex.sign),
+            ("Connect again", Sign::Needs)
+        );
+        let steps: Vec<(&str, &str)> = codex
+            .lines
+            .iter()
+            .map(|line| (line.label.as_str(), line.state.as_str()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (
+                    "Setup",
+                    "No longer works. The key it used for the LLM proxy was deleted."
+                ),
+                ("What to do", "Connect it again: `archestra connect codex`"),
+            ]
+        );
+        let mut alone = state_admin;
+        alone.apps.truncate(1);
+        let line = clients_line(&alone);
+        assert_eq!(line.state, "1 no longer works");
+        assert_eq!(line.lines[0].state, "Ask an admin");
+    }
+
+    /// The words of an ended setup take no more room than the longest ones
+    /// that the line of a client or the line under it had before.
+    #[test]
+    fn an_ended_setup_makes_the_menu_no_wider() {
+        for remedy in [Remedy::Connect, Remedy::Admin] {
+            let words = Setup::ended_words(ended(remedy).ended.as_ref().expect("ended"));
+            assert!(words.len() <= "Finish connecting".len(), "{words}");
+        }
+        assert!(CONNECT_AGAIN.len() <= SIGN_IN_ITEM.len());
+    }
+
+    /// ChatGPT, connected through the setup of Codex: as that one ends, so
+    /// does it.
+    #[test]
+    fn a_client_on_the_ended_setup_of_another_is_not_connected() {
+        let state = State {
+            signs: true,
+            apps: vec![AppLine {
+                shared: Some(Shared::Whole {
+                    with: "Codex",
+                    setup: ended(Remedy::Connect),
+                    too_old: false,
+                }),
+                ..app("chatgpt", "ChatGPT", AppStatus::Connected)
+            }],
+            ..state()
+        };
+        let line = overview(&state).clients.expect("clients");
+        assert_eq!(line.state, "1 no longer works");
+        assert_eq!(line.lines[0].state, "Connect again, same setup as Codex");
+    }
+
     /// The texts of the tray say "Sign in to the MCP gateway in the menu"
     /// for a client that waits for its sign-in: the line is under it, and
     /// not while a run is in work.
@@ -4239,6 +4457,7 @@ mod tests {
                 ],
                 sign_in_needed: true,
                 needs_person: true,
+                ended: None,
             }),
             ..app("codex", "Codex", AppStatus::Connected)
         };
@@ -4257,6 +4476,7 @@ mod tests {
                 ],
                 sign_in_needed: true,
                 needs_person: true,
+                ended: None,
             }),
             ..app("codex", "Codex", AppStatus::Connected)
         };
@@ -4267,6 +4487,7 @@ mod tests {
                 steps: Vec::new(),
                 sign_in_needed: true,
                 needs_person: true,
+                ended: None,
             }),
             ..app("codex", "Codex", AppStatus::Connected)
         };
@@ -5296,6 +5517,7 @@ mod tests {
             ],
             sign_in_needed: !signed_in,
             needs_person: true,
+            ended: None,
         }
     }
 

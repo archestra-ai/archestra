@@ -131451,6 +131451,10 @@ export type GetOpenappaPolicyDeclarationsResponses = {
             principalFallbacks: {
                 [key: string]: string;
             };
+            missingSharedKey: {
+                variable: string | null;
+                key: string | null;
+            } | null;
             credentialNotes: Array<{
                 variable: string;
                 label: string;
@@ -132022,6 +132026,10 @@ export type CreateOpenappaBatteryInstallResponses = {
         principalFallbacks: {
             [key: string]: string;
         };
+        missingSharedKey: {
+            variable: string | null;
+            key: string | null;
+        } | null;
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -132329,6 +132337,10 @@ export type UpdateOpenappaBatteryInstallResponses = {
         principalFallbacks: {
             [key: string]: string;
         };
+        missingSharedKey: {
+            variable: string | null;
+            key: string | null;
+        } | null;
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -132720,6 +132732,10 @@ export type SetOpenappaCredentialBindingResponses = {
             principalFallbacks: {
                 [key: string]: string;
             };
+            missingSharedKey: {
+                variable: string | null;
+                key: string | null;
+            } | null;
             credentialNotes: Array<{
                 variable: string;
                 label: string;

@@ -1271,6 +1271,110 @@ describe("battery helper bridge", () => {
       ).toHaveLength(2);
     });
 
+    describe("says which shared key it lacks on several servers", () => {
+      /** Attaches the battery to one more server and reads what it lacks. */
+      const attaching = async (
+        make: {
+          makeInternalMcpCatalog: (params: {
+            organizationId: string;
+            name: string;
+          }) => Promise<{ id: string }>;
+          makeTool: (params: {
+            catalogId: string;
+            name: string;
+            rawName: string;
+          }) => Promise<unknown>;
+        },
+        sharedServesAll: boolean,
+      ) => {
+        // Its scripts run in the sandbox, so only a deployment with one takes
+        // the target that reads each person's key.
+        vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(
+          true,
+        );
+        await shareKey("acme-url", "https://acme.example");
+        await openappaBatteriesService.setCredentialBinding({
+          userId,
+          organizationId,
+          variable: URL_VARIABLE,
+          key: "acme-url",
+        });
+        const packageHash = await uploadAcme(sharedServesAll);
+        const lacks = async () =>
+          (
+            await openappaBatteriesService.policyDeclarations(organizationId)
+          ).batteries.find(({ name }) => name === "acme")?.missingSharedKey;
+        return {
+          lacks,
+          attachTo: async (name: string) => {
+            const catalogId = (
+              await make.makeInternalMcpCatalog({ organizationId, name })
+            ).id;
+            await make.makeTool({
+              catalogId,
+              name: `${name}__own`,
+              rawName: "own",
+            });
+            await openappaBatteriesService.createInstall({
+              userId,
+              organizationId,
+              install: { batteryName: "acme", catalogId, packageHash },
+            });
+            return lacks();
+          },
+        };
+      };
+
+      test("the key that stands in for each person's own, until it has a value", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        const { attachTo, lacks } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          true,
+        );
+        // One server: every check reads the person's connection to it.
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toEqual({
+          variable: SHARED,
+          key: null,
+        });
+        await shareKey("acme-shared", "shared-key");
+        await openappaBatteriesService.setCredentialBinding({
+          userId,
+          organizationId,
+          variable: SHARED,
+          key: "acme-shared",
+        });
+        expect(await lacks()).toBeNull();
+        // A bound key whose value is gone answers nothing either.
+        await RuntimeCredentialConnectionModel.delete({
+          organizationId,
+          scope: "organization",
+          credentialId: "acme-shared",
+        });
+        expect(await lacks()).toEqual({
+          variable: SHARED,
+          key: "acme-shared",
+        });
+      });
+
+      test("none to bind, where the battery names no shared key", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+      }) => {
+        const { attachTo } = await attaching(
+          { makeInternalMcpCatalog, makeTool },
+          false,
+        );
+        expect(await attachTo("acme_one")).toBeNull();
+        expect(await attachTo("acme_two")).toEqual({
+          variable: null,
+          key: null,
+        });
+      });
+    });
+
     describe("never takes for a person's own key", () => {
       const field = (promptOnInstallation?: boolean) => ({
         type: "string" as const,

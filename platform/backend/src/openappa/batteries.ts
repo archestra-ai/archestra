@@ -1825,6 +1825,12 @@ class OpenAppaBatteriesService {
         principalCredentials:
           entry.battery?.multiUser?.principalCredentials ?? [],
         principalFallbacks: entry.battery?.multiUser?.principalFallbacks ?? {},
+        missingSharedKey: missingSharedKey({
+          deployed: deployed.get(entry.entry),
+          catalogIds,
+          keyOf: (variable) => resolution.credentials[variable] ?? null,
+          bindable,
+        }),
         credentialNotes: entry.battery ? credentialNotes(entry.battery) : [],
         servers: servers.map(({ target, catalogs }) => ({
           target,
@@ -2547,6 +2553,29 @@ function batteryStatus(params: {
       return "active";
     }
   }
+}
+
+/**
+ * The shared key a battery lacks once it governs more than one MCP server and
+ * reads each person's own key. A consult that names no tool then names no
+ * server whose connection holds that key, and the helper bridge answers it
+ * with the shared key alone (`resolvePerson`), which needs a value.
+ */
+function missingSharedKey(params: {
+  deployed: DeployedBattery | undefined;
+  catalogIds: readonly string[];
+  keyOf: (variable: string) => string | null;
+  bindable: ReadonlySet<string>;
+}): PolicyBatteryView["missingSharedKey"] {
+  const { deployed, catalogIds, keyOf, bindable } = params;
+  if (!deployed || catalogIds.length < 2) return null;
+  for (const own of deployed.principalCredentials) {
+    const variable = deployed.principalFallbacks[own];
+    if (variable === undefined) return { variable: null, key: null };
+    const key = keyOf(variable);
+    if (!(key && bindable.has(key))) return { variable, key };
+  }
+  return null;
 }
 
 /**

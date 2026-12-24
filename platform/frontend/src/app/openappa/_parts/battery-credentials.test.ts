@@ -23,6 +23,7 @@ const included = (
   helpers: [],
   principalCredentials: [],
   principalFallbacks: {},
+  missingSharedKey: null,
   credentialNotes: [],
   served: { status: "active", composed: true },
 });

@@ -189,8 +189,18 @@ impl Run {
             .expect("a state")
     }
 
+    /// `seconds` after the last fetch of the plugin that was fetched last:
+    /// those of one setup can be a second apart.
     fn refresh_after(&self, seconds: u64) -> Result<Refreshed, String> {
-        let now = self.state().refreshed_at + seconds;
+        let now = connected_plugins(self.home.path())
+            .expect("connected")
+            .1
+            .iter()
+            .filter_map(|folder| State::load(self.home.path(), folder).expect("read"))
+            .map(|state| state.refreshed_at)
+            .max()
+            .expect("a state")
+            + seconds;
         refresh(self.home.path(), &SystemRunner, now)
     }
 }
@@ -564,6 +574,40 @@ fn plugins_come_whole_stay_up_to_date_and_go_alone() {
     assert!(read("session-guard/plugin.json").is_some());
     run.disconnect_part(Part::Tools);
     run.disconnect_part(Part::Plugins);
+    assert_eq!(run.tree(), before);
+}
+
+/// A Linux with no Secret Service (a server, WSL): the address is in a
+/// private file, and the store that is not there stops nothing.
+#[test]
+fn a_computer_with_no_credential_store_gets_skills_and_plugins_too() {
+    crate::grant::secrets::memory::have_no_system_store_in_this_thread();
+    let run = with_plugins();
+    let before = run.tree();
+    let read = |rel: &str| run.read(&format!("{PLUGINS}/{rel}"));
+
+    for _ in 0..2 {
+        run.connect_with(&run.plan_of("plugins-macos"), Hooks::default())
+            .expect("connect");
+        assert!(read("session-guard/plugin.json").is_some());
+        assert!(read("acme-extensions/skills/review/SKILL.md").is_some());
+    }
+    run.publish(&[("plugins/session-guard/scripts/start.sh", Some("start 2"))]);
+    assert_eq!(
+        run.refresh_after(REFRESH_INTERVAL_SECONDS),
+        Ok(Refreshed::Done)
+    );
+    assert_eq!(
+        read("session-guard/scripts/start.sh").as_deref(),
+        Some("start 2")
+    );
+    for part in [
+        crate::connect::plan::Part::Skills,
+        crate::connect::plan::Part::Tools,
+        crate::connect::plan::Part::Plugins,
+    ] {
+        run.disconnect_part(part);
+    }
     assert_eq!(run.tree(), before);
 }
 

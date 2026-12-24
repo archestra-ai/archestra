@@ -1027,7 +1027,12 @@ mod link {
         match std::fs::read_to_string(&file) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                secrets::read(&account(folder, which)).map_err(|error| error.to_string())
+                match secrets::read(&account(folder, which)) {
+                    Ok(text) => Ok(text),
+                    // A computer with no system store has nothing there.
+                    Err(_) if secrets::preferred() == secrets::Store::File => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                }
             }
             Err(error) => Err(at(&file, error)),
         }

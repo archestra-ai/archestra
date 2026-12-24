@@ -79,6 +79,17 @@ describe("Antigravity plan fixtures for the archestra program", () => {
       ).toBe(text);
     },
   );
+
+  test("the plan is the same on macOS, Linux and Windows", () => {
+    const { ctx, grant } = FIXTURES["plugins-macos"];
+    const onMacos = plan(ctx, grant);
+    expect(onMacos.steps.map((step) => step.part)).toEqual(
+      expect.arrayContaining(["tools", "skills", "plugins"]),
+    );
+    for (const platform of ["linux", "windows"] as const) {
+      expect(plan({ ...ctx, platform }, grant), platform).toEqual(onMacos);
+    }
+  });
 });
 
 // ===================================================================

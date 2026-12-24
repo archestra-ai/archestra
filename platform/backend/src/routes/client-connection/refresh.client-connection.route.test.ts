@@ -21,7 +21,11 @@ import { mintRevokeToken } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
-import { readConnectionSetupResult, type User } from "@/types";
+import {
+  type PluginPlatform,
+  readConnectionSetupResult,
+  type User,
+} from "@/types";
 import routes from "./client-connection.routes";
 
 vi.mock("@/auth");
@@ -373,6 +377,41 @@ describe("POST /api/client-connections/refresh", () => {
     ).toBe(410);
   });
 
+  test.each([
+    ["macos", "For macOS and Linux"],
+    ["linux", "For macOS and Linux"],
+    ["windows", "For Windows"],
+  ] as const)(
+    "Antigravity on %s gets the plugins made for it",
+    async (platform, own) => {
+      const names = new Map<string, string>();
+      for (const [name, platforms] of [
+        ["For macOS and Linux", ["posix"]],
+        ["For Windows", ["windows"]],
+        ["For all", ["posix", "windows"]],
+      ] as const) {
+        const { pluginSlug } = await plugin(name, user.id, [...platforms]);
+        names.set(pluginSlug, name);
+      }
+      const setup = await redeemed({
+        clientId: "antigravity",
+        platform,
+        pluginsDefault: true,
+      });
+      const response = await refresh(setup.token, { programVersion: "0.5.15" });
+      expect(response.statusCode, response.body).toBe(200);
+      const { steps } = response.json<{
+        plan: { steps: Array<{ type: string; name: string }> };
+      }>().plan;
+      expect(
+        steps
+          .filter((step) => step.type === "antigravityPlugin")
+          .map((step) => names.get(step.name))
+          .sort(),
+      ).toEqual(["For all", own].sort());
+    },
+  );
+
   test("leaves the person's gateway sign-in, virtual key and other setups as they are", async ({
     makeVirtualApiKey,
     makeOAuthClient,
@@ -471,7 +510,11 @@ describe("POST /api/client-connections/refresh", () => {
     });
   }
   /** An approved Antigravity plugin of the person, or of `authorId`. */
-  async function plugin(displayName: string, authorId = user.id) {
+  async function plugin(
+    displayName: string,
+    authorId = user.id,
+    supportedPlatforms: PluginPlatform[] = ["posix"],
+  ) {
     const created = await PluginModel.create({
       organizationId,
       userId: authorId,
@@ -479,7 +522,7 @@ describe("POST /api/client-connections/refresh", () => {
         displayName,
         description: "Connection test",
         clientType: "antigravity",
-        supportedPlatforms: ["posix"],
+        supportedPlatforms,
         files: [
           {
             path: "plugin.json",

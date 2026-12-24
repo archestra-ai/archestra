@@ -1,5 +1,10 @@
 import { expect, type Page } from "@playwright/test";
-import { LAUNCH_PLAN_SESSION, LOG_SESSION } from "./dataset";
+import {
+  GOOGLE_WORKSPACE_KEY,
+  GOOGLE_WORKSPACE_SERVERS,
+  LAUNCH_PLAN_SESSION,
+  LOG_SESSION,
+} from "./dataset";
 import { FIXTURE_TIME, USAGE_TIMEFRAME } from "./determinism";
 import type { Shot } from "./shot";
 
@@ -739,11 +744,15 @@ export const SHOTS: Shot[] = [
         .getByRole("button", { name: /Google Drive/i })
         .first()
         .click();
-      await dialog.getByLabel("Name").fill("Google Workspace service account");
+      await dialog.getByLabel("Name").fill(GOOGLE_WORKSPACE_KEY.name);
+      await dialog
+        .getByLabel("Description")
+        .fill(GOOGLE_WORKSPACE_KEY.description);
       await dialog.getByRole("combobox", { name: "Provided by" }).click();
       await page.getByRole("option", { name: "Organization" }).click();
     },
     target: (page) => page.getByRole("dialog"),
+    margin: 24,
   },
   {
     asset:
@@ -752,21 +761,41 @@ export const SHOTS: Shot[] = [
     viewport: { width: 1440, height: 1100 },
     prepare: async (page) => {
       const dialog = page.getByRole("dialog");
-      await dialog.getByText("Google service account key").waitFor();
-      if (await dialog.getByText("Not attached to a server yet.").isVisible()) {
+      const key = dialog.getByRole("combobox", {
+        name: "Google service account key",
+      });
+      await key.waitFor();
+      let changed = false;
+      for (const { name, prefix } of GOOGLE_WORKSPACE_SERVERS) {
+        const attached = dialog.getByText(`${prefix}__*`);
+        if (await attached.isVisible()) continue;
         await dialog.getByRole("combobox", { name: "MCP server" }).click();
-        await page.getByRole("option", { name: /Google Drive/ }).click();
+        await page.getByRole("option", { name }).click();
         await dialog.getByRole("button", { name: "Attach" }).click();
-        await dialog.getByText("google_drive__*").waitFor();
-        // Right after attaching, the dialog shows a one-time notice.
+        await attached.waitFor();
+        changed = true;
+      }
+      if (!(await key.textContent())?.includes(GOOGLE_WORKSPACE_KEY.name)) {
+        await key.click();
+        await page
+          .getByRole("option", { name: GOOGLE_WORKSPACE_KEY.name })
+          .click();
+        changed = true;
+      }
+      if (changed) {
+        // Right after a change, the dialog shows a one-time notice.
         await page.waitForLoadState("networkidle");
         await page.reload();
       }
-      await dialog.getByText("google_drive__*").waitFor();
-      // The dialog opens with the focus, and its ring, on Detach.
-      await dialog.getByRole("button", { name: "Detach" }).blur();
+      await dialog.getByText("google_slides__*").waitFor();
+      await expect(key).toContainText(GOOGLE_WORKSPACE_KEY.name);
+      // The dialog opens with the focus, and its ring, on the first Detach.
+      await page.evaluate(() =>
+        (document.activeElement as HTMLElement)?.blur(),
+      );
     },
     target: (page) => page.getByRole("dialog"),
+    margin: 24,
   },
   {
     asset:
@@ -776,6 +805,7 @@ export const SHOTS: Shot[] = [
       await page.getByRole("button", { name: "Install Google Drive" }).click();
     },
     target: (page) => page.getByRole("dialog"),
+    margin: 24,
   },
   {
     asset:
@@ -802,6 +832,7 @@ export const SHOTS: Shot[] = [
         });
     },
     target: requestsCard,
+    margin: 24,
   },
   {
     asset: "automated_screenshots/platform-openappa_policy",

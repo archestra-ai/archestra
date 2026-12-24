@@ -6,6 +6,7 @@ import {
   AGENT_RUNTIME_DELEGATION,
   AGENTS,
   ENVIRONMENTS,
+  GOOGLE_WORKSPACE_KEY,
   GUARDRAILS_POLICY_RULES,
   KNOWLEDGE_BASES,
   KNOWLEDGE_DIRECTORIES,
@@ -150,6 +151,7 @@ export async function seedDemoData(api: ArchestraApi): Promise<SeedState> {
     await own(`/api/internal_mcp_catalog/${created.id}`);
   }
 
+  await seedGoogleWorkspaceKey(api);
   await addGuardrailsRules(api);
   await saveValidations(api);
 
@@ -525,6 +527,24 @@ function catalogIcon(name: string): string | null {
     (JSON.parse(fs.readFileSync(file, "utf8")) as { icon?: string }).icon ??
     null
   );
+}
+
+/** Saves the organization credential the Google Workspace battery page selects, once. */
+async function seedGoogleWorkspaceKey(api: ArchestraApi): Promise<void> {
+  const { key, name, description } = GOOGLE_WORKSPACE_KEY;
+  const saved = items(await api.get<Listed>("/api/credentials"));
+  if (saved.some((credential) => credential.name === name)) return;
+  await api.post("/api/credentials", {
+    key,
+    name,
+    description,
+    kind: "secret",
+    allowPersonal: false,
+    allowOrganization: true,
+  });
+  await api.put(`/api/credentials/${key}/organization`, {
+    value: '{"type": "service_account"}',
+  });
 }
 
 /** Adds the docs' rules to the Guardrails policy, once. Saving the first policy also turns enforcement on. */

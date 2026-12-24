@@ -279,6 +279,21 @@ export const REMOTE_MCP_SERVERS = [
     serverUrl: "https://drivemcp.googleapis.com/mcp/v1",
   },
   {
+    name: "Google Docs",
+    description: "Read and edit Google Docs",
+    serverUrl: "https://docsmcp.googleapis.com/mcp/v1",
+  },
+  {
+    name: "Google Sheets",
+    description: "Read and edit Google Sheets",
+    serverUrl: "https://sheetsmcp.googleapis.com/mcp/v1",
+  },
+  {
+    name: "Google Slides",
+    description: "Read and edit Google Slides",
+    serverUrl: "https://slidesmcp.googleapis.com/mcp/v1",
+  },
+  {
     name: "Slack",
     description: "Channels, messages, and threads",
     serverUrl: "https://mcp.slack.com/mcp",
@@ -304,8 +319,49 @@ export const REMOTE_MCP_SERVERS = [
 export const MCP_CATALOG_ICONS: Record<string, string> = {
   GitHub: "githubcopilot__remote-mcp.json",
   "Google Drive": "drivemcp__remote-mcp.json",
+  "Google Docs": "docsmcp__remote-mcp.json",
+  "Google Sheets": "sheetsmcp__remote-mcp.json",
+  "Google Slides": "slidesmcp__remote-mcp.json",
   Slack: "slack__remote-mcp.json",
 };
+
+/**
+ * The Google servers the Google Workspace battery page attaches. A battery
+ * attaches to an installed server, so each gets a connection and one tool.
+ */
+export const GOOGLE_WORKSPACE_SERVERS = [
+  {
+    name: "Google Drive",
+    prefix: "google_drive",
+    tool: "get_file_content",
+    toolDescription: "Read the content of a Google Drive file",
+  },
+  {
+    name: "Google Docs",
+    prefix: "google_docs",
+    tool: "read_doc",
+    toolDescription: "Read a Google Doc",
+  },
+  {
+    name: "Google Sheets",
+    prefix: "google_sheets",
+    tool: "get_values",
+    toolDescription: "Read the values of a range in a Google Sheet",
+  },
+  {
+    name: "Google Slides",
+    prefix: "google_slides",
+    tool: "read_presentation",
+    toolDescription: "Read a Google Slides presentation",
+  },
+] as const;
+
+/** The organization credential the Google Workspace battery page selects. Its value is a sample. */
+export const GOOGLE_WORKSPACE_KEY = {
+  key: "google-workspace-service-account",
+  name: "Google Workspace service account",
+  description: "Checks who can open files in Google Drive",
+} as const;
 
 /**
  * Rules the Guardrails docs walk through, added to the starting policy: an agent

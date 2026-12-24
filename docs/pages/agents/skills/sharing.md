@@ -22,7 +22,7 @@ Shared skills install when you [connect your agent](/docs/get-started/connect). 
 
 The setup installs every skill shared with you, and picks up skills added later.
 
-A setup that also installs [plugins](/docs/agents/plugins), and every Claude Desktop setup, installs a [snapshot link](#snapshot-links) instead. A snapshot with plugins expires after 30 days. Antigravity is the exception: its link works until you revoke the setup.
+A setup that also installs [plugins](/docs/agents/plugins), and every Claude Desktop setup, installs a [snapshot link](#snapshot-links) instead. A snapshot with plugins expires after 30 days.
 
 ## The Shared Marketplace URL
 

@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: Client-native extensions for Claude Code, Claude Desktop, Codex, Copilot CLI, Cursor, and Antigravity
+description: Client-native extensions for Claude Code, Claude Desktop, Codex, Copilot CLI, and Cursor
 order: 4
 ---
 
@@ -9,7 +9,7 @@ order: 4
 
 Give every developer the same coding-agent setup. A plugin packages hooks, subagents, slash commands, skills, and MCP settings for one client. You publish it in Archestra once, and each developer installs it with one command.
 
-Import popular plugins, such as Anthropic's [official marketplace](https://github.com/anthropics/claude-plugins-official), [Superpowers](https://github.com/obra/superpowers), and GitHub's [Awesome Copilot](https://github.com/github/awesome-copilot), or write your own. Plugins work with Claude Code, Claude Desktop, Codex, Copilot CLI, Cursor, and Antigravity.
+Import popular plugins, such as Anthropic's [official marketplace](https://github.com/anthropics/claude-plugins-official), [Superpowers](https://github.com/obra/superpowers), and GitHub's [Awesome Copilot](https://github.com/github/awesome-copilot), or write your own. Plugins work with Claude Code, Claude Desktop, Codex, Copilot CLI, and Cursor.
 
 ![The Plugins catalog with GitHub sources, sync state, supported clients, and visibility](/docs/automated_screenshots/platform-agent-plugins_catalog.webp)
 
@@ -55,4 +55,3 @@ What to know:
 - Claude Desktop installs its plugins only through its setup on **Connect**, which also sets its gateway and proxy. Rerun it there to add new plugins.
 - Codex asks before hooks run. Open `/hooks` in Codex to approve them.
 - **Cursor lists installed plugins** under **Customize → Plugins**.
-- Antigravity gets its plugins from the desktop app or the `archestra connect antigravity` command. Run it again to add new plugins.

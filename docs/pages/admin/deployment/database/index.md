@@ -105,7 +105,7 @@ If your storage keeps volumes after their claim is deleted, delete the Persisten
 
 Set `archestra.database.connectionBudget` to the connections Archestra may use, and the chart divides it among pods. Each pod gets the budget divided by the peak pod count. During a rolling update, each Deployment can run its full new revision, an old revision that is still terminating, and the surge (25% by default, rounded up). With the web HPA maximum at 5 and 2 workers, that is 12 web and 5 worker pods, so 17 peak pods.
 
-Each pod keeps 12 of its share for caching and notifications and uses the rest as its query pool. A share under 13 leaves no query connection, and the chart rejects that budget.
+Each pod keeps 24 of its share, 10 for caching, 2 for notifications, and 12 for Guardrails checks by default, and uses the rest as its query pool. A share under 25 leaves no query connection, and the chart rejects that budget. A query pool under 5 connections still installs, but Helm prints a warning: readiness probes use the same pool, so a small one fills up under ordinary load. The Guardrails share follows [`ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS).
 
 - Set PostgreSQL `max_connections` about 25% above the budget. Each pod opens a few connections the budget does not count, and migrations and monitoring need their own. [Pick a Size](/docs/admin/deployment/scaling#pick-a-size) gives a budget for each size.
 - A fixed `archestra.database.poolMax` or [`ARCHESTRA_DATABASE_POOL_MAX`](/docs/admin/deployment/configuration#ARCHESTRA_DATABASE_POOL_MAX) overrides budget sizing. Finish one rollout before starting another.

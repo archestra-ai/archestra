@@ -69,6 +69,31 @@ Using internal PostgreSQL database:
   Username: {{ .Values.postgresql.auth.username }}
 {{- end }}
 
+{{- /*
+  Warn, without failing the render, when the connection budget leaves each
+  backend pod a query pool too small for readiness probes and ordinary load.
+  An explicit poolMax or an ARCHESTRA_DATABASE_POOL_MAX from env is the
+  operator's choice and is not checked.
+*/}}
+{{- $minQueryPool := 5 }}
+{{- $database := .Values.archestra.database }}
+{{- if and (ne (toString $database.connectionBudget) "<nil>") (eq (toString $database.poolMax) "<nil>") (ne (include "archestra-platform.databasePoolProvided" . | trim) "true") }}
+{{- $split := include "archestra-platform.databaseBudgetSplit" . | fromJson }}
+{{- if lt (int $split.poolMax) $minQueryPool }}
+
+Database connection pool warning:
+  Each backend pod gets a query pool of {{ int $split.poolMax }} connections, below the recommended minimum of {{ $minQueryPool }}.
+  archestra.database.connectionBudget ({{ int $split.budget }}) split across {{ int $split.peakPods }} peak backend pods
+  is {{ int $split.connectionsPerPod }} connections per pod, and {{ int $split.reserved }} of them are reserved ({{ int $split.cache }} cache,
+  {{ int $split.listeners }} listeners, {{ int $split.guardrails }} Guardrails). Readiness probes use the query pool, so a
+  pool this small can fill under ordinary load and take pods out of service.
+  Do one of these:
+  - Raise archestra.database.connectionBudget, and PostgreSQL max_connections with it.
+  - Lower the peak pod count: HPA maxReplicas, worker replicas, or rollout surge.
+  - Set archestra.database.poolMax explicitly.
+{{- end }}
+{{- end }}
+
 {{- if not .Values.archestra.authSecret.existingSecretName }}
 
 Authentication and encryption keys:

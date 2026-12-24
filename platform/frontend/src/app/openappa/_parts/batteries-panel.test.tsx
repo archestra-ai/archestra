@@ -130,6 +130,7 @@ const declaredGithub = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     helpers: ["github_read_repo"],
     principalCredentials: [],
     principalFallbacks: {},
+    missingSharedKey: null,
     credentialNotes: [],
     ...fields,
   });
@@ -841,6 +842,76 @@ test("where a shared key stands in for personal logins, the section shows only t
   );
 });
 
+/** A battery that reads each person's own key, attached to two servers. */
+function showOnTwoServers(missingSharedKey: PolicyBattery["missingSharedKey"]) {
+  const shared = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
+  const own = "APPA_PROVIDER_GOOGLE_WORKSPACE_TOKEN";
+  const credentialNotes = [
+    { variable: own, label: "Google login", description: null },
+    {
+      variable: shared,
+      label: "Google service account key",
+      description: null,
+    },
+  ];
+  const [credential] = declaredGithub().credentials;
+  batteries = [
+    {
+      ...githubBattery([install()]),
+      credentials: [shared],
+      optionalCredentials: [shared],
+      principalCredentials: [own],
+      principalFallbacks: { [own]: shared },
+      credentialNotes,
+    },
+  ];
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        status: "active",
+        servers: [
+          { target: "code", catalogId },
+          { target: "docs", catalogId: otherCatalogId },
+        ],
+        credentials: [{ ...credential, variable: shared, optional: true }],
+        principalCredentials: [own],
+        principalFallbacks: { [own]: shared },
+        missingSharedKey,
+        credentialNotes,
+      }),
+    ],
+  });
+  show();
+  return shared;
+}
+
+test("on several servers the list and the dialog ask for the shared key the battery lacks", async () => {
+  const shared = showOnTwoServers({
+    variable: "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY",
+    key: null,
+  });
+  expect(
+    await screen.findByText("Credential not configured"),
+  ).toBeInTheDocument();
+  const section = within(await entry("github")).getByRole("region", {
+    name: "Credentials",
+  });
+  expect(section).toHaveTextContent(
+    `Shared key neededWith more than one MCP server attached, this battery needs the shared key Google service account key (${shared}). Until it is set, changes to data that other people can see are stopped. Choose a credential for it below.`,
+  );
+  // The key that was optional on one server is now one the battery needs.
+  expect(section).toHaveTextContent(/Google service account key ?Required/);
+});
+
+test("on several servers a battery with its shared key set asks for nothing", async () => {
+  showOnTwoServers(null);
+  expect(await screen.findByText("Configured")).toBeInTheDocument();
+  const section = within(await entry("github")).getByRole("region", {
+    name: "Credentials",
+  });
+  expect(section).not.toHaveTextContent(/Shared key needed|Required/);
+});
+
 test("a battery that needs only each person's own key still says so", async () => {
   const own = "APPA_PROVIDER_GITHUB_OWN_TOKEN";
   batteries = [
@@ -908,6 +979,7 @@ const declaredJev = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     helpers: ["jev-annotator.py"],
     principalCredentials: [],
     principalFallbacks: {},
+    missingSharedKey: null,
     credentialNotes: [],
     ...fields,
   });

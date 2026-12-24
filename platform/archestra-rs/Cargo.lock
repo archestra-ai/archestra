@@ -1763,7 +1763,7 @@ name = "local-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "http-body-util",
  "nocturne-local",
  "serde",
@@ -2030,7 +2030,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "eyre",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "glob",
  "nitpicker-agent",
  "nocturne_core",
@@ -2051,7 +2051,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "indexmap",
  "nitpicker-agent",
  "nocturne-curator-agent",

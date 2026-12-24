@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::apps::{APPS, App};
+use super::apps::{self, APPS, App};
 use super::files;
 use super::paths::Paths;
 use super::plan::Part;
@@ -57,6 +57,10 @@ pub struct Remembered {
     /// them: a connect again leaves them off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<Part>,
+    /// The parts of the setup, on or `off`: a setup that takes the place of
+    /// this one gets no others. `None`: a program of before wrote the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Vec<Part>>,
 }
 
 impl Remembered {
@@ -73,6 +77,7 @@ impl Remembered {
             paths: receipt.paths.clone(),
             sign_in: receipt.sign_in.clone(),
             off: receipt.off.clone(),
+            parts: Some(apps::parts_of(receipt)),
         }
     }
 }

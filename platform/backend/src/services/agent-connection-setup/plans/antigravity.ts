@@ -6,8 +6,10 @@ import type {
 } from "@archestra/shared/connect";
 import { CLAUDE_APPA_PERMISSION_TOOL_NAMES } from "../guard/clients/claude-code";
 import { buildEnding } from "../steps/ending";
-import type { SetupScriptMcpSection } from "../types";
+import { describeMarketplaceContents } from "../steps/marketplace-copy";
+import type { SetupScriptMcpSection, SetupScriptSkillsSection } from "../types";
 import type { ConnectPlanInput } from "./index";
+import { pluginStepId } from "./startup-descriptor";
 
 /**
  * Antigravity's plan for `archestra connect`. The Antigravity app, its IDE
@@ -20,8 +22,11 @@ import type { ConnectPlanInput } from "./index";
  *   sign-in of its own. The CLI also gets allow rules for the tool search, the
  *   tool runner and the guardrail helpers. The app keeps its rules in its own settings, which
  *   no documented file holds.
- * - Skills: a plugin that the program keeps up to date. Antigravity's own
- *   `agy plugin install` takes no private marketplace.
+ * - Skills, and each plugin of the organization: a folder among
+ *   Antigravity's plugins, which the program keeps up to date. Antigravity
+ *   loads a folder that is put there, and its own `agy plugin install` takes
+ *   no private marketplace. A plugin that cannot be added, as when the
+ *   person has one of that name, leaves the rest of the setup in place.
  * - LLM proxy: none. The app and the IDE send their model requests to
  *   Antigravity's own service, and no setting changes that.
  *
@@ -41,20 +46,7 @@ export function buildAntigravityPlan(input: ConnectPlanInput): ConnectPlan {
         : [TOOLS_NEED_SIGN_IN]),
     );
   }
-  if (ctx.skills) {
-    steps.push({
-      id: "antigravity.skills",
-      part: "skills",
-      say: `Adding the shared skills as the "${ctx.skills.marketplaceName}" plugin`,
-      type: "antigravityPlugin",
-      folder: {
-        base: "home",
-        rel: `.gemini/config/plugins/${ctx.skills.marketplaceName}`,
-      },
-      name: ctx.skills.marketplaceName,
-      cloneUrl: ctx.skills.cloneUrl,
-    });
-  }
+  if (ctx.skills) steps.push(...skillsSteps(ctx.skills));
   const ending = buildEnding(ctx, "Antigravity", {
     signIn: null,
     launch: null,
@@ -98,6 +90,43 @@ const TOOLS_NEED_SIGN_IN: ConnectStep = {
   byHand: true,
   text: "Antigravity takes these tools only through archestra's sign-in on this computer. Run `archestra login`, then connect Antigravity again.",
 };
+
+function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
+  const { cloneUrl, marketplaceName } = skills;
+  const folder = (name: string): ConnectPathRef => ({
+    base: "home",
+    rel: `.gemini/config/plugins/${name}`,
+  });
+  const steps: ConnectStep[] = [];
+  if (describeMarketplaceContents(skills).hasSkills) {
+    steps.push({
+      id: "antigravity.skills",
+      part: "skills",
+      say: `Adding the shared skills as the "${marketplaceName}" plugin`,
+      type: "antigravityPlugin",
+      folder: folder(marketplaceName),
+      name: marketplaceName,
+      cloneUrl,
+    });
+  }
+  const used = new Set<string>();
+  for (const pluginName of skills.pluginNames ?? []) {
+    steps.push({
+      id: pluginStepId({ appId: "antigravity", pluginName, used }),
+      part: "plugins",
+      say: `Adding the "${pluginName}" plugin`,
+      type: "antigravityPlugin",
+      folder: folder(pluginName),
+      name: pluginName,
+      cloneUrl,
+      whole: true,
+      onFailure: {
+        warn: `Could not add the "${pluginName}" plugin. Run \`archestra connect antigravity\` to see why.`,
+      },
+    });
+  }
+  return steps;
+}
 
 function toolsSteps(params: {
   appName: string;

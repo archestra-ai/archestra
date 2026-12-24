@@ -59412,6 +59412,10 @@ export type GetClientConnectionPlanResponses = {
                 };
                 name: string;
                 cloneUrl: string;
+                whole?: boolean;
+                onFailure?: {
+                    warn: string;
+                };
             } | {
                 id: string;
                 say?: string;
@@ -59842,6 +59846,10 @@ export type RefreshClientConnectionPlanResponses = {
                 };
                 name: string;
                 cloneUrl: string;
+                whole?: boolean;
+                onFailure?: {
+                    warn: string;
+                };
             } | {
                 id: string;
                 say?: string;
@@ -143850,7 +143858,7 @@ export type GetPluginsResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -143917,7 +143925,7 @@ export type CreatePluginData = {
          * Emoji or base64 image data URL shown with the name.
          */
         icon?: string | null;
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms?: Array<'posix' | 'windows'>;
         files: Array<{
             path: string;
@@ -144036,7 +144044,7 @@ export type CreatePluginResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -144119,7 +144127,7 @@ export type DiscoverGithubPluginMarketplaceData = {
         githubAppConfigId?: string;
         githubPatId?: string;
         gitlabTokenId?: string;
-        marketplacePath?: '.claude-plugin/marketplace.json' | '.github/plugin/marketplace.json' | '.agents/plugins/marketplace.json' | '.cursor-plugin/marketplace.json' | 'marketplace.json';
+        marketplacePath?: '.claude-plugin/marketplace.json' | '.github/plugin/marketplace.json' | '.agents/plugins/marketplace.json' | '.cursor-plugin/marketplace.json' | '.antigravity-plugin/marketplace.json' | 'marketplace.json';
     };
     path?: never;
     query?: never;
@@ -144208,7 +144216,7 @@ export type DiscoverGithubPluginMarketplaceResponses = {
             name: string;
             description: string;
             version: string;
-            clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+            clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
             sourceRepoUrl: string | null;
             sourceRef: string | null;
             sourceSubdir: string;
@@ -144238,14 +144246,14 @@ export type ImportGithubPluginMarketplaceData = {
         /**
          * The reviewed manifest path, or null to import plugin folders discovered in a repository without a marketplace manifest
          */
-        marketplacePath: '.claude-plugin/marketplace.json' | '.github/plugin/marketplace.json' | '.agents/plugins/marketplace.json' | '.cursor-plugin/marketplace.json' | 'marketplace.json';
+        marketplacePath: '.claude-plugin/marketplace.json' | '.github/plugin/marketplace.json' | '.agents/plugins/marketplace.json' | '.cursor-plugin/marketplace.json' | '.antigravity-plugin/marketplace.json' | 'marketplace.json';
         approvedCommitSha: string;
         trackingRef: string | null;
         selected: Array<{
             name: string;
             displayName: string;
             description?: string;
-            clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+            clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
             supportedPlatforms: Array<'posix' | 'windows'>;
             sourceRepoUrl: string;
             sourceRef: string | null;
@@ -144360,7 +144368,7 @@ export type ImportGithubPluginMarketplaceResponses = {
             organizationId: string;
             authorId: string | null;
             scope: 'personal' | 'team' | 'org';
-            clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+            clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
             supportedPlatforms: Array<'posix' | 'windows'>;
             pluginSlug: string;
             displayName: string;
@@ -144563,7 +144571,7 @@ export type ImportGithubPluginData = {
         gitlabTokenId?: string;
         displayName: string;
         description?: string;
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms?: Array<'posix' | 'windows'>;
         initialGrants?: Array<{
             subject: {
@@ -144672,7 +144680,7 @@ export type ImportGithubPluginResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -144948,7 +144956,7 @@ export type ApplyGithubPluginUpdateResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -145107,7 +145115,7 @@ export type UpdatePluginGithubSyncResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -145440,7 +145448,7 @@ export type GetPluginResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -145523,7 +145531,7 @@ export type UpdatePluginData = {
         /**
          * The client the plugin is for. Manual plugins only: a Git plugin's client is the one its repository was imported for. The files are left as they are, so they have to suit the new client's layout.
          */
-        clientType?: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType?: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         labels?: Array<{
             key: string;
             value: string;
@@ -145635,7 +145643,7 @@ export type UpdatePluginResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -146001,7 +146009,7 @@ export type RestorePluginResponses = {
         organizationId: string;
         authorId: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         pluginSlug: string;
         displayName: string;
@@ -146247,7 +146255,7 @@ export type GetPluginSkillsResponses = {
         sourceRepo: string | null;
         sourceMarketplaceRepo: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         skillPath: string;
         name: string;
@@ -146457,7 +146465,7 @@ export type GetPluginSkillResponses = {
         sourceRepo: string | null;
         sourceMarketplaceRepo: string | null;
         scope: 'personal' | 'team' | 'org';
-        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor' | 'antigravity';
         supportedPlatforms: Array<'posix' | 'windows'>;
         skillPath: string;
         name: string;

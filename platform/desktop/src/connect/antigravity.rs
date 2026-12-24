@@ -1,12 +1,14 @@
-//! The `antigravityPlugin` step: the shared skills as a plugin of
-//! Antigravity, which the program keeps up to date.
+//! The `antigravityPlugin` step: the shared skills, or a plugin of the
+//! organization, as a plugin of Antigravity, which the program keeps up to
+//! date.
 //!
 //! The Antigravity app, its IDE and its CLI read the plugins in
 //! `~/.gemini/config/plugins/<plugin>/`, and a folder that is put there is
 //! one of them. None of the three can add a private marketplace, so the
-//! program does what the marketplace of another app does: it fetches the
-//! skills with git, writes them into the plugin's folder, and does it again
-//! about once a day from the agent ([`watch_in_agent`]).
+//! program does what the marketplace of another app does: it fetches them
+//! with git, once for all plugins of a setup ([`Shared`]), writes each into
+//! its folder, and does it again about once a day from the agent
+//! ([`watch_in_agent`]).
 //!
 //! - The address of the marketplace carries a credential. It is kept in the
 //!   credential store of the system ([`link`]). git gets the address with no
@@ -20,6 +22,7 @@
 //! - The undo removes those files and the folders that are then empty. A
 //!   file that someone changed or added stays, and is named.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -36,6 +39,7 @@ use super::lock::AppLock;
 use super::marketplace;
 use super::paths::Environment;
 use super::plan::{Action, AntigravityPlugin, Plan, Step};
+use super::progress::Line;
 use super::receipt::{self, Receipt};
 use super::steps::{Record, StepCx, journal_entry};
 use super::undo::{
@@ -67,27 +71,55 @@ pub(crate) fn apply(
     let home = cx.env.home();
     let folder = cx.path(&plugin.folder)?;
     let target = Target::Plugin(folder.clone());
-    let failure = |reason: String| {
-        StepError::Failed(format!(
-            "Could not add the shared skills to Antigravity: {reason}"
-        ))
+    let what = if plugin.whole {
+        format!("the plugin \"{}\"", plugin.name)
+    } else {
+        "the shared skills".to_owned()
     };
-    // Before the first change: a fetch that fails leaves all as it was.
-    let wanted = fetch(
-        cx.runner,
-        cx.command_env,
-        home,
-        &plugin.name,
-        &plugin.clone_url,
-    )
-    .map_err(failure)?;
-    let state = State::load(home, &folder).map_err(failure)?;
-    check_free(&folder, &wanted, state.as_ref()).map_err(failure)?;
-
+    let said = |reason: String| format!("Could not add {what} to Antigravity: {reason}");
+    let failure = |reason: String| StepError::Failed(said(reason));
     let old = match cx.old_entry(&target) {
         Some(Undo::AntigravityPlugin(old)) => Some(old),
         _ => None,
     };
+    // Before the first change: a fetch that fails leaves all as it was.
+    let ready = || -> Result<(Files, Option<State>), String> {
+        let wanted = cx.antigravity.files(
+            cx.runner,
+            cx.command_env,
+            home,
+            &plugin.clone_url,
+            &plugin.name,
+            plugin.whole,
+        )?;
+        let state = State::load(home, &folder)?;
+        check_free(&folder, &wanted, state.as_ref())?;
+        Ok((wanted, state))
+    };
+    let (wanted, state) = match (ready(), &plugin.on_failure) {
+        (Ok(ready), _) => ready,
+        (Err(reason), None) => return Err(failure(reason)),
+        // As a command that may fail: the setup goes on without this plugin,
+        // and one of an earlier setup stays the setup's.
+        (Err(reason), Some(_)) => {
+            cx.progress.line(Line::Warn(said(reason)));
+            let kept: Vec<JournalEntry> = old
+                .cloned()
+                .map(|old| journal_entry(step, None, Undo::AntigravityPlugin(old)))
+                .into_iter()
+                .collect();
+            record(&kept)?;
+            return Ok(kept);
+        }
+    };
+
+    let created_dirs = cx.antigravity.folders_made(
+        folder
+            .parent()
+            .map(files::missing_folders)
+            .unwrap_or_default(),
+        cx.old,
+    );
     let before = match cx.changed_before(&target) {
         // The step runs again in this run: what was there before it is what
         // its first try found.
@@ -95,18 +127,11 @@ pub(crate) fn apply(
         _ => AntigravityPluginEntry {
             folder: folder.clone(),
             was_present: state.is_some(),
-            created_dirs: folder
-                .parent()
-                .map(files::missing_folders)
-                .unwrap_or_default(),
+            created_dirs,
         },
     };
     let entry = AntigravityPluginEntry {
         was_present: false,
-        created_dirs: old.map_or_else(
-            || before.created_dirs.clone(),
-            |old| old.created_dirs.clone(),
-        ),
         ..before.clone()
     };
     let entries = vec![journal_entry(
@@ -120,7 +145,7 @@ pub(crate) fn apply(
     record(&entries)?;
     (cx.edit.before_change)()?;
     link::replace(home, &folder, &plugin.clone_url).map_err(failure)?;
-    sync(home, &folder, &plugin.name, &wanted, state).map_err(failure)?;
+    sync(home, &folder, (&plugin.name, plugin.whole), &wanted, state).map_err(failure)?;
     Ok(entries)
 }
 
@@ -173,24 +198,24 @@ pub(crate) fn keep_address(home: &Path, receipt: &Receipt, plan: &Plan) -> Resul
         Action::AntigravityPlugin(plugin) => Some(&plugin.clone_url),
         _ => None,
     });
-    match (plugin_folder(&receipt.undo), url) {
-        (Some(folder), Some(url)) if receipt.setup_id == plan.setup_id => {
-            link::keep(home, &folder, url)
-        }
+    match url {
+        Some(url) if receipt.setup_id == plan.setup_id => plugin_folders(&receipt.undo)
+            .iter()
+            .try_for_each(|folder| link::keep(home, folder, url)),
         _ => Ok(()),
     }
 }
 
 /// The run that wrote these entries is not rolled back any more.
 pub(crate) fn committed(home: &Path, entries: &[UndoEntry]) {
-    if let Some(folder) = plugin_folder(entries)
-        && let Err(error) = link::forget_before(home, &folder)
-    {
-        tracing::warn!(%error, "the address of an earlier setup of Antigravity stays");
+    for folder in plugin_folders(entries) {
+        if let Err(error) = link::forget_before(home, &folder) {
+            tracing::warn!(%error, "the address of an earlier setup of Antigravity stays");
+        }
     }
 }
 
-/// Keeps the skills up to date for as long as the process runs, on a thread
+/// Keeps the plugins up to date for as long as the process runs, on a thread
 /// of its own: git and the credential store can both wait.
 pub fn watch_in_agent(home: &Path) -> io::Result<()> {
     let home = home.to_path_buf();
@@ -201,12 +226,12 @@ pub fn watch_in_agent(home: &Path) -> io::Result<()> {
                 let wait = match refresh(&home, &super::SystemRunner, now_seconds()) {
                     Ok(done) => {
                         if done == Refreshed::Done {
-                            tracing::info!("Antigravity's shared skills are up to date");
+                            tracing::info!("Antigravity's skills and plugins are up to date");
                         }
                         LOOK_EVERY
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Antigravity's shared skills were not updated");
+                        tracing::warn!(%error, "Antigravity's skills and plugins were not all updated");
                         AFTER_FAILURE
                     }
                 };
@@ -224,68 +249,101 @@ enum Refreshed {
     NotNow,
 }
 
-/// Fetches the skills again when the last time was a day ago.
+/// Fetches again each plugin whose last time was a day ago. One that does
+/// not work keeps no other from its update.
 fn refresh(home: &Path, runner: &dyn CommandRunner, now: u64) -> Result<Refreshed, String> {
-    let Some((setup_id, folder)) = connected_plugin(home) else {
+    let Some(setup) = connected_plugins(home) else {
         return Ok(Refreshed::NotNow);
-    };
-    let Some(state) = State::load(home, &folder)? else {
-        return Ok(Refreshed::NotNow);
-    };
-    // A time in the future is one of a clock that was wrong.
-    if now
-        .checked_sub(state.refreshed_at)
-        .is_some_and(|age| age < REFRESH_INTERVAL_SECONDS)
-    {
-        return Ok(Refreshed::NotNow);
-    }
-    let Some(url) = link::read(home, &folder)? else {
-        return Err("the credential store has no address for them".to_owned());
     };
     let env = Environment::of_this_process(home);
     let paths = super::paths::Paths::resolve([super::paths::Base::Home], &env, None);
     let command_env = super::transaction::command_env(&env, &paths, CLIENT_ID);
+    let shared = Shared::default();
+    let mut ready = Vec::new();
+    let mut failed = Vec::new();
     // With no lock held: a connect of the person does not wait for it.
-    let wanted = fetch(runner, &command_env, home, &state.name, &url)?;
-
-    let timings = super::Timings::default();
-    let Ok(_lock) = AppLock::acquire(
-        &super::transaction::lock_path(&env, CLIENT_ID),
-        Duration::ZERO,
-        timings.app_lock_stale,
-        timings.app_lock_refresh,
-    ) else {
-        return Ok(Refreshed::NotNow);
-    };
-    // A run in between may have changed or removed the setup, or left a
-    // journal that the next run recovers first.
-    if connected_plugin(home) != Some((setup_id, folder.clone()))
-        || !matches!(journal::load(home, CLIENT_ID), Ok(None))
-        || link::read(home, &folder)?.as_ref() != Some(&url)
-    {
-        return Ok(Refreshed::NotNow);
+    for folder in &setup.1 {
+        let fetched = || -> Result<Option<(String, Files)>, String> {
+            // A time in the future is one of a clock that was wrong.
+            let Some(state) = State::load(home, folder)?.filter(|state| {
+                now.checked_sub(state.refreshed_at)
+                    .is_none_or(|age| age >= REFRESH_INTERVAL_SECONDS)
+            }) else {
+                return Ok(None);
+            };
+            let Some(url) = link::read(home, folder)? else {
+                return Err("the credential store has no address for them".to_owned());
+            };
+            shared
+                .files(runner, &command_env, home, &url, &state.name, state.whole)
+                .map(|wanted| Some((url, wanted)))
+        };
+        match fetched() {
+            Ok(Some((url, wanted))) => ready.push((folder, url, wanted)),
+            Ok(None) => {}
+            Err(error) => failed.push(error),
+        }
     }
-    let Some(state) = State::load(home, &folder)? else {
-        return Ok(Refreshed::NotNow);
-    };
-    check_free(&folder, &wanted, Some(&state))?;
-    let name = state.name.clone();
-    sync(home, &folder, &name, &wanted, Some(state))?;
-    Ok(Refreshed::Done)
+    let mut done = Refreshed::NotNow;
+    if !ready.is_empty() {
+        let timings = super::Timings::default();
+        let Ok(_lock) = AppLock::acquire(
+            &super::transaction::lock_path(&env, CLIENT_ID),
+            Duration::ZERO,
+            timings.app_lock_stale,
+            timings.app_lock_refresh,
+        ) else {
+            return Ok(Refreshed::NotNow);
+        };
+        // A run in between may have changed or removed the setup, or left a
+        // journal that the next run recovers first.
+        if connected_plugins(home).as_ref() != Some(&setup)
+            || !matches!(journal::load(home, CLIENT_ID), Ok(None))
+        {
+            return Ok(Refreshed::NotNow);
+        }
+        for (folder, url, wanted) in &ready {
+            let write = || -> Result<bool, String> {
+                if link::read(home, folder)?.as_ref() != Some(url) {
+                    return Ok(false);
+                }
+                let Some(state) = State::load(home, folder)? else {
+                    return Ok(false);
+                };
+                check_free(folder, wanted, Some(&state))?;
+                let (name, whole) = (state.name.clone(), state.whole);
+                sync(home, folder, (&name, whole), wanted, Some(state)).map(|()| true)
+            };
+            match write() {
+                Ok(true) => done = Refreshed::Done,
+                Ok(false) => {}
+                Err(error) => failed.push(error),
+            }
+        }
+    }
+    if failed.is_empty() {
+        Ok(done)
+    } else {
+        failed.dedup();
+        Err(failed.join("; "))
+    }
 }
 
-/// The setup of Antigravity on this computer, and its plugin's folder.
-fn connected_plugin(home: &Path) -> Option<(String, PathBuf)> {
+/// The setup of Antigravity on this computer, and its plugins' folders.
+fn connected_plugins(home: &Path) -> Option<(String, Vec<PathBuf>)> {
     let receipt = receipt::load(home, CLIENT_ID).ok()??;
-    let folder = plugin_folder(&receipt.undo)?;
-    Some((receipt.setup_id, folder))
+    let folders = plugin_folders(&receipt.undo);
+    (!folders.is_empty()).then_some((receipt.setup_id, folders))
 }
 
-fn plugin_folder(entries: &[UndoEntry]) -> Option<PathBuf> {
-    entries.iter().find_map(|entry| match &entry.undo {
-        Undo::AntigravityPlugin(plugin) => Some(plugin.folder.clone()),
-        _ => None,
-    })
+fn plugin_folders(entries: &[UndoEntry]) -> Vec<PathBuf> {
+    entries
+        .iter()
+        .filter_map(|entry| match &entry.undo {
+            Undo::AntigravityPlugin(plugin) => Some(plugin.folder.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 // ===================================================================
@@ -310,6 +368,9 @@ struct State {
     folder: PathBuf,
     /// The name of the plugin.
     name: String,
+    /// The plugin is there with all its files, not only its skills.
+    #[serde(default)]
+    whole: bool,
     /// The seconds since 1970 of the last fetch.
     #[serde(default)]
     refreshed_at: u64,
@@ -478,7 +539,7 @@ fn in_the_way(
 fn sync(
     home: &Path,
     folder: &Path,
-    name: &str,
+    (name, whole): (&str, bool),
     wanted: &Files,
     state: Option<State>,
 ) -> Result<(), String> {
@@ -498,6 +559,7 @@ fn sync(
             format: STATE_FORMAT,
             folder: folder.to_path_buf(),
             name: name.to_owned(),
+            whole,
             refreshed_at,
             files,
             previous,
@@ -684,15 +746,69 @@ impl Drop for Scratch {
     }
 }
 
-/// The files of the plugin `name` from the marketplace at `url`: its
-/// skills, and the manifest that Antigravity asks for.
+/// A marketplace as it was fetched. The folder goes with this value.
+struct Checkout {
+    copy: PathBuf,
+    _scratch: Scratch,
+}
+
+/// What the plugins of one run share.
+#[derive(Default)]
+pub(crate) struct Shared {
+    /// Each marketplace once, also one that could not be fetched: the
+    /// plugins of a setup come from the same one.
+    fetched: RefCell<BTreeMap<String, Result<Checkout, String>>>,
+    /// The folders above the plugins that this run made.
+    made: RefCell<Vec<PathBuf>>,
+}
+
+impl Shared {
+    /// The files of the plugin `name` from the marketplace at `url`.
+    fn files(
+        &self,
+        runner: &dyn CommandRunner,
+        env: &CommandEnv,
+        home: &Path,
+        url: &str,
+        name: &str,
+        whole: bool,
+    ) -> Result<Files, String> {
+        let mut fetched = self.fetched.borrow_mut();
+        let checkout = fetched
+            .entry(url.to_owned())
+            .or_insert_with(|| fetch(runner, env, home, url));
+        match checkout {
+            Ok(checkout) => files_of(&checkout.copy, name, whole),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    /// The folders above the plugins that the setup made: `missing`, those
+    /// of the plugins before in this run, and those of the earlier setup
+    /// (`old`). Each plugin names them all: the last one that goes finds
+    /// them empty.
+    fn folders_made(&self, missing: Vec<PathBuf>, old: &[UndoEntry]) -> Vec<PathBuf> {
+        let mut made = self.made.borrow_mut();
+        let earlier = old.iter().filter_map(|entry| match &entry.undo {
+            Undo::AntigravityPlugin(plugin) => Some(&plugin.created_dirs),
+            _ => None,
+        });
+        for folder in missing.into_iter().chain(earlier.flatten().cloned()) {
+            if !made.contains(&folder) {
+                made.push(folder);
+            }
+        }
+        made.clone()
+    }
+}
+
+/// Fetches the marketplace at `url`.
 fn fetch(
     runner: &dyn CommandRunner,
     env: &CommandEnv,
     home: &Path,
-    name: &str,
     url: &str,
-) -> Result<Files, String> {
+) -> Result<Checkout, String> {
     let git = runner
         .find("git", env)
         .ok_or_else(|| "git was not found on this computer".to_owned())?;
@@ -762,11 +878,24 @@ fn fetch(
             return Err(format!("git did not fetch them ({said})"));
         }
     }
+    Ok(Checkout {
+        copy,
+        _scratch: scratch,
+    })
+}
+
+/// The files of the plugin `name` in the marketplace at `copy`: all of them,
+/// or its skills and the manifest that Antigravity asks for.
+fn files_of(copy: &Path, name: &str, whole: bool) -> Result<Files, String> {
     let plugin = copy.join("plugins").join(name);
     if !plugin.is_dir() {
         return Err(format!("the marketplace has no plugin \"{name}\""));
     }
     let mut wanted = Files::new();
+    if whole {
+        collect(&plugin, "", &mut wanted)?;
+        return Ok(wanted);
+    }
     collect(&plugin.join("skills"), "skills", &mut wanted)?;
     let manifest = json!({
         "name": name,
@@ -797,7 +926,11 @@ fn collect(folder: &Path, rel: &str, wanted: &mut Files) -> Result<(), String> {
         let Some(name) = name.to_str() else {
             return Err(format!("{} has a name that is not text", path.display()));
         };
-        let rel = format!("{rel}/{name}");
+        let rel = if rel.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{rel}/{name}")
+        };
         // Of the entry itself: it follows no link.
         let metadata = entry.metadata().map_err(|error| at(&path, error))?;
         if metadata.is_dir() {

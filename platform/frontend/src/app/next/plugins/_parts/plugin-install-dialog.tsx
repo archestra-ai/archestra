@@ -65,7 +65,9 @@ export function PluginInstallDialog({
   const clientType = compatibility.clientType ?? "claude-code";
   // A Claude Desktop setup writes its whole profile (gateway, tools and
   // plugins together), so a setup of plugins alone would drop the rest.
-  const installsThroughConnect = clientType === "claude-desktop";
+  // Antigravity has no setup script: the program adds its plugins.
+  const installsThroughConnect =
+    clientType === "claude-desktop" || clientType === "antigravity";
   const pluginIdsKey = plugins.map((plugin) => plugin.id).join(",");
   const pluginIds = useMemo(
     () => pluginIdsKey.split(",").filter(Boolean),
@@ -235,6 +237,19 @@ export function PluginInstallDialog({
               Plugins on Connect is turned off for this organization. Plugins
               already installed keep working.
             </Notice>
+          </Step>
+        ) : clientType === "antigravity" ? (
+          <Step number={2} title="Connect Antigravity">
+            <div className="flex flex-col gap-2">
+              <CodeBlock
+                code="archestra connect antigravity"
+                label="connect command"
+              />
+              <p className="text-xs text-muted-foreground">
+                Antigravity gets every plugin you can use when it connects. If
+                it is connected already, run the command again to add new ones.
+              </p>
+            </div>
           </Step>
         ) : installsThroughConnect ? (
           <Step

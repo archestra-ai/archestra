@@ -452,7 +452,7 @@ function antigravityInstructions(
   mcp-gateway and ${origin}. Its key is the gateway's name, SERVER_NAME below.
 - Allow rules in ~/.gemini/antigravity-cli/settings.json: the entries of permissions.allow
   that start with mcp(SERVER_NAME/.
-- Skills plugin: a folder in ~/.gemini/config/plugins/ that the program made. The files
+- Skills and plugins: folders in ~/.gemini/config/plugins/ that the program made. The files
   ~/.archestra/connect/antigravity/*.json name each such folder and the files in it.
 
 Not part of this connection: ~/.gemini also holds the settings of Gemini CLI, and the
@@ -460,9 +460,9 @@ user's own MCP servers, plugins and skills. Leave them as they are.`,
     remove: `${program ? `${program.remove}\n\n` : ""}### Otherwise, by hand
 
 - Remove the allow rules and the MCP server found above, and keep the user's own entries.
-- In the plugin's folder, delete only the files that the program's file names. Delete the
+- In each such folder, delete only the files that the program's file names. Delete the
   folder if it is then empty, and that file of the program last. If no file of the program
-  names the folder, do not delete it: tell the user its path and that it may hold skills
+  names a folder, do not delete it: tell the user its path and that it may hold skills
   from ${host}.`,
     finish:
       "Tell the user to quit Antigravity and open it again, and to remove any allow rule for the gateway that they added in the app under Settings, then Permissions.",

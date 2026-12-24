@@ -2054,7 +2054,7 @@ Required RBAC permission: [`plugin:create`](/docs/reference/permissions#plugin:c
 | `initialGrants[].actions` | `string[]` | Yes |  |
 | `displayName` | `string` | Yes | Human-readable plugin name. |
 | `description` | `string` | No | What the plugin does. |
-| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor"` | Yes | The client the payload targets: claude-code, claude-desktop, codex, copilot-cli, or cursor. |
+| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor" \| "antigravity"` | Yes | The client the payload targets: claude-code, claude-desktop, codex, copilot-cli, cursor, or antigravity. |
 | `supportedPlatforms` | `string[]` | No | Operating systems the payload supports. |
 | `files` | `object[]` | Yes | The plugin's files as { path, content, encoding?, mode? }. Hook configuration bytes are stored verbatim — review them as code, they execute on developer machines. |
 | `files[].path` | `string` | Yes |  |
@@ -2077,7 +2077,7 @@ Additional access requirement: Requires an `update` grant (**Can edit** or **Ful
 | `displayName` | `string` | No | Human-readable plugin name. |
 | `description` | `string` | No | What the plugin does. |
 | `supportedPlatforms` | `string[]` | No | Operating systems the payload supports. |
-| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor"` | No | The coding client the plugin is for. Manual plugins only. The files are left as they are, so they have to suit the new client's layout. |
+| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor" \| "antigravity"` | No | The coding client the plugin is for. Manual plugins only. The files are left as they are, so they have to suit the new client's layout. |
 | `baseContentHash` | `string` | No | Required when files is provided. Use the current contentHash from get_plugin; the replacement is rejected if newer bytes landed first. |
 | `files` | `object[]` | No | WHEN PROVIDED, REPLACES THE PLUGIN'S ENTIRE file set. Omit it to edit only metadata/visibility. Manual plugins only — GitHub-sourced files are read-only. For a small change to one file, prefer edit_plugin over resending every file. |
 | `files[].path` | `string` | Yes |  |

@@ -330,8 +330,8 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> 
 }
 
 /// The step at `index`, when its part needs a step by hand after it: a
-/// note that says so, or a command that failed with a warning. A command
-/// that failed so keeps no change of this run, so no entry of its slot has
+/// note that says so, or a command or a plugin of Antigravity that failed
+/// with a warning. One that failed so keeps no change of this run, so no entry of its slot has
 /// a state to put back. `going`: the entries of the setup of before that
 /// the run still takes out.
 fn warned_at(
@@ -367,8 +367,10 @@ fn warned_at(
             text,
         });
     }
-    let Action::Command(command) = &step.action else {
-        return None;
+    let on_failure = match &step.action {
+        Action::Command(command) => &command.on_failure,
+        Action::AntigravityPlugin(plugin) => &plugin.on_failure,
+        _ => return None,
     };
     if !writer
         .slot(index)
@@ -377,7 +379,7 @@ fn warned_at(
     {
         return None;
     }
-    command.on_failure.as_ref().map(|failure| Warned {
+    on_failure.as_ref().map(|failure| Warned {
         step: step.id.clone(),
         part: step.part,
         text: failure.warn.clone(),
@@ -427,6 +429,7 @@ struct RunCx<'r, 'a> {
     set_aside: RefCell<Vec<String>>,
     /// What names the setup of the run, and where an earlier one is.
     earlier: Earlier,
+    antigravity: super::antigravity::Shared,
 }
 
 impl<'r, 'a> RunCx<'r, 'a> {
@@ -440,6 +443,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             stats: Arc::default(),
             set_aside: RefCell::default(),
             earlier: Earlier::default(),
+            antigravity: super::antigravity::Shared::default(),
         }
     }
 
@@ -472,6 +476,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             again: &[],
             earlier: &self.earlier,
             desktop: self.engine.options.desktop.services(),
+            antigravity: &self.antigravity,
             cancel: &self.engine.options.cancel,
             unattended: self.engine.options.unattended,
         }

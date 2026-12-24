@@ -28,6 +28,31 @@ describe("buildAntigravityPlan", () => {
     expect(built.needsGit).toBe(true);
   });
 
+  test("adds each plugin with all its files, and no skills when there are none", () => {
+    const built = plan(
+      context({
+        skills: {
+          cloneUrl: `https://token:${SECRET}@archestra.example.com/skills/repo.git`,
+          marketplaceName: "acme-plugins",
+          hasSkills: false,
+          pluginNames: ["session-guard", "design-kit"],
+        },
+      }),
+    );
+    const plugins = built.steps.filter((s) => s.type === "antigravityPlugin");
+    expect(plugins.map((step) => [step.part, step.name, step.whole])).toEqual([
+      ["plugins", "session-guard", true],
+      ["plugins", "design-kit", true],
+    ]);
+    // One that cannot be added does not stop the setup, and the text that
+    // says so has no credential.
+    for (const step of plugins) {
+      expect(step.onFailure?.warn).toContain(step.name);
+      expect(step.onFailure?.warn).not.toContain(SECRET);
+    }
+    expect(built.needsGit).toBe(true);
+  });
+
   test("writes no allow rule for a name that would change what the rule allows", () => {
     for (const mcp of [
       { serverName: "prod/*", toolPrefix: "archestra__" },

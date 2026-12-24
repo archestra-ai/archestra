@@ -26,6 +26,7 @@ const MARKETPLACE_PATHS = [
   ".github/plugin/marketplace.json",
   ".agents/plugins/marketplace.json",
   ".cursor-plugin/marketplace.json",
+  ".antigravity-plugin/marketplace.json",
   "marketplace.json",
 ] as const;
 
@@ -53,7 +54,8 @@ export class MarketplaceDiscoveryError extends Error {
  *
  * Works on GitHub and GitLab, cloud or self-hosted. A repository without a
  * marketplace manifest is scanned for plugin folders instead: every folder
- * holding a `plugin.json` (or `.claude-plugin/plugin.json`) becomes an entry,
+ * holding a `plugin.json` (or `.claude-plugin/plugin.json`, or
+ * `.antigravity-plugin/plugin.json`) becomes an entry,
  * and the result reports `marketplacePath: null`.
  */
 export async function discoverGithubMarketplace(params: {
@@ -386,7 +388,8 @@ async function fetchManifest(params: {
 
 /**
  * Plugin folders in a repository without a marketplace manifest: every folder
- * holding `plugin.json` or `.claude-plugin/plugin.json`. Each behaves like a
+ * holding `plugin.json`, `.claude-plugin/plugin.json` or
+ * `.antigravity-plugin/plugin.json`. Each behaves like a
  * relative-path marketplace entry pinned to the repository's commit.
  */
 async function discoverPluginFolders(params: {
@@ -414,8 +417,9 @@ async function discoverPluginFolders(params: {
     if (item.type !== "blob" || !item.path) continue;
     const folder = pluginFolderOf(item.path);
     if (folder === null) continue;
-    // `.claude-plugin/plugin.json` wins over a sibling `plugin.json`.
-    if (!manifests.has(folder) || item.path.includes(".claude-plugin/")) {
+    // `.claude-plugin/plugin.json` wins over a sibling, then Antigravity's.
+    const known = manifests.get(folder);
+    if (known === undefined || manifestRank(item.path) > manifestRank(known)) {
       manifests.set(folder, item.path);
     }
   }
@@ -447,7 +451,10 @@ async function discoverPluginFolders(params: {
         clientType:
           clientTypeFromValue(
             stringValue(manifest?.clientType) ?? stringValue(manifest?.client),
-          ) ?? "claude-code",
+          ) ??
+          (isAntigravityManifest(manifestPath, manifest)
+            ? "antigravity"
+            : "claude-code"),
         sourceRepoUrl: params.repository.path,
         sourceRef: params.ref,
         sourceSubdir: folder,
@@ -462,12 +469,15 @@ async function discoverPluginFolders(params: {
 
 /**
  * The plugin folder a `plugin.json` path declares, or null. Hidden folders
- * (other than `.claude-plugin`) and dependency folders are skipped.
+ * (other than those of a manifest) and dependency folders are skipped.
  */
 function pluginFolderOf(path: string): string | null {
   const segments = path.split("/");
   if (segments.pop() !== "plugin.json") return null;
-  if (segments.at(-1) === ".claude-plugin") segments.pop();
+  const last = segments.at(-1);
+  if (last === ".claude-plugin" || last === ".antigravity-plugin") {
+    segments.pop();
+  }
   if (
     segments.some(
       (segment) => segment.startsWith(".") || segment === "node_modules",
@@ -477,6 +487,25 @@ function pluginFolderOf(path: string): string | null {
   }
   const folder = segments.join("/");
   return normalizeLocalPath(folder) === folder ? folder : null;
+}
+
+function manifestRank(path: string): number {
+  if (path.includes(".claude-plugin/")) return 2;
+  return path.includes(".antigravity-plugin/") ? 1 : 0;
+}
+
+/** Antigravity's own manifest: by its folder, or by the schema it names. */
+function isAntigravityManifest(
+  path: string,
+  manifest: Record<string, unknown> | null,
+): boolean {
+  return (
+    path.includes(".antigravity-plugin/") ||
+    (stringValue(manifest?.$schema)?.startsWith(
+      "https://antigravity.google/schemas/",
+    ) ??
+      false)
+  );
 }
 
 async function readPluginManifest(params: {
@@ -552,6 +581,7 @@ function inferClientType(params: {
     ".github/plugin/marketplace.json": "copilot-cli",
     ".agents/plugins/marketplace.json": "codex",
     ".cursor-plugin/marketplace.json": "cursor",
+    ".antigravity-plugin/marketplace.json": "antigravity",
     "marketplace.json": null,
   };
   const explicit = isRecord(params.manifest)
@@ -1042,6 +1072,10 @@ function clientTypeFromValue(value: string | null): ClientType | null {
       return "codex";
     case "cursor":
       return "cursor";
+    case "antigravity":
+    case "antigravity-cli":
+    case "agy":
+      return "antigravity";
     default:
       return null;
   }

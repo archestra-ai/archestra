@@ -594,8 +594,9 @@ impl fmt::Debug for DesktopMarketplace {
     }
 }
 
-/// The shared skills as a plugin of Antigravity, which the program fetches
-/// from the marketplace and keeps up to date.
+/// The shared skills, or a plugin of the organization, as a plugin of
+/// Antigravity, which the program fetches from the marketplace and keeps up
+/// to date.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AntigravityPlugin {
@@ -605,6 +606,12 @@ pub struct AntigravityPlugin {
     pub name: String,
     /// Carries a credential: never printed.
     pub clone_url: String,
+    /// All files of the plugin, not only its skills.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
+    /// The setup goes on without the plugin, and its part shows this text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_failure: Option<OnFailure>,
 }
 
 impl fmt::Debug for AntigravityPlugin {
@@ -612,6 +619,7 @@ impl fmt::Debug for AntigravityPlugin {
         f.debug_struct("AntigravityPlugin")
             .field("folder", &self.folder)
             .field("name", &self.name)
+            .field("whole", &self.whole)
             .finish_non_exhaustive()
     }
 }

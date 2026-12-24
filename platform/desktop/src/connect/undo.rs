@@ -591,7 +591,7 @@ pub struct DesktopSecretEntry {
     pub was_present: bool,
 }
 
-/// The plugin with the shared skills in Antigravity. Which files the
+/// A plugin that the setup put into Antigravity. Which files the
 /// program wrote is in a file of its own ([`super::antigravity`]): it
 /// changes them between two runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

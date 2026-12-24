@@ -21,6 +21,7 @@ export const PLUGIN_CLIENTS = [
   "codex",
   "copilot-cli",
   "cursor",
+  "antigravity",
 ] as const;
 
 export function clientLabel(clientType: string) {

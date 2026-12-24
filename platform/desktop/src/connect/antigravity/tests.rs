@@ -80,7 +80,11 @@ impl Run {
 
     /// The plan of the backend, with the marketplace on disk.
     fn plan(&self) -> Plan {
-        let mut plan = fixture("all-macos");
+        self.plan_of("all-macos")
+    }
+
+    fn plan_of(&self, name: &str) -> Plan {
+        let mut plan = fixture(name);
         for step in &mut plan.steps {
             if let Action::AntigravityPlugin(plugin) = &mut step.action {
                 plugin.clone_url = self.url();
@@ -176,7 +180,7 @@ impl Run {
     }
 
     fn folder(&self) -> PathBuf {
-        connected_plugin(self.home.path()).expect("connected").1
+        connected_plugins(self.home.path()).expect("connected").1[0].clone()
     }
 
     fn state(&self) -> State {
@@ -467,6 +471,188 @@ fn the_parts_come_off_alone_and_leave_no_empty_folder() {
     assert_eq!(run.tree(), before);
 }
 
+/// A marketplace with the shared skills and two plugins of the organization.
+fn with_plugins() -> Run {
+    let run = Run::new();
+    run.publish(&[
+        (
+            "plugins/acme-extensions/skills/review/SKILL.md",
+            Some("review"),
+        ),
+        (
+            "plugins/session-guard/plugin.json",
+            Some("{\"name\": \"session-guard\"}"),
+        ),
+        ("plugins/session-guard/hooks.json", Some("{}")),
+        ("plugins/session-guard/scripts/start.sh", Some("start")),
+        (
+            "plugins/design-kit/plugin.json",
+            Some("{\"name\": \"design-kit\"}"),
+        ),
+        ("plugins/design-kit/mcp_config.json", Some("{}")),
+    ]);
+    run
+}
+
+const PLUGINS: &str = ".gemini/config/plugins";
+
+/// Each plugin is there as it was published, from one fetch, is kept up to
+/// date, and goes with its part.
+#[test]
+fn plugins_come_whole_stay_up_to_date_and_go_alone() {
+    use crate::connect::plan::Part;
+    let run = with_plugins();
+    let before = run.tree();
+    let fetches = Counting::default();
+    let engine = Engine {
+        runner: &fetches,
+        ..run.engine(Hooks::default())
+    };
+    let app = crate::connect::apps::find(CLIENT_ID).expect("Antigravity");
+    engine
+        .open(app.spec())
+        .expect("open")
+        .connect(
+            &run.plan_of("plugins-macos"),
+            &ConnectRequest {
+                base_url: BASE_URL.to_owned(),
+                ..ConnectRequest::default()
+            },
+        )
+        .expect("connect");
+    assert_eq!(
+        fetches.0.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one fetch for all plugins"
+    );
+    let read = |rel: &str| run.read(&format!("{PLUGINS}/{rel}"));
+    assert_eq!(read("session-guard/hooks.json").as_deref(), Some("{}"));
+    assert_eq!(
+        read("session-guard/scripts/start.sh").as_deref(),
+        Some("start")
+    );
+    assert_eq!(
+        read("session-guard/plugin.json").as_deref(),
+        Some("{\"name\": \"session-guard\"}"),
+        "its own manifest"
+    );
+    assert_eq!(read("design-kit/mcp_config.json").as_deref(), Some("{}"));
+    assert!(read("acme-extensions/skills/review/SKILL.md").is_some());
+
+    // A day later: one plugin is no longer published. It stays, is named,
+    // and keeps no other from its update.
+    run.publish(&[
+        ("plugins/session-guard/scripts/start.sh", Some("start 2")),
+        ("plugins/session-guard/hooks.json", None),
+        ("plugins/design-kit/plugin.json", None),
+        ("plugins/design-kit/mcp_config.json", None),
+    ]);
+    let error = run
+        .refresh_after(REFRESH_INTERVAL_SECONDS)
+        .expect_err("a plugin is gone");
+    assert!(error.contains("design-kit"), "{error}");
+    assert_eq!(
+        read("session-guard/scripts/start.sh").as_deref(),
+        Some("start 2")
+    );
+    assert!(read("session-guard/hooks.json").is_none());
+    assert!(read("design-kit/plugin.json").is_some());
+
+    // The skills made the folders and go first: the plugins take them along.
+    run.disconnect_part(Part::Skills);
+    assert!(read("acme-extensions/plugin.json").is_none());
+    assert!(read("session-guard/plugin.json").is_some());
+    run.disconnect_part(Part::Tools);
+    run.disconnect_part(Part::Plugins);
+    assert_eq!(run.tree(), before);
+}
+
+/// The person has a plugin of that name: theirs stays, the setup goes on
+/// with the rest, and a later run adds the plugin when its place is free.
+#[test]
+fn a_plugin_whose_place_is_taken_leaves_the_rest_of_the_setup() {
+    let run = with_plugins();
+    let own = format!("{PLUGINS}/session-guard/plugin.json");
+    run.write(&own, "mine");
+    let before = run.tree();
+
+    run.connect_with(&run.plan_of("plugins-macos"), Hooks::default())
+        .expect("connect");
+    assert_eq!(run.read(&own).as_deref(), Some("mine"));
+    assert!(
+        run.read(&format!("{PLUGINS}/session-guard/hooks.json"))
+            .is_none()
+    );
+    assert!(
+        run.read(&format!("{PLUGINS}/design-kit/plugin.json"))
+            .is_some()
+    );
+    let receipt = receipt::load(run.home.path(), CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    let part = receipt
+        .parts
+        .iter()
+        .find(|part| part.part == "plugins")
+        .expect("the part");
+    assert_eq!(part.state, receipt::PART_NEEDS_STEP);
+    assert!(
+        part.detail
+            .as_deref()
+            .is_some_and(|text| text.contains("session-guard")),
+        "{part:?}"
+    );
+
+    std::fs::remove_file(place(run.home.path(), &own)).expect("remove");
+    run.connect_with(&run.plan_of("plugins-macos"), Hooks::default())
+        .expect("connect again");
+    assert!(
+        run.read(&format!("{PLUGINS}/session-guard/hooks.json"))
+            .is_some()
+    );
+
+    // One that a later setup no longer has goes.
+    run.connect();
+    assert!(run.read(&own).is_none());
+    assert!(run.read(&format!("{PLUGIN}/plugin.json")).is_some());
+
+    run.disconnect();
+    run.write(&own, "mine");
+    assert_eq!(run.tree(), before);
+}
+
+/// Counts the fetches of git.
+#[derive(Default)]
+struct Counting(std::sync::atomic::AtomicUsize);
+
+impl CommandRunner for Counting {
+    fn find(&self, program: &str, env: &CommandEnv) -> Option<PathBuf> {
+        SystemRunner.find(program, env)
+    }
+
+    fn run(
+        &self,
+        program: &Path,
+        args: &[String],
+        env: &CommandEnv,
+    ) -> io::Result<super::super::command::CommandOutput> {
+        SystemRunner.run(program, args, env)
+    }
+
+    fn run_within(
+        &self,
+        program: &Path,
+        args: &[String],
+        env: &CommandEnv,
+        limit: Duration,
+    ) -> io::Result<super::super::command::CommandOutput> {
+        if args.iter().any(|arg| arg == "fetch") {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        SystemRunner.run_within(program, args, env, limit)
+    }
+}
+
 fn skills_step(plan: &Plan) -> usize {
     plan.steps
         .iter()
@@ -516,10 +702,10 @@ fn the_credential_goes_to_the_marketplace_and_into_no_argument() {
         &SystemRunner,
         &env,
         home.path(),
-        "acme-skills",
         &format!("http://token:archestra_mkt_a%2Bb@{host}/skills/marketplace.git"),
     )
-    .expect_err("not found");
+    .err()
+    .expect("not found");
     // With no request, this ends the wait of the server.
     drop(std::net::TcpStream::connect(host));
     assert!(error.contains("git did not fetch them"), "{error}");

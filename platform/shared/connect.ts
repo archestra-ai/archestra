@@ -371,19 +371,23 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...StepBase,
     /**
-     * The shared skills as a plugin of Antigravity in the folder `folder`.
-     * Antigravity has no command that adds a private marketplace, so the
-     * program fetches the marketplace at `cloneUrl` with git, copies the
-     * skills of its plugin `name` into the folder, and brings them up to date
+     * The plugin `name` of a marketplace as a plugin of Antigravity in the
+     * folder `folder`: its skills, or with `whole` all its files. Antigravity
+     * has no command that adds a private marketplace, so the program fetches
+     * the marketplace at `cloneUrl` with git (once for all these steps of a
+     * plan), copies the files into the folder, and brings them up to date
      * once a day. It keeps the address in the credential store of the system,
-     * in no file. Undone: the files that the program put there go. Program
-     * 0.5.15 and later.
+     * in no file. With `onFailure`, the setup goes on without a plugin that
+     * cannot be added, and its part shows the text. Undone: the files that
+     * the program put there go. Program 0.5.15 and later.
      */
     type: z.literal("antigravityPlugin"),
     folder: ConnectPathRefSchema,
     name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
     /** Carries a credential: redacted in output, never in a file. */
     cloneUrl: z.string().min(1),
+    whole: z.boolean().optional(),
+    onFailure: z.strictObject({ warn: z.string() }).optional(),
   }),
   z.strictObject({
     ...StepBase,

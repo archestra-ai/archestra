@@ -223839,6 +223839,21 @@
                                   "cloneUrl": {
                                     "type": "string",
                                     "minLength": 1
+                                  },
+                                  "whole": {
+                                    "type": "boolean"
+                                  },
+                                  "onFailure": {
+                                    "type": "object",
+                                    "properties": {
+                                      "warn": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "warn"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -226547,6 +226562,21 @@
                                   "cloneUrl": {
                                     "type": "string",
                                     "minLength": 1
+                                  },
+                                  "whole": {
+                                    "type": "boolean"
+                                  },
+                                  "onFailure": {
+                                    "type": "object",
+                                    "properties": {
+                                      "warn": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "warn"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -562409,7 +562439,8 @@
                           "claude-desktop",
                           "copilot-cli",
                           "codex",
-                          "cursor"
+                          "cursor",
+                          "antigravity"
                         ]
                       },
                       "supportedPlatforms": {
@@ -563011,7 +563042,8 @@
                       "claude-desktop",
                       "copilot-cli",
                       "codex",
-                      "cursor"
+                      "cursor",
+                      "antigravity"
                     ]
                   },
                   "supportedPlatforms": {
@@ -563298,7 +563330,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -563995,6 +564028,7 @@
                       ".github/plugin/marketplace.json",
                       ".agents/plugins/marketplace.json",
                       ".cursor-plugin/marketplace.json",
+                      ".antigravity-plugin/marketplace.json",
                       "marketplace.json"
                     ]
                   }
@@ -564053,7 +564087,8 @@
                               "claude-desktop",
                               "copilot-cli",
                               "codex",
-                              "cursor"
+                              "cursor",
+                              "antigravity"
                             ]
                           },
                           "sourceRepoUrl": {
@@ -564419,6 +564454,7 @@
                       ".github/plugin/marketplace.json",
                       ".agents/plugins/marketplace.json",
                       ".cursor-plugin/marketplace.json",
+                      ".antigravity-plugin/marketplace.json",
                       "marketplace.json"
                     ]
                   },
@@ -564459,7 +564495,8 @@
                             "claude-desktop",
                             "copilot-cli",
                             "codex",
-                            "cursor"
+                            "cursor",
+                            "antigravity"
                           ]
                         },
                         "supportedPlatforms": {
@@ -564740,7 +564777,8 @@
                               "claude-desktop",
                               "copilot-cli",
                               "codex",
-                              "cursor"
+                              "cursor",
+                              "antigravity"
                             ]
                           },
                           "supportedPlatforms": {
@@ -565888,7 +565926,8 @@
                       "claude-desktop",
                       "copilot-cli",
                       "codex",
-                      "cursor"
+                      "cursor",
+                      "antigravity"
                     ]
                   },
                   "supportedPlatforms": {
@@ -566115,7 +566154,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -567242,7 +567282,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -567969,7 +568010,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -568941,7 +568983,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -569625,7 +569668,8 @@
                       "claude-desktop",
                       "copilot-cli",
                       "codex",
-                      "cursor"
+                      "cursor",
+                      "antigravity"
                     ]
                   },
                   "labels": {
@@ -569831,7 +569875,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -571552,7 +571597,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {
@@ -572527,7 +572573,8 @@
                           "claude-desktop",
                           "copilot-cli",
                           "codex",
-                          "cursor"
+                          "cursor",
+                          "antigravity"
                         ]
                       },
                       "supportedPlatforms": {
@@ -573266,7 +573313,8 @@
                         "claude-desktop",
                         "copilot-cli",
                         "codex",
-                        "cursor"
+                        "cursor",
+                        "antigravity"
                       ]
                     },
                     "supportedPlatforms": {

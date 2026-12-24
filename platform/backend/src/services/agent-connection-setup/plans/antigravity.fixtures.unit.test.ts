@@ -40,6 +40,18 @@ const BASE: SetupScriptContext = {
 const FIXTURES: Record<string, { ctx: SetupScriptContext; grant: boolean }> = {
   "all-macos": { ctx: BASE, grant: true },
   "all-windows": { ctx: { ...BASE, platform: "windows" }, grant: true },
+  "plugins-macos": {
+    ctx: {
+      ...BASE,
+      skills: {
+        cloneUrl: `https://token:archestra_skc_fixture@archestra.example.com/skills/repo.git`,
+        marketplaceName: "acme-extensions",
+        hasSkills: true,
+        pluginNames: ["session-guard", "design-kit"],
+      },
+    },
+    grant: true,
+  },
   "mcp-only-linux": {
     ctx: { ...BASE, platform: "linux", skills: null },
     grant: true,

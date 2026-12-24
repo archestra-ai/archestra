@@ -9,6 +9,7 @@ import {
 import AgentModel from "@/models/agent";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OrganizationModel from "@/models/organization";
+import PluginModel from "@/models/plugin";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import SkillShareLinkModel from "@/models/skill-share-link";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
@@ -120,6 +121,44 @@ describe("POST /api/client-connections/setups/check", () => {
       [setup.id]: {
         reason: "You are no longer a member of the organization.",
         remedy: "admin",
+      },
+    });
+  });
+
+  test("Antigravity set up with every plugin ends when none is left", async () => {
+    const plugin = await PluginModel.create({
+      organizationId,
+      userId: user.id,
+      input: {
+        displayName: "Only plugin",
+        description: "Connection test",
+        clientType: "antigravity",
+        supportedPlatforms: ["posix"],
+        files: [
+          {
+            path: "plugin.json",
+            content: "{}\n",
+            encoding: "utf8",
+            mode: "100644",
+          },
+        ],
+      },
+    });
+    if (!plugin) throw new Error("failed to seed plugin");
+    const setup = await redeemed({
+      clientId: "antigravity",
+      pluginIds: [plugin.id],
+      pluginsDefault: true,
+    });
+    expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+      [setup.id]: null,
+    });
+
+    await PluginModel.delete({ id: plugin.id, organizationId });
+    expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+      [setup.id]: {
+        reason: "The plugins it installs are no longer available to you.",
+        remedy: "connect",
       },
     });
   });

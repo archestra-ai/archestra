@@ -689,7 +689,7 @@ async function buildScriptContext(
     skillIds.length === 0 &&
     pluginIds.length === 0
   ) {
-    throw GONE();
+    throw GONE(PLUGINS_CHANGED);
   }
 
   let marketplaceRender: MarketplaceRenderContext | null = null;

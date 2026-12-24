@@ -127579,7 +127579,7 @@ export type GetMcpOAuthClientMetadataDocumentResponses = {
     200: {
         client_id: string;
         client_name: string;
-        client_uri: string;
+        client_uri?: string;
         redirect_uris: Array<string>;
         grant_types: Array<string>;
         response_types: Array<string>;

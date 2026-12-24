@@ -584,6 +584,53 @@ describe("buildAgentSystemPrompt", () => {
     expect(prompt).not.toContain(SKILL_SANDBOX_HOME);
   });
 
+  test.for([
+    ["files-panel", withFileTools],
+    ["files-panel", withSandboxOnly],
+    ["chat-thread", withFileTools],
+    ["chat-thread", withSandboxOnly],
+    ["chat-thread", withFilesOnly],
+    ["unavailable", withFileTools],
+    ["unavailable", withSandboxOnly],
+    ["unavailable", withFilesOnly],
+  ] as const)(
+    "words where a saved file reaches the user (%s)",
+    async ([fileDelivery, mcpTools], { makeAgent, makeUser, makeMember }) => {
+      const agent = await makeAgent({
+        systemPrompt: "Base.",
+        toolExposureMode: "full",
+      });
+      const user = await makeUser();
+      await makeMember(user.id, agent.organizationId);
+
+      const prompt = await buildAgentSystemPrompt({
+        agent,
+        mcpTools,
+        organizationId: agent.organizationId,
+        userId: user.id,
+        agentId: agent.id,
+        fileDelivery,
+      });
+
+      // Only the web chat has a Files panel.
+      if (fileDelivery === "files-panel") {
+        expect(prompt).toContain("Files panel");
+        return;
+      }
+      expect(prompt).not.toContain("Files panel");
+      if (fileDelivery === "chat-thread") {
+        expect(prompt).toContain(
+          "attached to the chat thread under your reply",
+        );
+        expect(prompt).not.toContain("cannot show");
+      } else {
+        expect(prompt).toContain("this chat cannot show it");
+        expect(prompt).toContain("This chat cannot show files");
+        expect(prompt).not.toContain("attached to the chat thread");
+      }
+    },
+  );
+
   test("app-exchange guidance is gated on copy_file and keeps the source filename", async ({
     makeAgent,
     makeUser,

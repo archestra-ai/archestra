@@ -758,8 +758,14 @@ export const SHOTS: Shot[] = [
         await dialog.getByRole("combobox", { name: "MCP server" }).click();
         await page.getByRole("option", { name: /Google Drive/ }).click();
         await dialog.getByRole("button", { name: "Attach" }).click();
+        await dialog.getByText("google_drive__*").waitFor();
+        // Right after attaching, the dialog shows a one-time notice.
+        await page.waitForLoadState("networkidle");
+        await page.reload();
       }
       await dialog.getByText("google_drive__*").waitFor();
+      // The dialog opens with the focus, and its ring, on Detach.
+      await dialog.getByRole("button", { name: "Detach" }).blur();
     },
     target: (page) => page.getByRole("dialog"),
   },

@@ -85,9 +85,14 @@ export class ArchestraApi {
  * Unwraps a list response: a plain array, a paginated `{ data: [...] }`, or any
  * object whose list sits under a single array-valued field (`{ environments }`).
  */
-export function items<T>(response: T[] | { data: T[] } | Record<string, unknown>): T[] {
+export function items<T>(
+  response: T[] | { data: T[] } | Record<string, unknown>,
+): T[] {
   if (Array.isArray(response)) return response;
   const list = Object.values(response).find(Array.isArray);
-  if (!list) throw new Error(`Expected a list response, got ${JSON.stringify(response).slice(0, 200)}`);
+  if (!list)
+    throw new Error(
+      `Expected a list response, got ${JSON.stringify(response).slice(0, 200)}`,
+    );
   return list as T[];
 }

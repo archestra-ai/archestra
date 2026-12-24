@@ -1,13 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import {
   FIXTURE_TIME,
   normalizeIdentifiers,
   waitForAppReady,
 } from "../src/determinism";
 import { ARCHESTRA_URL, ONLY } from "../src/env";
-import { assetPath, type Theme, writeIfChanged } from "../src/image";
+import {
+  assetPath,
+  type Card,
+  cutOutCard,
+  type Theme,
+  writeIfChanged,
+} from "../src/image";
 import { SHOTS } from "../src/manifest";
 import { readSeedState } from "../src/seed";
 
@@ -17,6 +23,10 @@ const DOCS_SCREENSHOT_COOKIE = "archestra_docs_screenshot";
 // development build also shows the Next.js issues badge and the "Not kit" chip.
 const HIDE_TOASTS =
   '[data-sonner-toaster], nextjs-portal, [data-testid="not-kit-marker"] { display: none !important; }';
+// Shows a dialog alone and at whole pixels: its translucent border would let the
+// dimmed app through, and a centered dialog can start between two pixels.
+const SHOW_DIALOG_ALONE =
+  '[data-slot="dialog-overlay"], [data-slot="sheet-overlay"] { display: none !important; } [data-aria-hidden="true"] { visibility: hidden !important; } [role="dialog"] { animation: none !important; transition: none !important; box-shadow: none !important; inset: 24px auto auto 24px !important; translate: none !important; transform: none !important; }';
 
 const selected = SHOTS.filter(
   (shot) =>
@@ -51,13 +61,14 @@ for (const shot of selected) {
       const target = shot.target?.(page);
       if (target) await expect(target).toBeVisible();
       await normalizeIdentifiers(page, seed, target);
+      const isDialog = (await target?.getAttribute("role")) === "dialog";
       const options = {
         animations: "disabled",
         caret: "hide",
-        style: HIDE_TOASTS,
+        style: isDialog ? `${HIDE_TOASTS} ${SHOW_DIALOG_ALONE}` : HIDE_TOASTS,
       } as const;
       const png = target
-        ? await target.screenshot(options)
+        ? await captureTarget(target, options)
         : await page.screenshot(options);
 
       if (process.env.DOCS_SCREENSHOTS_RAW_OUTPUT) {
@@ -75,6 +86,30 @@ for (const shot of selected) {
       test.info().annotations.push({ type: "result", description: result });
     });
   }
+}
+
+/** Captures one element, cut out along its rounded corners when it has them. */
+async function captureTarget(
+  target: Locator,
+  options: Parameters<Locator["screenshot"]>[0],
+): Promise<Buffer> {
+  // The styles of the capture can move the element, so they apply first.
+  const style = await target.page().addStyleTag({ content: options?.style });
+  const card = await target.evaluate((element): Card => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    const radius = Number.parseFloat(getComputedStyle(element).borderRadius);
+    const scale = window.devicePixelRatio;
+    return {
+      x: (x - Math.floor(x)) * scale,
+      y: (y - Math.floor(y)) * scale,
+      width: width * scale,
+      height: height * scale,
+      radius: (radius || 0) * scale,
+    };
+  });
+  const png = await target.screenshot(options);
+  await style.evaluate((element) => (element as Element).remove());
+  return card.radius > 0 ? cutOutCard(png, card) : png;
 }
 
 /** Waits for fonts, images, and skeleton loaders so the frame is final. */

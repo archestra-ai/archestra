@@ -11,7 +11,8 @@ export const PERSONA = {
   name: "Jordan Ellis",
   email: "jordan.ellis@example.com",
   password:
-    process.env.DOCS_SCREENSHOTS_PERSONA_PASSWORD ?? "docs-screenshots-Persona-1",
+    process.env.DOCS_SCREENSHOTS_PERSONA_PASSWORD ??
+    "docs-screenshots-Persona-1",
   role: "admin",
 } as const;
 

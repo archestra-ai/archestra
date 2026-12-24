@@ -180,6 +180,7 @@ export async function createInteractionsIndexes(
   return ensureMaintainedIndexes({
     indexes: INTERACTIONS_INDEXES,
     lockKey: INTERACTIONS_INDEX_LOCK,
+    tableSettings: { table: "interactions", settings: APPEND_HEAVY_AUTOVACUUM },
     options,
   });
 }
@@ -199,6 +200,10 @@ export async function createMcpToolCallsIndexes(
   return ensureMaintainedIndexes({
     indexes: MCP_TOOL_CALLS_INDEXES,
     lockKey: MCP_TOOL_CALLS_INDEX_LOCK,
+    tableSettings: {
+      table: "mcp_tool_calls",
+      settings: APPEND_HEAVY_AUTOVACUUM,
+    },
     options,
   });
 }
@@ -423,6 +428,35 @@ const MCP_TOOL_CALLS_INDEXES: readonly MaintainedIndex[] = [
   },
 ];
 const MCP_TOOL_CALLS_INDEX_LOCK = "index-maintenance:mcp_tool_calls";
+
+interface MaintainedTableSettings {
+  table: string;
+  /** Storage parameters, as `ALTER TABLE ... SET` takes them. */
+  settings: Readonly<Record<string, string>>;
+}
+
+/**
+ * Autovacuum for a table that is mostly appended to, such as interactions and
+ * mcp_tool_calls. The "Last active" reads above are index-only only for heap
+ * pages the visibility map marks all-visible, and only a vacuum marks them.
+ * PostgreSQL's default starts an insert-driven vacuum after inserts of 20% of
+ * the table, which on a large table is weeks apart, so the map stays nearly
+ * empty and every read fetches each matching row from the heap: on a staging
+ * table of 1.2M rows the read for one busy user touched 140k heap pages, and
+ * on a cold cache it reached the 30 s statement timeout. Vacuuming after
+ * inserts of 1% of the table (and at least 5,000 rows) keeps the map current.
+ * Each such vacuum scans only the pages not yet all-visible.
+ */
+const APPEND_HEAVY_AUTOVACUUM = {
+  autovacuum_vacuum_insert_scale_factor: "0.01",
+  autovacuum_vacuum_insert_threshold: "5000",
+} as const;
+
+// ALTER TABLE ... SET (storage parameters) takes SHARE UPDATE EXCLUSIVE: it
+// never blocks the table's reads or writes, but it waits behind a VACUUM or an
+// index build of the same table, so its wait stays short. The next boot
+// retries.
+const TABLE_SETTINGS_LOCK_TIMEOUT = "10s";
 // The concurrent build and drop wait for every older transaction to finish,
 // and lock_timeout bounds those waits too. A short bound fails the build
 // behind any long transaction and leaves an invalid index that every write
@@ -440,9 +474,11 @@ const MAINTENANCE_STATEMENT_TIMEOUT = "30min";
 async function ensureMaintainedIndexes(params: {
   indexes: readonly MaintainedIndex[];
   lockKey: string;
+  /** Storage parameters the table should carry, set before the builds. */
+  tableSettings?: MaintainedTableSettings;
   options: IndexMaintenanceOptions;
 }): Promise<Record<string, MaintainedIndexResult>> {
-  const { indexes, lockKey, options } = params;
+  const { indexes, lockKey, tableSettings, options } = params;
   const concurrently = options.concurrently ?? true;
   const indexNames = indexes.map((index) => index.name);
   const results: Record<string, MaintainedIndexResult> = {};
@@ -467,6 +503,10 @@ async function ensureMaintainedIndexes(params: {
       return results;
     }
     try {
+      // Before the builds, which can take minutes on a large table.
+      if (tableSettings) {
+        await ensureTableSettings({ client, ...tableSettings });
+      }
       for (const index of indexes) {
         results[index.name] = await ensureMaintainedIndex({
           client,
@@ -532,6 +572,51 @@ async function openMaintenanceConnection(): Promise<pg.Client> {
     throw error;
   }
   return client;
+}
+
+/**
+ * Sets the table's storage parameters when they differ from `settings`, and
+ * logs the outcome. Never throws.
+ */
+async function ensureTableSettings(params: {
+  client: IndexMaintenanceClient;
+  table: string;
+  settings: Readonly<Record<string, string>>;
+}): Promise<void> {
+  const { client, table, settings } = params;
+  try {
+    const current = await client.query(
+      "SELECT reloptions FROM pg_class WHERE oid = to_regclass($1)",
+      [table],
+    );
+    const options = new Set<string>(
+      (current.rows[0]?.reloptions as string[] | null | undefined) ?? [],
+    );
+    const wanted = Object.entries(settings).map(
+      ([name, value]) => `${name}=${value}`,
+    );
+    if (wanted.every((option) => options.has(option))) return;
+    await client.query("BEGIN");
+    try {
+      await client.query(
+        `SET LOCAL lock_timeout = '${TABLE_SETTINGS_LOCK_TIMEOUT}'`,
+      );
+      await client.query(`ALTER TABLE "${table}" SET (${wanted.join(", ")})`);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
+    logger.info({ table, settings }, "Set table storage parameters");
+  } catch (error) {
+    logger.warn(
+      {
+        error: error instanceof Error ? error.message : String(error),
+        table,
+      },
+      "Failed to set table storage parameters; will retry on next boot",
+    );
+  }
 }
 
 /** Checks, repairs or builds one index and logs the outcome. Never throws. */

@@ -22,6 +22,18 @@ function statusError(statusCode: number): Error & { statusCode: number } {
 }
 
 describe("classifyErrorForTracking", () => {
+  test("drops a route's deliberate 501 refusal, preserving other 5xx", () => {
+    expect(
+      classifyErrorForTracking(
+        new ApiError(501, "Uploading battery packages is not supported"),
+      ),
+    ).toEqual({ report: false });
+    expect(
+      classifyErrorForTracking(new ApiError(500, "Internal server error"))
+        .report,
+    ).toBe(true);
+  });
+
   test("drops only the intentional shutdown refusal, preserving unrelated 503s", () => {
     expect(classifyErrorForTracking(new ServerDrainingError())).toEqual({
       report: false,

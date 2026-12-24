@@ -17,6 +17,7 @@ import PluginModel from "@/models/plugin";
 import SkillModel from "@/models/skill";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import SkillShareLinkModel from "@/models/skill-share-link";
+import UserModel from "@/models/user";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { secretManager } from "@/secrets-manager";
 import {
@@ -371,6 +372,40 @@ describe("POST /api/client-connections/setups/check", () => {
       allowUnauthenticatedLlmProxyRequests: true,
     });
     expect(await ended()).toBeNull();
+  });
+
+  test("Antigravity's tools come through the sign-in too", async ({
+    makeAgent,
+  }) => {
+    const gateway = await makeAgent({
+      organizationId,
+      agentType: "mcp_gateway",
+    });
+    const setup = await redeemed({
+      clientId: "antigravity",
+      mcpGatewayId: gateway.id,
+    });
+    const ended = async () =>
+      endsOf(await check(setup.token, [setup.id]))[setup.id];
+    expect(await ended()).toBeNull();
+    vi.mocked(userHasPermission).mockImplementation(
+      async (_user, _org, resource) => resource !== "mcpGateway",
+    );
+    expect(await ended()).toEqual({
+      reason: "You no longer have access to its MCP gateway.",
+      remedy: "connect",
+    });
+  });
+
+  test("a person whom the identity provider deactivated needs an admin", async () => {
+    const setup = await redeemed();
+    await UserModel.setSoftDeleted({
+      userId: user.id,
+      softDeleted: new Date(),
+    });
+    expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+      [setup.id]: { reason: "Your account was deactivated.", remedy: "admin" },
+    });
   });
 
   test("changes nothing: the skills credential and the share link of a working setup stay", async ({

@@ -234,6 +234,10 @@ export async function findConnectionSetupEnd(
       remedy: "admin",
     };
   }
+  // By the identity provider: the membership stays.
+  if (await UserModel.getSoftDeleted(setup.userId)) {
+    return { reason: "Your account was deactivated.", remedy: "admin" };
+  }
   if (
     setup.mcpGatewayId &&
     !exclude.includes("tools") &&
@@ -783,8 +787,13 @@ async function setupPluginIds(params: {
   return ConnectionSetupModel.getPluginIds({ connectionSetupId: setup.id });
 }
 
-/** The apps that get each token for the gateway through the program's sign-in. */
+/**
+ * The apps that get each token for the gateway through the program's sign-in.
+ * ChatGPT is not here: with an older Codex it signs in to the gateway itself,
+ * and the setup does not say which of the two it does.
+ */
 const SIGNS_IN_TO_GATEWAY = new Set<ConnectionSetupClientId>([
+  "antigravity",
   "claude-code",
   "claude-desktop",
   "codex",

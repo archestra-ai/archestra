@@ -1,5 +1,57 @@
 # Changelog
 
+## [1.5.9](https://github.com/archestra-ai/archestra/compare/platform-v1.5.8...platform-v1.5.9) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **guardrails:** Google Workspace battery checks with each person's login (backport release/1.5) ([#12898](https://github.com/archestra-ai/archestra/issues/12898))
+
+### Features
+
+* **guardrails:** attach custom batteries like built-in ones (backport release/1.5) ([#12899](https://github.com/archestra-ai/archestra/issues/12899)) ([3ece203](https://github.com/archestra-ai/archestra/commit/3ece2031aa1babb6f0a3165225a66faf15de727b))
+* **guardrails:** custom batteries from the policy repository (backport release/1.5) ([#12869](https://github.com/archestra-ai/archestra/issues/12869)) ([ce3e223](https://github.com/archestra-ai/archestra/commit/ce3e22327b8513113cd7fc166e2f29bc013df430))
+* **guardrails:** Google Workspace battery checks with each person's login (backport release/1.5) ([#12898](https://github.com/archestra-ai/archestra/issues/12898)) ([c9ae8a9](https://github.com/archestra-ai/archestra/commit/c9ae8a96f5c325d5d0a1e9f78c5d1aa3908ed9b4))
+* **guardrails:** Google Workspace battery covers Docs, Sheets and Slides (backport release/1.5) ([#12965](https://github.com/archestra-ai/archestra/issues/12965)) ([e9c3c12](https://github.com/archestra-ai/archestra/commit/e9c3c12a59579907d3b09ff3ffd946116c26de35))
+* **mcp:** sign in from a private network with a public client metadata docum (backport release/1.5) ([#12968](https://github.com/archestra-ai/archestra/issues/12968)) ([76c0fb4](https://github.com/archestra-ai/archestra/commit/76c0fb419748566645bc6cd7b229cbb4be72cb06))
+* **openappa:** battery scripts act with each person's own key (backport release/1.5) ([#12895](https://github.com/archestra-ai/archestra/issues/12895)) ([52a940e](https://github.com/archestra-ai/archestra/commit/52a940ec4724bdbeaaba681c0a188ade031c0516))
+* **openappa:** check Google Drive reads and writes against who can open the file (backport release/1.5) ([#12871](https://github.com/archestra-ai/archestra/issues/12871)) ([08660ec](https://github.com/archestra-ai/archestra/commit/08660ece2124cac4edb03f38526b683297278e31))
+* **slack:** attach files the agent saves to the thread, and support rich replies (backport release/ ([#12976](https://github.com/archestra-ai/archestra/issues/12976)) ([f300506](https://github.com/archestra-ai/archestra/commit/f3005064d9d24de9cf2dda1da555e188afbae242))
+
+
+### Bug Fixes
+
+* **agent-runtime:** approve a run's guardrail reviews on its run page, not fr (backport release/1.5) ([#12977](https://github.com/archestra-ai/archestra/issues/12977)) ([bc1cf8e](https://github.com/archestra-ai/archestra/commit/bc1cf8eb854665f716ab888b7b78e199b4d0ab4c))
+* **auth:** refresh the linked IdP token after a re-login without a refresh to (backport release/1.5) ([#12951](https://github.com/archestra-ai/archestra/issues/12951)) ([2565cd8](https://github.com/archestra-ai/archestra/commit/2565cd8ff23812b08ce819ee9dbb27d188758c37))
+* **auth:** sync SSO role and teams when a sign-in accepts an invitation (backport release/1.5) ([#12959](https://github.com/archestra-ai/archestra/issues/12959)) ([9898403](https://github.com/archestra-ai/archestra/commit/9898403b5e8ba2fc7eb1ce6f81972c3c749d2a92))
+* **backend:** give exhausted accounts, missing keys and unreachable GitHub th (backport release/1.5) ([#12967](https://github.com/archestra-ai/archestra/issues/12967)) ([fe33d68](https://github.com/archestra-ai/archestra/commit/fe33d68bcb17997b18351fbbce96ebc67da59fc0))
+* **backend:** say why run files, Teams activities, page documents and resumes failed (backport relea ([#12979](https://github.com/archestra-ai/archestra/issues/12979)) ([d56bd53](https://github.com/archestra-ai/archestra/commit/d56bd53011a5bc034f6260c2fd3aa6989ffe56b7))
+* **backend:** stop answering cancellations and unreachable upstreams as serve (backport release/1.5) ([#12874](https://github.com/archestra-ai/archestra/issues/12874)) ([abb515c](https://github.com/archestra-ai/archestra/commit/abb515c4f8010764df6496c4aa40d318725dd5aa))
+* **chat:** name built-in tools in full in messages to the model (backport release/1.5) ([#12933](https://github.com/archestra-ai/archestra/issues/12933)) ([04dc998](https://github.com/archestra-ai/archestra/commit/04dc9986af8c6689ccfc0515629fb4cc556a8569))
+* **chatops:** reject Slack tokens of two different apps on save (backport release/1.5) ([#12957](https://github.com/archestra-ai/archestra/issues/12957)) ([3799c7b](https://github.com/archestra-ai/archestra/commit/3799c7b9c192e8d4432153cd6ac6ed0c15257519))
+* **chat:** save files from MCP tool results to the sandbox at any size (backport release/1.5) ([#12886](https://github.com/archestra-ai/archestra/issues/12886)) ([59416e9](https://github.com/archestra-ai/archestra/commit/59416e93840315c5d190918e2712ba24bf57733f))
+* **credentials:** connect GitHub accounts whose login has an underscore (backport release/1.5) ([#12956](https://github.com/archestra-ai/archestra/issues/12956)) ([371cbfe](https://github.com/archestra-ai/archestra/commit/371cbfe43f122da7e9941ece7522d41c4ac6cd42))
+* **db:** backport migrations whose snapshot is over 1 MiB (backport release/1.5) ([#12866](https://github.com/archestra-ai/archestra/issues/12866)) ([9452299](https://github.com/archestra-ai/archestra/commit/9452299e5131487c8a0730eeb90a734916cea0d9))
+* **docker:** bound the quickstart's wait for the KinD network agent (backport release/1.5) ([#12948](https://github.com/archestra-ai/archestra/issues/12948)) ([4596c0d](https://github.com/archestra-ai/archestra/commit/4596c0dc3d57586c37c6e9611da0788a0acad2eb))
+* **docker:** stop network freezes in the quickstart's KinD cluster (backport release/1.5) ([#12876](https://github.com/archestra-ai/archestra/issues/12876)) ([2d1158d](https://github.com/archestra-ai/archestra/commit/2d1158d399e846eaa4195fb683942f23298353af))
+* **guardrails:** Google Workspace battery helps agents keep write access to shared files (backport release/1.5) ([#12912](https://github.com/archestra-ai/archestra/issues/12912)) ([0d84e85](https://github.com/archestra-ai/archestra/commit/0d84e8512cf9a82df87a5c6829d9ef8393519e47))
+* **guardrails:** Google Workspace service account checks everyone's files (backport release/1.5) ([#12934](https://github.com/archestra-ai/archestra/issues/12934)) ([333c5e4](https://github.com/archestra-ai/archestra/commit/333c5e41ea57dd3dc87e215f0ef1be4e7922c794))
+* **guardrails:** simplify Credentials section in battery dialog (backport release/1.5) ([#12928](https://github.com/archestra-ai/archestra/issues/12928)) ([9de8e56](https://github.com/archestra-ai/archestra/commit/9de8e56c8a7de142887cf806f1f5d88aad657583))
+* **knowledge:** fit search results to the chat size limit by leaving out whol (backport release/1.5) ([#12960](https://github.com/archestra-ai/archestra/issues/12960)) ([3912057](https://github.com/archestra-ai/archestra/commit/391205773a33d363f0bc0ed8060277ab4302c4e8))
+* **knowledge:** index Notion tables, links, media, database properties and de (backport release/1.5) ([#12955](https://github.com/archestra-ai/archestra/issues/12955)) ([24d91e3](https://github.com/archestra-ai/archestra/commit/24d91e33c9274734e36197b39239edc35e8dc41d))
+* **llm-costs:** price Bedrock models at the configured region's AWS rate (backport release/1.5) ([#12958](https://github.com/archestra-ai/archestra/issues/12958)) ([646d718](https://github.com/archestra-ai/archestra/commit/646d718e84ffaf55400c537a87e8d0d66d6eafb3))
+* **mcp:** discover OAuth metadata for server URLs with a query string (backport release/1.5) ([#12961](https://github.com/archestra-ai/archestra/issues/12961)) ([42f5476](https://github.com/archestra-ai/archestra/commit/42f54761525db3daffb8590fa4b9d448c7257dd4))
+* **oauth-clients:** check rights on listed agents and on the bound service ac (backport release/1.5) ([#12894](https://github.com/archestra-ai/archestra/issues/12894)) ([217ad0a](https://github.com/archestra-ai/archestra/commit/217ad0a109e435ae79f30abaadf06a52f5b75a68))
+* **release:** clear the image scan findings that block 1.5.9 (release/1.5) ([#12920](https://github.com/archestra-ai/archestra/issues/12920)) ([23ba48b](https://github.com/archestra-ai/archestra/commit/23ba48b79b08d582c57522897eaf1a9671a442ba))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump better-auth to 1.7.16 (backport release/1.5) ([#12884](https://github.com/archestra-ai/archestra/issues/12884)) ([9da21f6](https://github.com/archestra-ai/archestra/commit/9da21f62812ba8e5cfaa2af174b52deaecb2f71a))
+* **deps:** remove expired release-age exceptions (backport release/1.5) ([#12969](https://github.com/archestra-ai/archestra/issues/12969)) ([73038cc](https://github.com/archestra-ai/archestra/commit/73038ccc38dae345d7a08457f5702ed2caa9c796))
+* **deps:** upgrade axios to 1.21 and domutils to 4.1 in the release images (backport release/1.5) ([#12887](https://github.com/archestra-ai/archestra/issues/12887)) ([2fb67f1](https://github.com/archestra-ai/archestra/commit/2fb67f18a000301823803896b3cebd9d86b82c64))
+* update client versions (release/1.5) ([#12857](https://github.com/archestra-ai/archestra/issues/12857)) ([f46b62a](https://github.com/archestra-ai/archestra/commit/f46b62adf8f6b4209dbc994d6a0d92872b06ea46))
+
 ## [1.5.8](https://github.com/archestra-ai/archestra/compare/platform-v1.5.7...platform-v1.5.8) (2026-12-22)
 
 

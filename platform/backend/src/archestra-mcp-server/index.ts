@@ -713,6 +713,7 @@ function isToolRuntimeEnabled(canonicalName: string): boolean {
 // `brandBuiltInText` is a no-op for non-branded orgs. Schemas are included
 // because their field descriptions name other tools too.
 function brandTools(tools: ReturnType<typeof getAllTools>) {
+  const brandSchema = schemaBrander();
   return tools.map((tool) => {
     const shortName = getArchestraToolShortName(tool.name);
     const description =
@@ -723,15 +724,41 @@ function brandTools(tools: ReturnType<typeof getAllTools>) {
     return {
       ...tool,
       description,
-      inputSchema: brandSchemaDescriptions(tool.inputSchema),
+      inputSchema: brandSchema(tool.inputSchema),
       ...(tool.outputSchema
-        ? { outputSchema: brandSchemaDescriptions(tool.outputSchema) }
+        ? { outputSchema: brandSchema(tool.outputSchema) }
         : {}),
       ...(shortName
         ? { name: archestraMcpBranding.getToolName(shortName) }
         : {}),
     };
   });
+}
+
+let brandedSchemas:
+  | { branding: string; bySchema: WeakMap<object, object> }
+  | undefined;
+
+// One request can build the tool list many times, so each schema is copied
+// once per branding and then shared.
+function schemaBrander() {
+  const branding = JSON.stringify([
+    archestraMcpBranding.toolPrefix,
+    archestraMcpBranding.appName,
+  ]);
+  if (brandedSchemas?.branding !== branding) {
+    brandedSchemas = { branding, bySchema: new WeakMap() };
+  }
+  const { bySchema } = brandedSchemas;
+
+  return <T extends object>(schema: T): T => {
+    let branded = bySchema.get(schema) as T | undefined;
+    if (!branded) {
+      branded = brandSchemaDescriptions(schema);
+      bySchema.set(schema, branded);
+    }
+    return branded;
+  };
 }
 
 /** Copies a JSON schema with every `description` in it rebranded. */

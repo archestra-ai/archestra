@@ -6,6 +6,7 @@ import {
   TOOL_CREATE_HOOK_SHORT_NAME,
   TOOL_RUN_COMMAND_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
+  TOOL_UPLOAD_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
 import config from "@/config";
@@ -93,6 +94,27 @@ describe("getAllArchestraMcpTools", () => {
       .filter((tool) => wrongName.test(textOf(tool.name)))
       .map((tool) => tool.name);
     expect(offenders).toEqual([]);
+  });
+
+  test("copies each schema once per branding, and again when the brand changes", () => {
+    // A single tools/list can build this list once per tool, so copying every
+    // schema on each build is slow enough to notice.
+    config.enterpriseFeatures.fullWhiteLabeling = true;
+    const uploadSchemaFor = (appName: string) => {
+      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
+      const name = archestraMcpBranding.getToolName(
+        TOOL_UPLOAD_FILE_SHORT_NAME,
+      );
+      return getAllArchestraMcpTools().find((tool) => tool.name === name)
+        ?.inputSchema;
+    };
+
+    const acme = uploadSchemaFor("Acme Copilot");
+    expect(acme).toBeDefined();
+    expect(uploadSchemaFor("Acme Copilot")).toBe(acme);
+    const globex = JSON.stringify(uploadSchemaFor("Globex"));
+    expect(globex).toContain("globex__");
+    expect(globex).not.toContain("acme_copilot__");
   });
 
   test("advertises no pattern a provider refuses as a regex", () => {

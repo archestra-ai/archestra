@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.54](https://github.com/archestra-ai/archestra/compare/platform-v1.4.53...platform-v1.4.54) (2026-12-24)
+
+
+### Bug Fixes
+
+* **backend:** give exhausted accounts, missing keys and unreachable GitHub th (backport release/1.4) ([#12975](https://github.com/archestra-ai/archestra/issues/12975)) ([ff4238c](https://github.com/archestra-ai/archestra/commit/ff4238c6ca667f7a110c1e556e57c765979447f7))
+
+
+### Miscellaneous Chores
+
+* **deps:** remove expired release-age exceptions (backport release/1.4) ([#12970](https://github.com/archestra-ai/archestra/issues/12970)) ([8f62660](https://github.com/archestra-ai/archestra/commit/8f626605864be6fd7d35faeb5aa6c0a119fc9708))
+
 ## [1.4.53](https://github.com/archestra-ai/archestra/compare/platform-v1.4.52...platform-v1.4.53) (2026-12-23)
 
 

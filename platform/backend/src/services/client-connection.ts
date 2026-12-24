@@ -408,6 +408,7 @@ class ClientConnectionService {
       user: { id: user.id, email: user.email },
       organizationId,
       pageOrigin: params.origin,
+      approved: false,
     });
     const setups: Array<{
       clientId: ConnectionSetupClientId;
@@ -769,7 +770,7 @@ class ClientConnectionService {
           deviceName: pending.deviceName ?? null,
           ...viewer(),
         })
-      ).map((client) => {
+      ).map(({ revokedByAnother: _, ...client }) => {
         const exclude = pending.clients.find(
           (asked) => asked.clientId === client.clientId,
         )?.exclude;
@@ -1126,15 +1127,19 @@ async function buildSignInSetups(params: {
     user: params.user,
     organizationId: params.organizationId,
     pageOrigin: params.pageOrigin,
+    approved: true,
   });
   return built;
 }
 
 /**
  * Builds the setup of each app on the server, for the signed-in person: from
- * the app's earlier setup on that computer, else from the page's defaults. An app
- * connected as it is now is not set up again. `refused`: the apps with
- * nothing offered, or whose setup the checks refused, and why.
+ * the app's earlier setup on that computer, else from the page's defaults.
+ * Every app asked for is in one of the two lists. A `current` app is set up
+ * too: the program names one only once the refresh of its setup was refused,
+ * so the setup is revoked, or something it gives is gone (its provider key was
+ * deleted). `refused`: the apps with nothing offered, or whose setup the
+ * checks refused, and why.
  */
 async function buildSetups(params: {
   clients: BatchClientConnectionStart["clients"];
@@ -1143,6 +1148,11 @@ async function buildSetups(params: {
   user: { id: string; email: string };
   organizationId: string;
   pageOrigin: string | null;
+  /**
+   * The person approves this run (a sign-in). With no approval, a setup that
+   * someone else revoked is not made again.
+   */
+  approved: boolean;
 }): Promise<{
   built: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
   refused: Array<{ clientId: ConnectionSetupClientId; reason: string }>;
@@ -1165,13 +1175,11 @@ async function buildSetups(params: {
     const programExclude =
       params.clients.find((asked) => asked.clientId === client.clientId)
         ?.exclude ?? null;
-    // As the page: an app connected as it is now is not set up again,
-    // unless the program asks for other parts.
-    if (
-      !programExclude &&
-      client.mode === "current" &&
-      !client.revokedInArchestra
-    ) {
+    if (!params.approved && client.revokedByAnother) {
+      refused.push({
+        clientId: client.clientId,
+        reason: revokedByAdmin(client.clientId),
+      });
       continue;
     }
     const body = await defaultConnectionSetupBody({
@@ -1209,5 +1217,8 @@ async function buildSetups(params: {
 
 const NOTHING_OFFERED =
   "This app has nothing to set up. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
+
+const revokedByAdmin = (clientId: ConnectionSetupClientId) =>
+  `An admin revoked this app's setup in ${archestraMcpBranding.appName}. Ask your admin first. To set it up again, run archestra disconnect ${clientId} --forget, then connect it.`;
 
 const NOT_KEPT = "The setup could not be kept for this sign-in. Try again.";

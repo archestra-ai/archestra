@@ -73,6 +73,7 @@ import {
   SLACK_DEFAULT_CONNECTION_MODE,
 } from "./constants";
 import { slackAppFactory } from "./slack-app-factory";
+import { describeSlackAppMismatch } from "./slack-app-match";
 import {
   escapeSlackText,
   extractMarkdownImages,
@@ -2806,6 +2807,7 @@ class SlackProvider implements ChatOpsProvider {
       await Promise.race([this.socketModeClient.start(), cancelled]);
       connected = true;
       logger.info("[SlackProvider] Socket mode connected");
+      void this.logAppMismatch();
     } catch (error) {
       for (const socket of initialSockets) socket.destroy();
       agent.destroy();
@@ -2817,6 +2819,30 @@ class SlackProvider implements ChatOpsProvider {
       if (onAbort) signal.removeEventListener("abort", onAbort);
       if (onInitialClose)
         this.socketModeClient?.removeListener("close", onInitialClose);
+    }
+  }
+
+  /**
+   * Tokens of two apps saved before the save checked for it still connect, but
+   * the bot never answers. Only logged: posting with the bot token still works.
+   */
+  private async logAppMismatch(): Promise<void> {
+    if (!this.bestEffortClient) return;
+    try {
+      const mismatch = await describeSlackAppMismatch({
+        client: this.bestEffortClient,
+        botId: this.botId,
+        config: this.config,
+      });
+      if (mismatch)
+        logger.error(
+          `[SlackProvider] The bot will not answer messages. ${mismatch}`,
+        );
+    } catch (error) {
+      logger.debug(
+        { error: errorMessage(error) },
+        "[SlackProvider] Could not check which Slack app the tokens belong to",
+      );
     }
   }
 

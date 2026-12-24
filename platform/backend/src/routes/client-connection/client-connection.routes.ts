@@ -524,8 +524,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         body: z.object({
           token: RevokeTokenSchema,
           /** The setups of the program's receipts: one per app at most. */
-          setupIds: z
-            .array(z.string().uuid())
+          setups: z
+            .array(
+              z.object({
+                setupId: z.string().uuid(),
+                /** The parts the app does not use on this computer: these do not end it. */
+                exclude: z.array(z.enum(CONNECT_SETUP_PARTS)).max(4).optional(),
+              }),
+            )
             .min(1)
             .max(INSTALLER_CLIENT_IDS.length),
         }),
@@ -555,21 +561,23 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         action: "setups-check",
         maxRequests: 120,
       });
-      const { token, setupIds } = request.body;
+      const { token, setups: asked } = request.body;
       const subject = await authenticateArchestraCliConnectToken(token);
-      const asked = new Set(setupIds);
-      const held = (
-        await ConnectionSetupModel.findByGrantId(subject.grantId)
-      ).filter((setup) => asked.has(setup.id));
+      const excluded = new Map(
+        asked.map(({ setupId, exclude }) => [setupId, exclude ?? []]),
+      );
+      const held = await ConnectionSetupModel.findByGrantId(subject.grantId);
       const setups: Array<{
         setupId: string;
         ended: ConnectionSetupEnd | null;
       }> = [];
       for (const setup of held) {
+        const exclude = excluded.get(setup.id);
+        if (!exclude) continue;
         try {
           setups.push({
             setupId: setup.id,
-            ended: await findConnectionSetupEnd(setup),
+            ended: await findConnectionSetupEnd(setup, exclude),
           });
         } catch (error) {
           // Not known now: the program keeps what it showed.

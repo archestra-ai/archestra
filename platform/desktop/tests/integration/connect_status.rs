@@ -1068,7 +1068,10 @@ fn a_list_says_that_a_setup_no_longer_works_and_what_to_do() {
             "howTo": "Connect it again: `archestra connect claude-code`",
         })
     );
-    assert_eq!(world.mock.checked_setups()[0], json!([setup]));
+    assert_eq!(
+        world.mock.checked_setups()[0],
+        json!([{ "setupId": setup }])
+    );
 
     // Only an admin can bring it back.
     world.mock.check_says(
@@ -1186,6 +1189,26 @@ fn the_agent_finds_the_setups_that_no_longer_work() {
     let nowhere = "http://127.0.0.1:9";
     let found = runtime.block_on(observe(&home, nowhere, None, &mut last));
     assert!(!found.reachable && found.ended_setups.is_empty());
+}
+
+/// The person turned the LLM proxy off here: Archestra gets to know that the
+/// app does without it, as the setup there still has it.
+#[test]
+fn the_check_names_the_parts_that_the_app_does_not_use_here() {
+    let (world, setup) = connected_with_the_sign_in(true);
+    let home = world.computer.home();
+    let mut receipt = world.receipt().expect("a receipt");
+    receipt.turn_off(&[archestra_desktop::connect::plan::Part::Proxy]);
+    std::fs::write(
+        receipt::receipt_path(&home, "claude-code"),
+        serde_json::to_string_pretty(&receipt).expect("text"),
+    )
+    .expect("the receipt");
+    world.listed();
+    assert_eq!(
+        world.mock.checked_setups()[0],
+        json!([{ "setupId": setup, "exclude": ["proxy"] }])
+    );
 }
 
 /// `archestra ended-setups`, which the tray icon runs: one line of JSON, or

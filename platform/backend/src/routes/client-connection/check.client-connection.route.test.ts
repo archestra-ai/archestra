@@ -1,3 +1,7 @@
+import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  OAUTH_TOKEN_TYPE,
+} from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { userHasPermission } from "@/auth";
@@ -15,7 +19,10 @@ import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credenti
 import SkillShareLinkModel from "@/models/skill-share-link";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { secretManager } from "@/secrets-manager";
-import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import {
+  exchangeArchestraCliToken,
+  issueArchestraCliGrantForSetups,
+} from "@/services/archestra-cli-grant";
 import { deleteLlmProviderApiKey } from "@/services/llm-provider-api-key";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
@@ -260,6 +267,112 @@ describe("POST /api/client-connections/setups/check", () => {
     },
   );
 
+  test("a part that is off on the computer does not end the app", async ({
+    makeAgent,
+  }) => {
+    const gateway = await makeAgent({
+      organizationId,
+      agentType: "mcp_gateway",
+    });
+    const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+    const setup = await redeemed({
+      mcpGatewayId: gateway.id,
+      llmProxyId: proxy?.id,
+      provider: "anthropic",
+      proxyAuth: "virtual-key",
+    });
+    const gone = {
+      reason: "The key it used for the LLM proxy was deleted.",
+      remedy: "connect",
+    };
+    const ended = async (exclude?: string[]) =>
+      endsOf(await check(setup.token, [setup.id], exclude))[setup.id];
+    expect(await ended()).toEqual(gone);
+    expect(await ended(["proxy"])).toBeNull();
+    await AgentModel.delete(gateway.id);
+    expect(await ended(["tools"])).toEqual(gone);
+    expect(await ended(["tools", "proxy"])).toBeNull();
+  });
+
+  // Claude Code with the person's own subscription, and the tools of three
+  // apps, get each token through the program's sign-in.
+  test.for([
+    { lost: "llmProxy", scope: "llm:proxy", part: "LLM proxy" },
+    { lost: "mcpGateway", scope: "mcp", part: "MCP gateway" },
+  ])(
+    "ends with the sign-in's own access: $lost",
+    async ({ lost, scope, part }, { makeAgent }) => {
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+      });
+      const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+      const setup = await redeemed({
+        mcpGatewayId: gateway.id,
+        llmProxyId: proxy?.id,
+        provider: "anthropic",
+        proxyAuth: "provider-key",
+      });
+      const exchange = () =>
+        exchangeArchestraCliToken({
+          clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+          subjectToken: setup.token,
+          subjectTokenType: OAUTH_TOKEN_TYPE.AccessToken,
+          scope,
+          resource:
+            scope === "mcp"
+              ? `http://localhost:3000/v1/mcp/${gateway.id}`
+              : undefined,
+          tokenEndpointOrigin: "http://localhost:3000",
+        });
+      expect(await exchange()).toMatchObject({ ok: true });
+      expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+        [setup.id]: null,
+      });
+
+      vi.mocked(userHasPermission).mockImplementation(
+        async (_user, _org, resource) => resource !== lost,
+      );
+      expect(await exchange()).toMatchObject({ ok: false });
+      expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+        [setup.id]: expect.objectContaining({
+          reason: expect.stringContaining(part),
+        }),
+      });
+    },
+  );
+
+  test("Codex with its own OpenAI key ends when its Archestra key is deleted", async () => {
+    const { virtualKey } = await VirtualApiKeyModel.create({
+      organizationId,
+      name: "Codex",
+      keyType: "passthrough",
+      scope: "personal",
+      authorId: user.id,
+    });
+    const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+    const setup = await redeemed({
+      clientId: "codex",
+      llmProxyId: proxy?.id,
+      provider: "openai",
+      proxyAuth: "provider-key",
+      virtualApiKeyId: virtualKey.id,
+    });
+    const ended = async () =>
+      endsOf(await check(setup.token, [setup.id]))[setup.id];
+    expect(await ended()).toBeNull();
+    await VirtualApiKeyModel.delete(virtualKey.id);
+    expect(await ended()).toEqual({
+      reason: "The key it used for the LLM proxy was deleted.",
+      remedy: "connect",
+    });
+    // The proxy lets the provider key in on its own.
+    await OrganizationModel.patch(organizationId, {
+      allowUnauthenticatedLlmProxyRequests: true,
+    });
+    expect(await ended()).toBeNull();
+  });
+
   test("changes nothing: the skills credential and the share link of a working setup stay", async ({
     makeSkill,
   }) => {
@@ -390,7 +503,7 @@ describe("POST /api/client-connections/setups/check", () => {
         open.inject({
           method: "POST",
           url: "/api/client-connections/setups/check",
-          payload: { token, setupIds: [setup.id] },
+          payload: { token, setups: [{ setupId: setup.id }] },
         });
       expect((await ask(setup.token)).statusCode).toBe(200);
       const refused = await ask("cli_at_not-a-real-token-at-all");
@@ -413,11 +526,14 @@ describe("POST /api/client-connections/setups/check", () => {
     ).toBe(429);
   });
 
-  function check(token: string, setupIds: string[]) {
+  function check(token: string, setupIds: string[], exclude?: string[]) {
     return app.inject({
       method: "POST",
       url: "/api/client-connections/setups/check",
-      payload: { token, setupIds },
+      payload: {
+        token,
+        setups: setupIds.map((setupId) => ({ setupId, exclude })),
+      },
     });
   }
   function refresh(setup: { id: string; token: string }) {

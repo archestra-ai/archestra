@@ -867,15 +867,16 @@ async fn check_setups(State(inner): State<Shared>, Json(body): Json<Value>) -> R
     if body["token"] != json!("cli_at_connect") {
         return error(StatusCode::UNAUTHORIZED, "Unauthorized");
     }
-    inner.checked_setups.push(body["setupIds"].clone());
+    inner.checked_setups.push(body["setups"].clone());
     if let Some(status) = inner.setup_check_status {
         return error(status, "Try again later");
     }
-    let setups: Vec<Value> = body["setupIds"]
+    let setups: Vec<Value> = body["setups"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|id| {
+        .filter_map(|setup| {
+            let id = &setup["setupId"];
             let ended = inner.setup_checks.get(id.as_str()?)?;
             Some(json!({ "setupId": id, "ended": ended }))
         })

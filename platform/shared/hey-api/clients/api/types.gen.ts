@@ -60007,7 +60007,10 @@ export type PrepareClientConnectionSetupsResponse = PrepareClientConnectionSetup
 export type CheckClientConnectionSetupsData = {
     body: {
         token: string;
-        setupIds: Array<string>;
+        setups: Array<{
+            setupId: string;
+            exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+        }>;
     };
     path?: never;
     query?: never;

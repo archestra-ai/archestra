@@ -184,7 +184,9 @@ second body shape, and redeems a plan instead of a script.
    never opens a setup of a grant (404). Its `result` and `revoke` calls keep
    working too.
    The manifest says `setupRefresh: true` where this route exists.
-   `POST /api/client-connections/setups/check` `{ token, setupIds }` answers
+   `POST /api/client-connections/setups/check`
+   `{ token, setups: [{ setupId, exclude }] }` (`exclude`: the parts that are
+   off on the computer, which do not count) answers
    `{ setups: [{ setupId, ended }] }`: whether the app of each setup gets
    refused now, with a `reason` for the person and the `remedy` (`connect` the
    app again, or ask an `admin`). It changes nothing, so the program asks it

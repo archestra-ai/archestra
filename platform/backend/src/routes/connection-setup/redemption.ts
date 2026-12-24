@@ -13,6 +13,7 @@ import {
   takesPlugins,
 } from "@archestra/shared/connect-defaults";
 import {
+  type ConnectSetupPart,
   INSTALLER_CLIENT_LABELS,
   INSTALLER_CLIENT_KEY_PROVIDERS,
   isOpenCodeFamilyClient,
@@ -213,11 +214,14 @@ export interface ConnectionSetupEnd {
  * A refused {@link refreshConnectionSetup} is not enough for an end. The
  * refresh decides whether a new plan may be issued, so it also refuses for a
  * deleted skill or plugin and for a switch of the Connect page, and all of
- * these leave a connected app as it is. So does the `llmProxy` permission: the
- * organization's proxy serves every member.
+ * these leave a connected app as it is. What ends it are the rules of the
+ * gateway, of the proxy and, for an app that gets its tokens through the
+ * sign-in of the program, of that exchange (`exchangeArchestraCliToken`).
  */
 export async function findConnectionSetupEnd(
   setup: ConnectionSetup,
+  /** The parts that the app does not use on its computer. */
+  exclude: ConnectSetupPart[] = [],
 ): Promise<ConnectionSetupEnd | null> {
   if (setup.revokedAt) {
     return setup.revokedByUserId === setup.userId
@@ -230,19 +234,43 @@ export async function findConnectionSetupEnd(
       remedy: "admin",
     };
   }
-  if (setup.mcpGatewayId && !(await mayUseGateway(setup, setup.mcpGatewayId))) {
+  if (
+    setup.mcpGatewayId &&
+    !exclude.includes("tools") &&
+    !(await mayUseGateway(setup, setup.mcpGatewayId))
+  ) {
     return {
       reason: "You no longer have access to its MCP gateway.",
       remedy: "connect",
     };
   }
-  if (setup.llmProxyId && setup.provider && !(await readProxyKeys(setup))) {
-    return {
-      reason: "The key it used for the LLM proxy was deleted.",
-      remedy: "connect",
-    };
+  if (!setup.llmProxyId || !setup.provider || exclude.includes("proxy")) {
+    return null;
   }
-  return null;
+  if (signsInToProxy(setup)) {
+    return (await findAccessibleLlmProxy(setup))
+      ? null
+      : {
+          reason: "You no longer have access to the LLM proxy.",
+          remedy: "admin",
+        };
+  }
+  const keys = await readProxyKeys(setup);
+  // With no key of Archestra the proxy refuses the person's own provider key,
+  // unless the organization lets such requests in.
+  const refused =
+    !keys ||
+    (!keys.virtualKeyValue &&
+      !keys.passthroughVirtualKey &&
+      !(await OrganizationModel.allowsUnauthenticatedLlmProxyRequests(
+        setup.organizationId,
+      )));
+  return refused
+    ? {
+        reason: "The key it used for the LLM proxy was deleted.",
+        remedy: "connect",
+      }
+    : null;
 }
 
 // ===================================================================
@@ -755,12 +783,41 @@ async function setupPluginIds(params: {
   return ConnectionSetupModel.getPluginIds({ connectionSetupId: setup.id });
 }
 
+/** The apps that get each token for the gateway through the program's sign-in. */
+const SIGNS_IN_TO_GATEWAY = new Set<ConnectionSetupClientId>([
+  "claude-code",
+  "claude-desktop",
+  "codex",
+]);
+
+/**
+ * Whether the app gets each token for the LLM proxy through the program's
+ * sign-in, and so carries no key: Claude with the person's own subscription.
+ */
+function signsInToProxy(setup: ConnectionSetup): boolean {
+  return (
+    setup.proxyAuth === "provider-key" &&
+    setup.provider !== "bedrock" &&
+    (setup.clientId === "claude-code" || setup.clientId === "claude-desktop")
+  );
+}
+
 /** Whether the MCP gateway lets the setup's person in, by its own rule. */
 async function mayUseGateway(
   setup: ConnectionSetup,
   gatewayId: string,
 ): Promise<boolean> {
   const { userId, organizationId } = setup;
+  if (
+    SIGNS_IN_TO_GATEWAY.has(setup.clientId) &&
+    !(await findAccessibleGateway({
+      agentId: gatewayId,
+      organizationId,
+      userId,
+    }))
+  ) {
+    return false;
+  }
   return AgentTeamModel.userHasAgentAccess({
     userId,
     agentId: gatewayId,

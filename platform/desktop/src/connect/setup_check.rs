@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::apps::APPS;
-use super::receipt;
+use super::plan::Part;
+use super::receipt::{self, Receipt};
 use super::remote::{Remote, RemoteError, origin_of};
 use crate::grant;
 
@@ -73,10 +74,43 @@ impl EndedSetup {
 /// What to do about a setup that only an admin can bring back.
 pub const ASK_AN_ADMIN: &str = "Ask an admin of your Archestra to give you access";
 
+/// A setup to ask about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedSetup {
+    pub setup_id: String,
+    /// The parts that the app does not use on this computer, as when the
+    /// person turned its LLM proxy off. The setup in Archestra still has
+    /// them, and they do not end it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<Part>,
+}
+
+impl AskedSetup {
+    fn of(setup_id: &str, receipt: &Receipt) -> Self {
+        // A receipt of an earlier program names no part: all may be in use.
+        let known = !receipt.parts.is_empty() || !receipt.off.is_empty();
+        let unused = |part: &Part| {
+            known
+                && !receipt
+                    .parts
+                    .iter()
+                    .any(|status| status.part == part.name())
+        };
+        Self {
+            setup_id: setup_id.to_owned(),
+            exclude: [Part::Tools, Part::Proxy]
+                .into_iter()
+                .filter(unused)
+                .collect(),
+        }
+    }
+}
+
 /// The setups of this computer that the Archestra at `base_url` can answer
 /// for: those of the sign-in to it. Empty: this computer is not signed in
 /// there, or no app is connected with that sign-in. It reads no secret.
-pub fn setups_to_ask(home: &Path, base_url: &str) -> Vec<String> {
+pub fn setups_to_ask(home: &Path, base_url: &str) -> Vec<AskedSetup> {
     let origin = origin_of(base_url);
     if grant::signed_in(home, &origin).is_none() {
         return Vec::new();
@@ -84,13 +118,15 @@ pub fn setups_to_ask(home: &Path, base_url: &str) -> Vec<String> {
     APPS.iter()
         .filter_map(|app| receipt::load(home, app.id).ok().flatten())
         .filter(|receipt| origin_of(&receipt.base_url) == origin)
-        .filter_map(|receipt| grant::marked_setup(&receipt.revoke_token).map(str::to_owned))
+        .filter_map(|receipt| {
+            grant::marked_setup(&receipt.revoke_token).map(|id| AskedSetup::of(id, &receipt))
+        })
         .collect()
 }
 
 /// Asks the Archestra at `base_url` which of `setups` no longer work.
 /// `None`: not known now, for any reason. It never signs in.
-pub async fn ask(home: &Path, base_url: &str, setups: &[String]) -> Option<Vec<EndedSetup>> {
+pub async fn ask(home: &Path, base_url: &str, setups: &[AskedSetup]) -> Option<Vec<EndedSetup>> {
     if setups.is_empty() {
         return Some(Vec::new());
     }
@@ -106,13 +142,13 @@ pub async fn ask(home: &Path, base_url: &str, setups: &[String]) -> Option<Vec<E
 async fn ask_archestra(
     home: &Path,
     base_url: &str,
-    setups: &[String],
+    setups: &[AskedSetup],
 ) -> Result<Vec<EndedSetup>, RemoteError> {
     let remote = Remote::with_timeouts(&origin_of(base_url), CONNECT_TIMEOUT, REQUEST_TIMEOUT)?
         .with_home(home);
     let token = remote.connect_token().await?;
     let answer = remote
-        .post_signed_in(ROUTE, json!({ "token": token, "setupIds": setups }))
+        .post_signed_in(ROUTE, json!({ "token": token, "setups": setups }))
         .await?;
     let answer: Answer =
         serde_json::from_value(answer).map_err(|error| RemoteError::Unreadable {
@@ -144,10 +180,10 @@ struct End {
 
 impl Answer {
     /// The ended ones of the setups that were asked about.
-    fn ended(self, asked: &[String]) -> Vec<EndedSetup> {
+    fn ended(self, asked: &[AskedSetup]) -> Vec<EndedSetup> {
         self.setups
             .into_iter()
-            .filter(|checked| asked.contains(&checked.setup_id))
+            .filter(|checked| asked.iter().any(|one| one.setup_id == checked.setup_id))
             .filter_map(|checked| {
                 let end = checked.ended?;
                 Some(EndedSetup {
@@ -197,14 +233,14 @@ pub struct LastAnswer {
 #[derive(Debug)]
 struct Asked {
     origin: String,
-    setups: Vec<String>,
+    setups: Vec<AskedSetup>,
     at: Instant,
 }
 
 impl LastAnswer {
     /// The answer has to be asked for: nothing asked about these setups, or
     /// not for a while.
-    pub fn is_due(&self, base_url: &str, setups: &[String]) -> bool {
+    pub fn is_due(&self, base_url: &str, setups: &[AskedSetup]) -> bool {
         !setups.is_empty()
             && !self.asked.as_ref().is_some_and(|last| {
                 last.origin == origin_of(base_url)
@@ -219,7 +255,12 @@ impl LastAnswer {
     }
 
     /// Keeps the answer of [`ask`] about `setups`.
-    pub fn keep(&mut self, base_url: &str, setups: Vec<String>, answer: Option<Vec<EndedSetup>>) {
+    pub fn keep(
+        &mut self,
+        base_url: &str,
+        setups: Vec<AskedSetup>,
+        answer: Option<Vec<EndedSetup>>,
+    ) {
         let origin = origin_of(base_url);
         if let Some(ended) = answer {
             self.answer = Some((origin.clone(), ended));
@@ -232,12 +273,12 @@ impl LastAnswer {
     }
 
     /// The ended ones of `setups`, as the last answer has them.
-    pub fn ended(&self, base_url: &str, setups: &[String]) -> Vec<EndedSetup> {
+    pub fn ended(&self, base_url: &str, setups: &[AskedSetup]) -> Vec<EndedSetup> {
         self.answer
             .iter()
             .filter(|(origin, _)| *origin == origin_of(base_url))
             .flat_map(|(_, ended)| ended)
-            .filter(|ended| setups.contains(&ended.setup_id))
+            .filter(|ended| setups.iter().any(|one| one.setup_id == ended.setup_id))
             .cloned()
             .collect()
     }
@@ -249,8 +290,13 @@ mod tests {
 
     const URL: &str = "https://acme.example.com";
 
-    fn ids(ids: &[&str]) -> Vec<String> {
-        ids.iter().map(|id| (*id).to_owned()).collect()
+    fn ids(ids: &[&str]) -> Vec<AskedSetup> {
+        ids.iter()
+            .map(|id| AskedSetup {
+                setup_id: (*id).to_owned(),
+                exclude: Vec::new(),
+            })
+            .collect()
     }
 
     fn ended(setup_id: &str) -> EndedSetup {

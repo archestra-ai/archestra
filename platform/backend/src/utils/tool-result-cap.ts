@@ -28,16 +28,18 @@ export interface CappedToolResult {
 /**
  * Bounds a tool result's model-facing text to {@link MAX_TOOL_RESULT_CONTEXT_BYTES}.
  * The notice leads so it survives any later prefix slice; `suffix` (hook
- * feedback) trails and is always kept.
+ * feedback) trails and is always kept. `inspectTool` is the name the model has
+ * for the sandbox command tool.
  */
 export function capToolResultText(params: {
   text: string;
   path: string | null;
   suffix: string;
+  inspectTool: string;
 }): string {
-  const { text, path, suffix } = params;
+  const { text, path, suffix, inspectTool } = params;
   const notice = path
-    ? `[Tool result too large: ${text.length} chars. The full result is saved in the sandbox at ${path} — inspect it with run_command (e.g. grep -n, sed -n 'START,ENDp', jq). Beginning of the result:]\n\n`
+    ? `[Tool result too large: ${text.length} chars. The full result is saved in the sandbox at ${path} — inspect it with ${inspectTool} (e.g. grep -n, sed -n 'START,ENDp', jq). Beginning of the result:]\n\n`
     : `[Tool result too large: ${text.length} chars. Only the beginning is shown:]\n\n`;
   const keptSuffix = sliceUtf8(
     suffix,

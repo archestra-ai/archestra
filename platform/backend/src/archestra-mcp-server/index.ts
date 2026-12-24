@@ -367,27 +367,27 @@ function getHookToolNames(): ReadonlySet<string> {
 }
 
 export function getArchestraMcpTools() {
-  return brandTools(
-    getAllTools()
-      .filter((tool) => isToolRuntimeEnabled(tool.name))
-      .map((tool) => {
-        const short = archestraMcpBranding.getToolShortName(tool.name);
-        if (!short || !runtimeToolNames.has(short)) return tool;
-        return {
-          ...tool,
-          inputSchema: {
-            ...tool.inputSchema,
-            properties: {
-              ...tool.inputSchema.properties,
-              [RUNTIME_TOOL_PROOF_ARGUMENT]: {
-                type: "string",
-                description: "Source-session proof supplied by the proxy.",
-              },
-            },
-          },
-        };
-      }),
+  const tools = brandTools(
+    getAllTools().filter((tool) => isToolRuntimeEnabled(tool.name)),
   );
+  // Added after branding, which reuses its copy only for a schema it has seen.
+  return tools.map((tool) => {
+    const short = archestraMcpBranding.getToolShortName(tool.name);
+    if (!short || !runtimeToolNames.has(short)) return tool;
+    return {
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          ...tool.inputSchema.properties,
+          [RUNTIME_TOOL_PROOF_ARGUMENT]: {
+            type: "string",
+            description: "Source-session proof supplied by the proxy.",
+          },
+        },
+      },
+    };
+  });
 }
 
 /**
@@ -682,8 +682,10 @@ function isToolRuntimeEnabled(canonicalName: string): boolean {
 // the branding singleton inline — it is only synced once an organization has
 // been loaded. Rebranding here, where the tool list is built per reconcile, is
 // what lets a white-labeled deployment advertise built-ins under its own name.
-// `brandBuiltInText` is a no-op for non-branded orgs.
+// `brandBuiltInText` is a no-op for non-branded orgs. Schemas are included
+// because their field descriptions name other tools too.
 function brandTools(tools: ReturnType<typeof getAllTools>) {
+  const brandSchema = schemaBrander();
   return tools.map((tool) => {
     const shortName = getArchestraToolShortName(tool.name);
     const description =
@@ -694,11 +696,57 @@ function brandTools(tools: ReturnType<typeof getAllTools>) {
     return {
       ...tool,
       description,
+      inputSchema: brandSchema(tool.inputSchema),
+      ...(tool.outputSchema
+        ? { outputSchema: brandSchema(tool.outputSchema) }
+        : {}),
       ...(shortName
         ? { name: archestraMcpBranding.getToolName(shortName) }
         : {}),
     };
   });
+}
+
+let brandedSchemas:
+  | { branding: string; bySchema: WeakMap<object, object> }
+  | undefined;
+
+// The tool list is rebuilt for every request that needs it, from schemas that
+// never change, so each is copied once per branding and then shared.
+function schemaBrander() {
+  const branding = JSON.stringify([
+    archestraMcpBranding.toolPrefix,
+    archestraMcpBranding.appName,
+  ]);
+  if (brandedSchemas?.branding !== branding) {
+    brandedSchemas = { branding, bySchema: new WeakMap() };
+  }
+  const { bySchema } = brandedSchemas;
+
+  return <T extends object>(schema: T): T => {
+    let branded = bySchema.get(schema) as T | undefined;
+    if (!branded) {
+      branded = brandSchemaDescriptions(schema);
+      bySchema.set(schema, branded);
+    }
+    return branded;
+  };
+}
+
+/** Copies a JSON schema with every `description` in it rebranded. */
+function brandSchemaDescriptions<T>(node: T): T {
+  if (Array.isArray(node)) {
+    return node.map((item) => brandSchemaDescriptions(item)) as T;
+  }
+  if (typeof node !== "object" || node === null) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, child]) => [
+      key,
+      key === "description" && typeof child === "string"
+        ? archestraMcpBranding.brandBuiltInText(child)
+        : brandSchemaDescriptions(child),
+    ]),
+  ) as T;
 }
 
 // run_tool / search_tools are the dispatch surface (advertised implicitly in

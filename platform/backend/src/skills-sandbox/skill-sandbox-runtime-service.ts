@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ReplayEntry } from "@archestra/sandbox-rs";
+import { TOOL_DOWNLOAD_FILE_SHORT_NAME } from "@archestra/shared";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -197,7 +199,7 @@ class SkillSandboxRuntimeService {
           "[SkillSandbox] failed to persist command result",
         );
         throw new SkillSandboxError(
-          "The command ran but its output could not be saved due to an internal storage error. Try running it again; redirect large or binary output to a file and fetch it with download_file.",
+          `The command ran but its output could not be saved due to an internal storage error. Try running it again; redirect large or binary output to a file and fetch it with ${archestraMcpBranding.getToolName(TOOL_DOWNLOAD_FILE_SHORT_NAME)}.`,
         );
       }
 

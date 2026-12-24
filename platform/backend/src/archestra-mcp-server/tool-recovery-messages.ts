@@ -67,9 +67,12 @@ export function toolNotEnabledForConversationMessage(toolName: string): string {
   const searchToolsName = archestraMcpBranding.getToolName(
     TOOL_SEARCH_TOOLS_SHORT_NAME,
   );
+  const runToolName = archestraMcpBranding.getToolName(
+    TOOL_RUN_TOOL_SHORT_NAME,
+  );
   return (
     `Tool "${toolName}" is not enabled for this conversation. Call ` +
-    `${searchToolsName} to see the tools available here, then call run_tool ` +
+    `${searchToolsName} to see the tools available here, then call ${runToolName} ` +
     "with one of those. Do not guess tool names."
   );
 }

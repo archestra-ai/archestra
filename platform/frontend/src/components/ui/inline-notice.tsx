@@ -157,6 +157,7 @@ export function InlineNotice({
   plain,
   floating,
   action,
+  actionBeside = false,
   children,
   ...props
 }: ComponentProps<"div"> &
@@ -166,6 +167,12 @@ export function InlineNotice({
      * centred against the text, or under the text when the strip is narrow.
      */
     action?: ReactNode;
+    /**
+     * Keep the actions beside the text even on a narrow strip, where the
+     * text truncates instead. For a notice whose actions are the point of
+     * it, such as a question to answer.
+     */
+    actionBeside?: boolean;
   }) {
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -201,7 +208,11 @@ export function InlineNotice({
             // With actions beside it, wide enough to keep a title readable
             // before the actions give way and wrap under it.
             "flex min-w-0",
-            hasAction ? "flex-[1_1_16rem]" : "flex-1",
+            !hasAction
+              ? "flex-1"
+              : actionBeside
+                ? "flex-[1_1_0%]"
+                : "flex-[1_1_16rem]",
             isPlain ? "gap-x-1.5" : "gap-x-2",
             isPlain ? "items-start" : "items-center",
           )}
@@ -244,7 +255,7 @@ export function InlineNotice({
             className={cn(
               // An action component that renders nothing leaves no gap.
               "flex min-w-0 flex-[0_1_auto] flex-wrap items-center gap-2 empty:hidden",
-              indent,
+              !actionBeside && indent,
             )}
           >
             {action}

@@ -35,6 +35,7 @@ import {
   type StreamAccumulatorState,
   type Xai,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import {
   getUsageTokens as getOpenAIUsageTokens,
   OpenAIRequestAdapter,
@@ -273,9 +274,7 @@ export const xaiAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
-    if (!apiKey) {
-      throw new Error("API key required for xAI");
-    }
+    assertProviderApiKey(apiKey, "xai");
 
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch("xai", options.agent, options.source)

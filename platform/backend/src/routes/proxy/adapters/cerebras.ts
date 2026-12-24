@@ -9,6 +9,7 @@ import OpenAIProvider from "openai";
 import config from "@/config";
 import { metrics } from "@/observability";
 import type { CreateClientOptions } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { createOpenAiCompatibleAdapterFactory } from "./openai-compatible-adapter";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
 
@@ -20,6 +21,8 @@ export const cerebrasAdapterFactory = createOpenAiCompatibleAdapterFactory({
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
+    assertProviderApiKey(apiKey, "cerebras");
+
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch(
           "cerebras",

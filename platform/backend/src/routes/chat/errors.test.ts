@@ -378,17 +378,49 @@ describe("mapProviderError - OpenAI", () => {
     });
   });
 
-  describe("403 - insufficient_quota / permission_denied", () => {
+  describe("403 - permission_denied", () => {
     it("should map to PermissionDenied", () => {
       const error = createOpenAIError(
         403,
-        OpenAIErrorTypes.PERMISSION_DENIED,
-        "You have insufficient quota for this operation",
+        "permission_denied_error",
+        "Your project does not have access to this model",
       );
       const result = mapProviderError(error, "openai");
 
       expect(result.code).toBe(ChatErrorCode.PermissionDenied);
       expect(result.isRetryable).toBe(false);
+    });
+  });
+
+  describe("429 - insufficient_quota", () => {
+    it("says the balance is too low, not that a permission is missing", () => {
+      const error = createOpenAIError(
+        429,
+        OpenAIErrorTypes.INSUFFICIENT_QUOTA,
+        "You exceeded your current quota, please check your plan and billing details.",
+        "insufficient_quota",
+      );
+      const result = mapProviderError(error, "openai");
+
+      expect(result.code).toBe(ChatErrorCode.ProviderInsufficientBalance);
+      expect(result.isRetryable).toBe(false);
+    });
+
+    it("does the same in the middle of a stream, where no status is left", () => {
+      const result = mapProviderError(
+        {
+          type: "error",
+          sequence_number: 4,
+          error: {
+            type: "insufficient_quota",
+            code: "credit_balance_exhausted",
+            message: "You have no credits remaining.",
+          },
+        },
+        "openai",
+      );
+
+      expect(result.code).toBe(ChatErrorCode.ProviderInsufficientBalance);
     });
   });
 

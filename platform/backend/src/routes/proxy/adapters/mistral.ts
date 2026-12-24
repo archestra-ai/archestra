@@ -29,6 +29,7 @@ import type {
   Mistral,
   StreamAccumulatorState,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   OpenAIRequestAdapter,
@@ -245,6 +246,8 @@ export const mistralAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
+    assertProviderApiKey(apiKey, "mistral");
+
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch("mistral", options.agent, options.source)
       : undefined;

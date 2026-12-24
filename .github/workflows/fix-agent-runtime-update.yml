@@ -4,8 +4,6 @@ name: Fix Agent Runtime Update
 # pull request (update-client-versions.yml, job agent-runtime), hands the
 # failed run to the CI Fixer agent. It commits the fix onto that pull
 # request's branch and comments on it; a person still reviews and merges.
-# A passing validation queues the pull request instead
-# (enqueue-agent-runtime-update.yml).
 #
 # workflow_run, because the agent start signs in as start-alert-fix-agent.yml
 # on main: a pull_request job runs on the pull request's ref and would be

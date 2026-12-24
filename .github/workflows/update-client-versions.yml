@@ -496,9 +496,7 @@ jobs:
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       # Also recovers a branch pushed by an earlier run whose PR creation failed.
-      # No auto-merge here: the agent image validation builds are not required
-      # checks, so enqueue-agent-runtime-update.yml queues the pull request once
-      # they pass.
+      # No auto-merge: the agent image validation builds are not required checks.
       - name: Open or update pull request
         id: pr
         env:
@@ -520,7 +518,7 @@ jobs:
           pr_title="chore: update agent runtime CLIs"
           pr_body="Raise the agent CLIs in the agent catalog images (Claude Code, Codex, OpenCode, Hermes, OpenClaw, Grok CLI, Kimi Code, and GitHub Copilot CLI) to their newest stable release that has been public for at least 7 days, matching the repository's \`minimumReleaseAge\`. Upstream channel pointers cap each pick: npm \`stable\` for Claude Code, npm \`latest\` for Codex, OpenCode, OpenClaw, Kimi Code, and GitHub Copilot CLI, GitHub releases for Hermes, and xAI's stable channel for Grok CLI.
 
-          This pull request joins the merge queue by itself once every **Validate agent-\*** check passes. The \`build-agent-images\` label runs them on this pull request. Those builds run each image's startup and MCP tests on amd64 and arm64, but they are not required checks. Hermes and OpenClaw carry source patches that a new release can invalidate: when a validation fails, the CI Fixer agent commits a fix here, and a person reviews and merges it."
+          Merge once every **Validate agent-\*** check passes. The \`build-agent-images\` label runs them on this pull request. Those builds run each image's startup and MCP tests on amd64 and arm64, but they are not required checks. Hermes and OpenClaw carry source patches that a new release can invalidate."
           owner="${GH_REPO%%/*}"
           existing_pr="$(gh api "repos/$GH_REPO/pulls?state=open&head=$owner:$BRANCH&base=main&per_page=1" --jq '.[0].number // empty')"
           if [[ -z "$existing_pr" ]]; then
@@ -755,7 +753,7 @@ jobs:
             report "Client identity version" "$IDENTITY_RESULT" "$IDENTITY_PUSHED" \
               "$IDENTITY_SUMMARY" "$IDENTITY_PULL_REQUEST_LINKS" ""
             report "Agent runtime CLI" "$RUNTIME_RESULT" "$RUNTIME_PUSHED" \
-              "$RUNTIME_SUMMARY" "$(pr_link "$RUNTIME_PULL_REQUEST_URL")" " — it joins the merge queue once the Validate agent-* checks pass."
+              "$RUNTIME_SUMMARY" "$(pr_link "$RUNTIME_PULL_REQUEST_URL")" " — merge once the Validate agent-* checks pass."
             report "Playwright MCP image" "$PLAYWRIGHT_RESULT" "$PLAYWRIGHT_PUSHED" \
               "$PLAYWRIGHT_SUMMARY" "$(pr_link "$PLAYWRIGHT_PULL_REQUEST_URL")" " — review upstream runtime vulnerabilities and browser compatibility before merging."
           )"

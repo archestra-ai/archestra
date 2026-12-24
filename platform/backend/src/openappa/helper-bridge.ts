@@ -378,9 +378,10 @@ class OpenAppaHelperBridge {
 
   /**
    * Who a helper acts for and their own key, when its binding asks for either.
-   * A person the host does not know, or who has not connected the battery's
-   * server, is told so by the runtime and the helper does not run, unless the
-   * binding names a shared key that serves such people and it has a value.
+   * A person the host does not know is told so by the runtime and the helper
+   * does not run. The same goes for a person whose own key is missing, expired
+   * or unreadable, unless the binding names a shared key that serves such
+   * people and it has a value.
    */
   private async resolvePerson(input: {
     params: HelperRequest;
@@ -441,16 +442,21 @@ class OpenAppaHelperBridge {
         "credential_unresolvable",
         `credential ${fallback} ${CREDENTIAL_FAILURES.unresolvable}`,
       );
-    if (server.kind === "any") {
+    /** The shared key alone, or what stops the helper where it cannot serve. */
+    const sharedKeyOr = async (
+      otherwise: () => { outcome: HelperConsultOutcome },
+    ) => {
       const key = await shared?.();
       if (key && !("failure" in key)) return { principal, secretEnv: [] };
-      return key?.failure === "unresolvable"
-        ? unresolvable()
-        : failed(
-            "credential",
-            `the battery is attached to several MCP servers, and only a shared key${fallback ? ` (${fallback})` : ""} can answer a question that names no tool`,
-          );
-    }
+      return key?.failure === "unresolvable" ? unresolvable() : otherwise();
+    };
+    if (server.kind === "any")
+      return sharedKeyOr(() =>
+        failed(
+          "credential",
+          `the battery is attached to several MCP servers, and only a shared key${fallback ? ` (${fallback})` : ""} can answer a question that names no tool`,
+        ),
+      );
     let own: PersonalCredential;
     try {
       own = await personalCredential({
@@ -464,29 +470,27 @@ class OpenAppaHelperBridge {
         { err: error, installId: install.id, variable },
         "OpenAPPA battery could not read a member's own credential",
       );
-      return failed(
-        "credential_unresolvable",
-        `the person's own ${variable} could not be read`,
+      return sharedKeyOr(() =>
+        failed(
+          "credential_unresolvable",
+          `the person's own ${variable} could not be read`,
+        ),
       );
     }
     switch (own.kind) {
       case "key":
         return { principal, secretEnv: [{ name: variable, value: own.key }] };
-      case "not_connected": {
-        const key = await shared?.();
-        if (key && !("failure" in key)) return { principal, secretEnv: [] };
-        return key?.failure === "unresolvable"
-          ? unresolvable()
-          : refuse({ credential_missing: variable });
-      }
+      case "not_connected":
       case "expired":
-        return refuse({ credential_missing: variable });
-      case "unusable":
+        return sharedKeyOr(() => refuse({ credential_missing: variable }));
+      case "unusable": {
+        const { reason } = own;
         logger.warn(
-          { installId: install.id, variable, reason: own.reason },
+          { installId: install.id, variable, reason },
           "OpenAPPA battery cannot use a member's own connection",
         );
-        return failed("credential", own.reason);
+        return sharedKeyOr(() => failed("credential", reason));
+      }
     }
   }
 

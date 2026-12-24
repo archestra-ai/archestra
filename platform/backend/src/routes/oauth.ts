@@ -85,7 +85,7 @@ async function discoverOAuthResourceMetadata(
   serverUrl: string,
   overrides?: OAuthDiscoveryOverrides,
 ) {
-  // MCP SDK uses "path-aware discovery": /.well-known/{type}{pathname}
+  // MCP SDK uses "path-aware discovery": /.well-known/{type}{pathname}{search}
   // For https://huggingface.co/mcp -> https://huggingface.co/.well-known/oauth-protected-resource/mcp
   // Like the SDK, fall back to the root well-known document for servers that
   // publish their metadata only at /.well-known/oauth-protected-resource.
@@ -94,9 +94,26 @@ async function discoverOAuthResourceMetadata(
     ? url.pathname.slice(0, -1)
     : url.pathname;
   const rootWellKnownUrl = `${url.origin}/.well-known/oauth-protected-resource`;
+  const pathWellKnownUrl = `${rootWellKnownUrl}${pathname}`;
   const wellKnownUrls = overrides?.resourceMetadataUrl
     ? [overrides.resourceMetadataUrl]
-    : [...new Set([`${rootWellKnownUrl}${pathname}`, rootWellKnownUrl])];
+    : [
+        ...new Set([
+          // RFC 9728 section 3.1 keeps the query of the resource identifier.
+          `${pathWellKnownUrl}${url.search}`,
+          pathWellKnownUrl,
+          rootWellKnownUrl,
+        ]),
+      ];
+  // Servers commonly name themselves without the query or trailing slash of the
+  // configured URL. Origin and path must still be the configured ones.
+  const serverResources = [
+    serverUrl,
+    ...[url.pathname, pathname].flatMap((path) => [
+      `${url.origin}${path}${url.search}`,
+      `${url.origin}${path}`,
+    ]),
+  ];
 
   let lastError: unknown;
   let originResourceError: OAuthMetadataValidationError | undefined;
@@ -122,15 +139,15 @@ async function discoverOAuthResourceMetadata(
       // The root fallback describes the origin, while a path-aware document
       // describes the resource used to construct it. An explicit metadata URL
       // still describes the configured MCP endpoint.
-      const expectedResource =
+      const expectedResources =
         !overrides?.resourceMetadataUrl &&
         wellKnownUrl === rootWellKnownUrl &&
         pathname !== ""
-          ? url.origin
-          : serverUrl;
-      if (metadata?.resource !== expectedResource) {
+          ? [url.origin]
+          : serverResources;
+      if (!expectedResources.includes(metadata?.resource)) {
         const error = new OAuthMetadataValidationError(
-          "Protected resource metadata resource does not match the requested resource",
+          `Protected resource metadata resource does not match the requested resource (expected: ${metadataDiagnosticUrl(expectedResources[0])}; received: ${metadataDiagnosticUrl(metadata?.resource)})`,
         );
         if (
           !overrides?.resourceMetadataUrl &&

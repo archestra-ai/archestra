@@ -53,10 +53,13 @@ export async function revokeConnectionSetup(revokeToken: string) {
 /** Revoke one already-identified setup inside the caller's transaction. */
 export async function revokeConnectionSetupById(params: {
   setupId: string;
+  /** Who revokes it, when that is not the setup's own person. */
+  revokedByUserId?: string;
   tx: Transaction;
 }): Promise<{ shareLinkId: string | null }> {
   const setup = await ConnectionSetupModel.revokeById({
     id: params.setupId,
+    revokedByUserId: params.revokedByUserId,
     tx: params.tx,
   });
   if (!setup) return { shareLinkId: null };

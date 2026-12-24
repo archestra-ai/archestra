@@ -34,8 +34,8 @@ pub enum Mode {
     /// Connected here: the approval starts from the choices of that setup.
     Update,
     /// A setup that this computer kept and the deployment no longer gives
-    /// (revoked on the Connect page): the approval says so, and starts
-    /// from its choices.
+    /// (revoked, or what it gave is gone, as a deleted provider key): the
+    /// new one starts from its choices.
     Current,
 }
 

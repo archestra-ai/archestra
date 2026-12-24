@@ -87,6 +87,8 @@ pub struct CuratorInput {
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub run_proposals: Vec<RunProposal>,
     /// Earlier runs' open proposals of the scope's insights that something changed for since.
+    /// The model is told of one only when it skips its insight: shown first, a ready answer is
+    /// copied instead of decided on.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub pending_proposals: Vec<PendingProposal>,

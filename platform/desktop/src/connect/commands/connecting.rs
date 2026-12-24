@@ -580,6 +580,17 @@ fn run(
                         .find(|(id, _)| *id == row.app.id)
                         .map(|(_, parts)| parts.exclude.clone())
                         .or_else(|| {
+                            if stale.is_some() {
+                                let id = &row.app.id;
+                                let had = match &row.receipt {
+                                    Some(receipt) => Some(apps::parts_of(receipt)),
+                                    None => context
+                                        .as_ref()
+                                        .and_then(|context| remembered::load(&home, context, id))
+                                        .and_then(|kept| kept.parts),
+                                };
+                                return starts_again_without(id, had.as_deref(), off, &args.parts);
+                            }
                             new.then(|| starts_without(&row.app.id, off, args.unattended, env))?
                         })
                         .filter(|_| manifest.takes_start_exclude()),
@@ -606,19 +617,19 @@ fn run(
         };
         let (given, approved) = match &prepared {
             Some(prepared) => {
-                for refused in &prepared.refused {
-                    if let Some((row, _)) = first
-                        .iter()
-                        .find(|(row, _)| row.app.id == refused.client_id)
-                    {
-                        let (state, end) = refusal(&row.app.id, refused.reason.clone());
-                        progress.event(&Event::ended(
-                            &row.app.id,
-                            state,
-                            Some(refused.reason.clone()),
-                        ));
-                        ended.push((*row, end));
+                for (row, _) in &first {
+                    let id = &row.app.id;
+                    if prepared.setups.iter().any(|setup| setup.client_id == *id) {
+                        continue;
                     }
+                    let reason = prepared
+                        .refused
+                        .iter()
+                        .find(|refused| refused.client_id == *id)
+                        .map_or_else(|| made_no_setup(id), |refused| refused.reason.clone());
+                    let (state, end) = refusal(id, reason.clone());
+                    progress.event(&Event::ended(id, state, Some(reason)));
+                    ended.push((*row, end));
                 }
                 let approved: Vec<String> = prepared
                     .setups
@@ -2371,6 +2382,16 @@ enum Given<'g> {
 pub(super) const SETUP_GONE: &str =
     "Archestra no longer has the setup. Run archestra connect again";
 
+/// Why an app of a signed-in computer was not connected, where the
+/// deployment gave no setup and no reason: one of before does so for an app
+/// whose setup ended and was not revoked. It makes one for an app that this
+/// computer keeps nothing of.
+fn made_no_setup(id: &str) -> String {
+    format!(
+        "its setup in Archestra has ended. Run `archestra disconnect {id} --forget`, then `archestra connect {id}`"
+    )
+}
+
 /// The parts that the deployment leaves out of a first setup of the app.
 /// `None`: none, because this program takes a part that is `off` out of the
 /// plan itself. It cannot for the shared skills of ChatGPT: they are in the
@@ -2391,6 +2412,32 @@ fn starts_without(
             .is_some_and(|codex| !apps::has_part(&codex, Part::Skills))
     };
     (off.contains(&Part::Skills) || (unattended && codex_has_none())).then(|| vec![Part::Skills])
+}
+
+/// The parts that the deployment leaves out of the setup that takes the place
+/// of one that ended there. `None`: none, as for [`starts_without`]. With the
+/// shared skills of ChatGPT off, all that is not on: the deployment gives a
+/// part that is not named here, also one that the ended setup did not have.
+/// `had`: the parts of the ended one, on or off. `None`: not known (a
+/// program of before disconnected the app), so only the parts that are off
+/// stay out.
+fn starts_again_without(
+    id: &str,
+    had: Option<&[Part]>,
+    off: &[Part],
+    turned_on: &[Part],
+) -> Option<Vec<Part>> {
+    if id != "chatgpt" || !off.contains(&Part::Skills) || off.contains(&Part::Tools) {
+        return None;
+    }
+    let had = |part: &Part| had.is_none_or(|had| had.contains(part));
+    Some(
+        Part::ALL
+            .into_iter()
+            .filter(|part| part.is_resource())
+            .filter(|part| off.contains(part) || !(had(part) || turned_on.contains(part)))
+            .collect(),
+    )
 }
 
 /// The sign-in of an app that was just set up: it runs, its end goes into

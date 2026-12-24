@@ -1681,6 +1681,97 @@ fn a_refused_reconnect_is_a_first_time() {
     }
 }
 
+/// Claude Code on a signed-in computer, connected with no approval, and
+/// its setup ended in Archestra: an admin deleted the provider key it used.
+/// Its id comes with it.
+fn signed_in_with_an_ended_setup() -> (World, String) {
+    let world = World::new();
+    let mut offered = manifest();
+    offered["cliGrant"] = json!(true);
+    offered["setupRefresh"] = json!(true);
+    world.mock.set_manifest(offered);
+    archestra_desktop::grant::sign_in_for_tests(
+        &world.computer.home(),
+        &world.mock.base_url,
+        "ada@example.com",
+    );
+    let world = world.connected();
+    let ended = world.receipt().expect("connected").setup_id;
+    world.mock.answer_refresh_with(
+        StatusCode::GONE,
+        "This setup link is no longer valid. Generate a new command from the connection page.",
+    );
+    (world, ended)
+}
+
+fn claude_code_again(world: &World) -> (Exit, Person) {
+    let (mut person, machine) = (Person::away(), Machine::default());
+    let args = world.args(ConnectArgs {
+        app: Some("claude-code".to_owned()),
+        yes: true,
+        ..ConnectArgs::default()
+    });
+    let exit = world.connect(args, &mut person, &machine);
+    assert!(machine.opened.borrow().is_empty(), "no browser");
+    assert!(world.mock.starts().is_empty(), "no approval");
+    (exit, person)
+}
+
+/// Signed in, a setup that ended is made again from its choices, with no
+/// approval: while the app is connected, and after a disconnect too.
+#[test]
+fn a_signed_in_connect_makes_a_setup_that_ended_again() {
+    for disconnected in [false, true] {
+        let (world, ended) = signed_in_with_an_ended_setup();
+        if disconnected {
+            let args = DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                yes: true,
+                ..DisconnectArgs::default()
+            };
+            assert_eq!(world.disconnect(args, &mut Person::away()), Exit::Done);
+        }
+        let (exit, person) = claude_code_again(&world);
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+        let asked = world.mock.prepares().last().expect("asked")["clients"][0].clone();
+        assert_eq!(
+            asked,
+            json!({ "clientId": "claude-code", "mode": "current", "previousSetupId": ended })
+        );
+        let receipt = world.receipt().expect("connected");
+        assert_ne!(receipt.setup_id, ended, "a new setup");
+        assert!(world.remembered().is_empty());
+    }
+}
+
+/// Where Archestra makes no new setup, the run fails and says why. It never
+/// says that an approval was not given: it asked for none.
+#[test]
+fn a_setup_that_ended_and_is_not_made_again_says_why() {
+    const NO_KEY: &str = "No anthropic API key is configured for your account.";
+    for (deployment, said) in [
+        ("now", NO_KEY),
+        (
+            "of before",
+            "Run `archestra disconnect claude-code --forget`, then `archestra connect claude-code`",
+        ),
+    ] {
+        let (world, ended) = signed_in_with_an_ended_setup();
+        if deployment == "now" {
+            world.mock.refuse_prepares(NO_KEY);
+        } else {
+            world.mock.leave_out_ended();
+        }
+        let (exit, person) = claude_code_again(&world);
+        let text = person.text();
+        assert_eq!(exit, Exit::Failed, "{deployment}: {text}");
+        assert!(text.contains(said), "{deployment}: {text}");
+        assert!(!text.contains("not approved"), "{deployment}: {text}");
+        // The app keeps what it has here.
+        assert_eq!(world.receipt().map(|receipt| receipt.setup_id), Some(ended));
+    }
+}
+
 /// A refused setup inside a run of several first-time clients joins the
 /// one approval of that run.
 #[test]

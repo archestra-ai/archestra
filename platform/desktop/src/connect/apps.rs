@@ -393,6 +393,16 @@ pub fn has_part(receipt: &super::receipt::Receipt, part: Part) -> bool {
             || receipt.undo.iter().any(|entry| entry.part == Some(part)))
 }
 
+/// The parts of the setup of `receipt` that connect the app to Archestra,
+/// also those that are off on this computer.
+pub fn parts_of(receipt: &super::receipt::Receipt) -> Vec<Part> {
+    Part::ALL
+        .into_iter()
+        .filter(|part| part.is_resource())
+        .filter(|part| receipt.off.contains(part) || has_part(receipt, *part))
+        .collect()
+}
+
 /// What Codex loses or gets back when ChatGPT's setup takes the place of
 /// its own. Only the person decides that: nothing connects ChatGPT on its
 /// own then.

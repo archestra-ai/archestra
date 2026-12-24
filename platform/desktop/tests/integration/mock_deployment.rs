@@ -43,6 +43,9 @@ struct Inner {
     prepares: Vec<Value>,
     /// Why the deployment makes no setup for a signed-in computer.
     prepare_refusal: Option<String>,
+    /// A deployment of before: it leaves an app whose setup ended out of
+    /// its answer, with no reason.
+    leaves_out_ended: bool,
     /// The `redirectUri`, `codeChallenge` and `state` of each start.
     loopbacks: Vec<(String, String, String)>,
     /// How long the browser takes to come back with the decision.
@@ -122,6 +125,7 @@ impl Default for Inner {
             starts: Vec::new(),
             prepares: Vec::new(),
             prepare_refusal: None,
+            leaves_out_ended: false,
             loopbacks: Vec::new(),
             decision_delay: std::time::Duration::ZERO,
             decision: "approved".to_owned(),
@@ -337,9 +341,14 @@ impl MockDeployment {
     }
 
     /// The deployment makes no setup for a signed-in computer from now on.
-    #[cfg(target_os = "macos")]
     pub fn refuse_prepares(&self, reason: &str) {
         self.lock().prepare_refusal = Some(reason.to_owned());
+    }
+
+    /// The deployment is of before: it leaves an app whose setup ended out
+    /// of its answer, with no reason.
+    pub fn leave_out_ended(&self) {
+        self.lock().leaves_out_ended = true;
     }
 
     /// The deployment still has the setup.
@@ -349,7 +358,6 @@ impl MockDeployment {
     }
 
     /// The body of each request for setups of a signed-in computer.
-    #[cfg(target_os = "macos")]
     pub fn prepares(&self) -> Vec<Value> {
         self.lock().prepares.clone()
     }
@@ -847,6 +855,9 @@ async fn prepare(State(inner): State<Shared>, Json(mut body): Json<Value>) -> Re
     let (mut setups, mut refused) = (Vec::new(), Vec::new());
     for client in body["clients"].as_array().into_iter().flatten() {
         let id = client["clientId"].as_str().unwrap_or_default().to_owned();
+        if inner.leaves_out_ended && client["mode"] == json!("current") {
+            continue;
+        }
         if let Some(reason) = &inner.prepare_refusal {
             refused.push(json!({ "clientId": id, "reason": reason }));
             continue;

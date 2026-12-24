@@ -28,7 +28,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_branch == 'automation/agent-runtime-clis' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.actor.login == 'archestra-automation-prs[bot]'
+      github.event.workflow_run.actor.login == 'archestra-automation-bot[bot]'
     permissions:
       contents: read # Check out the scripts.
       actions: read # List the failed jobs of the validation run.

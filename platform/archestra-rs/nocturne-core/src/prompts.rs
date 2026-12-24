@@ -200,7 +200,8 @@ Some insights already have an open proposal of an earlier run that nobody has de
 - withdraw_pending: what it fixes needs no fix any more: the problem is gone, the setup or the policy already covers it, or another proposal does. Name which in the detail. The open proposal is then hidden from people.
 - pending_stands: the problem is still there and the proposal helps with it. That its fix is large, or in a place this checkout cannot reach, is no reason to hide it. Name in the detail what it fixes.
 What you found before you saw the proposal counts most: that it is open is no evidence that it is needed. If you skipped the insight as already_covered or not_actionable and that holds, withdraw the proposal. If seeing it shows that you were wrong, keep it and say in first_reason_missed what you had missed and where you see it. Guidance that states the right way does not cover a defect that is still in the code or the config: check that it is gone.
-A handoff to a human that only asks them to decide, with no decision recommended, does not stand as it is: submit one that recommends it, or withdraw it.
+A handoff to a human that only asks them to decide, with no decision recommended, is still about a real problem: that is never the reason to withdraw it. While the problem is there, submit one that recommends the decision; when the evidence supports no option, keep it.
+A handoff with policy rules was replayed when it was made, and the policy let the risk through then. Withdraw it only when submit_proposal rejected the same risk because the policy as it is already stops it; reading the policy is not enough.
 Or submit a better one, when seeing it shows you a fix.
 A proposal of the same kind as the open one is held once and shows it to you too. Replace it only when yours gives people something more, and say what in beyond_open; the same fix in other words is pending_stands.
 

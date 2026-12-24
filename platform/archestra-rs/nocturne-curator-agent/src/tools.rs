@@ -1579,7 +1579,7 @@ enum FinishRefusal {
     #[error("insight id {:?} is listed twice with conflicting values", .0.0)]
     Twice(InsightId),
     #[error(
-        "nothing was recorded: people can still act on these open proposals of the insights you skip. Your own reason comes first: that a proposal is open is no evidence that it is needed. If you skipped the insight because the setup covers it or nothing is left to fix, that is withdraw_pending; to keep it as pending_stands all the same, say in first_reason_missed what your reason missed. A handoff to a human that only asks them to decide does not stand as it is: submit one that recommends the decision, or withdraw it. Skip each such insight again as pending_stands or withdraw_pending, or submit a better proposal for it; send the other skips again as they were.\n```json\n{}\n```",
+        "nothing was recorded: people can still act on these open proposals of the insights you skip. Your own reason comes first: that a proposal is open is no evidence that it is needed. If you skipped the insight because the setup covers it or nothing is left to fix, that is withdraw_pending; to keep it as pending_stands all the same, say in first_reason_missed what your reason missed. For a handoff to a human that only asks them to decide, submit one that recommends the decision; that it recommends none is no reason to withdraw it. Skip each such insight again as pending_stands or withdraw_pending, or submit a better proposal for it; send the other skips again as they were.\n```json\n{}\n```",
         serde_json::to_string_pretty(.0).unwrap_or_default()
     )]
     PendingLeftOpen(Vec<PendingProposal>),

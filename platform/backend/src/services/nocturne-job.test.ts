@@ -448,11 +448,7 @@ const FINISH: AgentCall = { name: "finish_curation", args: { skipped: [] } };
  * Finishes with every insight the agent got no accepted proposal for; an open
  * proposal on one stands.
  */
-function finishFor({
-  brief,
-  covered,
-  pending: open,
-}: AgentTurn): AgentCall {
+function finishFor({ brief, covered, pending: open }: AgentTurn): AgentCall {
   const done = new Set(covered);
   const pending = new Set(open);
   return {

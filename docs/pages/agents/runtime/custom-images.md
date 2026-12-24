@@ -20,7 +20,7 @@ Run any coding agent in [Agent Runtime](/docs/agents/runtime), not only the buil
 3. Set **Inference API** to the protocol your agent speaks: Anthropic Messages, OpenAI Responses, or OpenAI Chat Completions.
 4. Start a run.
 
-Your agent reaches models through the supplied LLM Proxy URL and virtual key, and tools and skills through the supplied MCP Gateway.
+Your agent reaches models through the supplied LLM Proxy URL and virtual key, and tools and skills through the supplied MCP Gateway. The key and the gateway token in its environment are placeholders that work only through those URLs, so send requests to the URLs you were given and put the credentials in request headers.
 
 ## Offer a Shared Template
 

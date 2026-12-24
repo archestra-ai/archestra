@@ -741,7 +741,8 @@ archestra:
       failureThreshold: 3
 
   # Digests of the images released with this chart's version (the platform,
-  # MCP server base, p4 shim, Agent catalog images), filled in by the release
+  # MCP server base, p4 shim, Agent Runtime egress sidecar, Agent catalog
+  # images), filled in by the release
   # pipeline. The chart pins the platform image and the platform pins its
   # default images to them, so an install runs exactly the images released and
   # attested with it. Leave it as is: a mirror or an

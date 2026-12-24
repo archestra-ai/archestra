@@ -168,6 +168,8 @@ Archestra supplies the applicable variables below when launching a run. You do n
 | `ARCHESTRA_AGENT_RUNTIME_OPENAPPA` | `1` when Guardrails v2 (OpenAPPA) governed the deployment at launch. A client must then declare every tool inline: OpenAPPA refuses a session that hides tools behind a provider-side tool search or a code-mode program. The Codex image turns off tool search, code mode, and hosted web search. |
 | `ARCHESTRA_AGENT_RUNTIME_BINDING` | Platform-signed, turn-scoped workspace credential. Send it only to the injected proxy and gateway. Do not print, store in artifacts, or forward it to providers or tool servers. |
 
+On Kubernetes, the run's Archestra credentials never enter the agent container. `ARCHESTRA_VIRTUAL_KEY`, its provider-native aliases, `ARCHESTRA_MCP_GATEWAY_TOKEN`, and `ARCHESTRA_AGENT_RUNTIME_BINDING` hold placeholders that change every turn. The proxy and gateway URLs point at the `runtime-egress` sidecar on `127.0.0.1` in the same Pod, which puts the real values back into the request headers before it forwards them to the platform. Use the variables as they are: send requests to the URLs you were given, and put credentials in headers. A credential in a request body, or a request sent anywhere else, carries only the placeholder. Credentials the Agent declares for its own tools, such as `GITHUB_TOKEN`, are real values in the environment.
+
 Send these headers on every LLM proxy and MCP gateway request. The maintained catalog images configure them automatically.
 
 | Header | Value | Purpose |

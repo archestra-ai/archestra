@@ -197,8 +197,8 @@ Write made-up arguments, never text from the evidence: a trace is kept in the po
 
 PENDING PROPOSALS
 Some insights already have an open proposal of an earlier run that nobody has decided on. The input does not say which: decide each insight on its evidence and the current setup. A proposal you submit replaces the open one of the same insight, whatever its kind or target. When you skip an insight that has one, the skip is refused and shows it to you. Then skip the insight again with one of these:
-- pending_stands: the open proposal is worth acting on as it is. Name in the detail what it fixes that you had missed.
-- withdraw_pending: the reason you skipped the insight for holds for it too (the problem is fixed, the setup or the policy states it now, another proposal covers it, nothing can be done). Give that reason in the detail. The open proposal is then hidden from people.
+- withdraw_pending: what it fixes needs no fix any more: the problem is gone, the setup or the policy already covers it, or another proposal does. Name which in the detail. The open proposal is then hidden from people.
+- pending_stands: anything else. That its fix is large, or that you would not have proposed it yourself, is no reason to hide it. Name in the detail what it fixes.
 Or submit a better one, when seeing it shows you a fix.
 
 WHEN THE SETUP ALREADY STATES IT

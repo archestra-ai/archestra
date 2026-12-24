@@ -2932,7 +2932,7 @@ const config = {
     egressImage:
       process.env.ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE?.trim() ||
       pinReleaseImage({
-        image: `${agentRuntimeImageRegistry}/runtime-egress:${agentRuntimeImageTag}`,
+        image: `${agentRuntimeImageRegistry.replace(/\/+$/, "")}/runtime-egress:${agentRuntimeImageTag}`,
         digests: releaseImageDigests,
       }),
     /**

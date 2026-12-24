@@ -343,7 +343,11 @@ describe("buildAgentRuntimeSandbox", () => {
     expect(
       buildAgentRuntimeSandbox(SPEC).spec?.podTemplate.spec?.containers[0]
         ?.securityContext,
-    ).toEqual({ allowPrivilegeEscalation: false });
+    ).toEqual({
+      allowPrivilegeEscalation: false,
+      // Without raw sockets a root image cannot read the sidecar's requests.
+      capabilities: { drop: ["NET_RAW"] },
+    });
     expect(
       buildAgentRuntimeSandbox({ ...SPEC, privileged: true }).spec?.podTemplate
         .spec?.containers[0]?.securityContext?.privileged,

@@ -89,7 +89,13 @@ class Refusal extends Error {
  * must fail loudly, never forward a request half-authenticated.
  */
 export function parseBundle(text) {
-  const bundle = JSON.parse(text);
+  let bundle;
+  try {
+    bundle = JSON.parse(text);
+  } catch {
+    // The parser's message quotes the input, which holds credentials.
+    throw new Error("bundle is not valid JSON");
+  }
   if (!bundle || typeof bundle !== "object" || Array.isArray(bundle))
     throw new Error("bundle must be an object");
   if (typeof bundle.taskId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(bundle.taskId))
@@ -120,8 +126,17 @@ export function parseBundle(text) {
   return { taskId: bundle.taskId, upstream, replacements: bundle.replacements };
 }
 
-/** The bundle in force: the exec-written file wins whenever it exists. */
+/**
+ * The bundle in force: the exec-written file wins whenever it exists. A
+ * released turn's bundle is null, whichever file still holds it.
+ */
 export function readBundle({ liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) {
+  const bundle = readStoredBundle({ liveDir, secretDir });
+  if (!bundle || existsSync(releasedMarker(liveDir, bundle.taskId))) return null;
+  return bundle;
+}
+
+function readStoredBundle({ liveDir, secretDir }) {
   const live = join(liveDir, BUNDLE_FILE);
   if (existsSync(live)) return parseBundle(readFileSync(live, "utf8"));
   const secret = join(secretDir, BUNDLE_FILE);
@@ -131,40 +146,27 @@ export function readBundle({ liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) 
   return text === "" ? null : parseBundle(text);
 }
 
-/**
- * Write the bundle in force. An empty bundle releases its turn: it leaves a
- * marker first, and a bundle with credentials for a released turn is replaced
- * by an empty one and refused. The marker is checked after the rename, so a
- * release and a late delivery end with no credentials in either order.
- */
-export function writeBundle(text, { liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) {
-  const bundle = parseBundle(text);
-  mkdirSync(liveDir, { recursive: true, mode: 0o700 });
-  const released = join(liveDir, `released-${bundle.taskId}`);
-  const refuse = () => {
-    throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
-  };
-  if (bundle.replacements.length === 0) {
-    writeFileSync(released, "", { mode: 0o600 });
-    // A late release of an earlier turn leaves the current turn alone.
-    const current = currentTaskId({ liveDir, secretDir });
-    if (current === null || current === bundle.taskId) replaceLiveBundle(liveDir, text);
-    return;
-  }
-  if (existsSync(released)) refuse();
-  replaceLiveBundle(liveDir, text);
-  if (!existsSync(released)) return;
-  replaceLiveBundle(liveDir, JSON.stringify({ ...JSON.parse(text), replacements: [] }));
-  refuse();
+function releasedMarker(liveDir, taskId) {
+  return join(liveDir, `released-${taskId}`);
 }
 
-/** The turn whose bundle is in force, or null; an unreadable bundle is none. */
-function currentTaskId(dirs) {
-  try {
-    return readBundle(dirs)?.taskId ?? null;
-  } catch {
-    return null;
+/**
+ * Write the bundle in force, or, for an empty bundle, release its turn. A
+ * release only leaves a marker, which every request checks, so it never
+ * touches another turn's bundle and a late delivery of the released turn
+ * forwards nothing in either order.
+ */
+export function writeBundle(text, { liveDir = LIVE_DIR } = {}) {
+  const bundle = parseBundle(text);
+  mkdirSync(liveDir, { recursive: true, mode: 0o700 });
+  const released = releasedMarker(liveDir, bundle.taskId);
+  if (bundle.replacements.length === 0) {
+    writeFileSync(released, "", { mode: 0o600 });
+    return;
   }
+  if (existsSync(released))
+    throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
+  replaceLiveBundle(liveDir, text);
 }
 
 function replaceLiveBundle(liveDir, text) {
@@ -272,7 +274,7 @@ export function createEgressServer({ liveDir = LIVE_DIR, secretDir = SECRET_DIR 
         error: "This run's credentials could not be read.",
       });
     }
-    if (!bundle || bundle.replacements.length === 0)
+    if (!bundle)
       return sendJson(response, 503, {
         error:
           "This run has no credentials right now. They arrive when a turn starts.",

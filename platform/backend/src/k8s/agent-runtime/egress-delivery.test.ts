@@ -326,3 +326,32 @@ test("a replacement for a claimed warm Pod gets the stored turn's credentials", 
     },
   ]);
 });
+
+test("a release that races a rewrite of its own turn still empties the Secret", async ({
+  run,
+}) => {
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor(run.taskId)),
+  });
+  // Another writer stores this turn's bundle again between read and write.
+  secretVersions.set("egress-test-egress-credentials", 1);
+  server.use(
+    http.patch(
+      `${secretsUrl}/egress-test-egress-credentials`,
+      () => {
+        secretVersions.set("egress-test-egress-credentials", 2);
+        return HttpResponse.json(
+          { kind: "Status", code: 409, reason: "Conflict" },
+          { status: 409 },
+        );
+      },
+      { once: true },
+    ),
+  );
+
+  await manager.releaseRun(run);
+
+  expect(secrets.get("egress-test-egress-credentials")).toEqual({
+    "bundle.json": "",
+  });
+});

@@ -429,7 +429,15 @@ export function buildAgentRuntimeSandbox(
               ],
               ...(spec.privileged
                 ? { securityContext: { privileged: true } }
-                : { securityContext: { allowPrivilegeEscalation: false } }),
+                : {
+                    securityContext: {
+                      allowPrivilegeEscalation: false,
+                      // A raw socket in the Pod's network namespace would
+                      // read the egress sidecar's requests, credentials and
+                      // all, off the wire when the image runs as root.
+                      capabilities: { drop: ["NET_RAW"] },
+                    },
+                  }),
             },
           ],
           volumes: [

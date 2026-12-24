@@ -192,6 +192,22 @@ describe("egress sidecar", () => {
     assert.equal(next.status, 200);
   });
 
+  for (const [name, deliver] of [
+    ["delivered by exec", () => writeBundle(bundle(upstream.url), dirs)],
+    ["mounted from the Secret", () => writeFileSync(join(dirs.secretDir, "bundle.json"), bundle(upstream.url))],
+  ])
+    test(`stops forwarding a turn ${name} once it is released`, async () => {
+      deliver();
+      writeBundle(bundle(upstream.url, []), dirs);
+      const response = await send({
+        port: egress.port,
+        path: "/v1",
+        headers: { authorization: `Bearer ${PLACEHOLDER}` },
+      });
+      assert.equal(response.status, 503);
+      assert.equal(upstream.seen.length, 0);
+    });
+
   test("a late release of an earlier turn leaves the current turn's credentials", async () => {
     writeBundle(
       JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"]]] }),
@@ -350,6 +366,14 @@ describe("egress sidecar", () => {
 });
 
 describe("writeBundle", () => {
+  test("never quotes a malformed bundle, which holds credentials, in its error", () => {
+    const liveDir = join(mkdtempSync(join(tmpdir(), "egress-")), "live");
+    assert.throws(
+      () => writeBundle(`{"replacements":[["p","${SECRET}"`, { liveDir }),
+      (error) => !error.message.includes(SECRET),
+    );
+  });
+
   test("writes an owner-only file", () => {
     const liveDir = join(mkdtempSync(join(tmpdir(), "egress-")), "live");
     writeBundle(bundle("http://platform:9000"), { liveDir });

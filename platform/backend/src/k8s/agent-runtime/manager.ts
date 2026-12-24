@@ -802,7 +802,14 @@ class AgentRuntimeManager {
   async refreshCredentials(
     session: AgentRunRecord,
   ): Promise<Array<{ key: string; credentialId: string }>> {
-    await this.projectWarmEgress(session);
+    // A sidecar that cannot be reached now gets another try on the next
+    // pass; it must not hold up the renewal below.
+    await this.projectWarmEgress(session).catch((error) => {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        "Could not hand an Agent Runtime egress sidecar its turn's credentials",
+      );
+    });
     const clients = this.requireClients();
     const name = agentRuntimeNames(session.workloadName).secret;
     const secret = await clients.coreApi
@@ -2042,9 +2049,11 @@ class AgentRuntimeManager {
    * emptied first, so a replacement Pod starts with none, but only while it
    * still holds this turn: a later turn's credentials stay. A retained
    * terminal keeps the sidecar's copy, written before the Secret is emptied;
-   * otherwise the sidecar is told to stop forwarding this turn. The run's
-   * credentials are already revoked, so a sidecar that cannot be reached does
-   * not stop the release.
+   * otherwise the sidecar is told to stop forwarding this turn. A sidecar
+   * that cannot be reached does not stop the release: a user's or service
+   * account's credentials are already revoked, while an organization's
+   * gateway token, which outlives the run, stays usable from that Pod until
+   * it stops, as it did when the agent container held it.
    */
   private async releaseEgressBundle(
     session: AgentRunRecord,
@@ -2073,23 +2082,7 @@ class AgentRuntimeManager {
     if (options.retain && podName && stored && holdsThisTurn)
       await this.tryDeliverEgressBundle({ session, podName, bundle: stored });
     if (holdsThisTurn)
-      await clients.coreApi
-        .patchNamespacedSecret(
-          {
-            namespace: session.runtimeScope,
-            name,
-            body: {
-              metadata: { resourceVersion: secret.metadata?.resourceVersion },
-              stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: "" },
-            },
-          },
-          setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
-        )
-        .catch((error) => {
-          // A conflict is a later turn storing its own credentials.
-          if (!isK8sConflictError(error) && !isK8sNotFoundError(error))
-            throw error;
-        });
+      await this.emptyEgressSecret(session, secret.metadata?.resourceVersion);
     if (!options.retain && podName)
       await this.tryDeliverEgressBundle({
         session,
@@ -2100,6 +2093,53 @@ class AgentRuntimeManager {
           ),
         ),
       });
+  }
+
+  /**
+   * Empty the egress Secret while it holds this turn. A conflict re-reads it:
+   * a later turn's bundle stays, a rewrite of this turn's is emptied again.
+   */
+  private async emptyEgressSecret(
+    session: AgentRunRecord,
+    resourceVersion: string | undefined,
+  ): Promise<void> {
+    const { coreApi } = this.requireClients();
+    const name = agentRuntimeNames(session.workloadName).egressSecret;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const conflicted = await coreApi
+        .patchNamespacedSecret(
+          {
+            namespace: session.runtimeScope,
+            name,
+            body: {
+              metadata: { resourceVersion },
+              stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: "" },
+            },
+          },
+          setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+        )
+        .then(() => false)
+        .catch((error) => {
+          if (isK8sNotFoundError(error)) return false;
+          if (isK8sConflictError(error)) return true;
+          throw error;
+        });
+      if (!conflicted) return;
+      const current = await coreApi
+        .readNamespacedSecret({ namespace: session.runtimeScope, name })
+        .catch((error) => {
+          if (isK8sNotFoundError(error)) return null;
+          throw error;
+        });
+      const encoded = current?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+      if (
+        !encoded ||
+        egressBundleTaskId(Buffer.from(encoded, "base64")) !== session.taskId
+      )
+        return;
+      resourceVersion = current?.metadata?.resourceVersion;
+    }
+    throw new Error("The run's egress Secret kept changing during its release");
   }
 
   private async tryDeliverEgressBundle(params: {

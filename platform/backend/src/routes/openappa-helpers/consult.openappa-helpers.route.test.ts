@@ -459,7 +459,7 @@ describe("battery helper bridge", () => {
         batteryName: "github",
         packageHash: null,
         target: "multi-user",
-        catalogId: null,
+        catalogIds: [],
         credentialBindings: { APPA_PROVIDER_GITHUB_TOKEN: "github-token" },
       });
       expect(
@@ -827,41 +827,141 @@ describe("battery helper bridge", () => {
       ]);
     });
 
-    test("reads no connection while the battery is attached to several servers", async ({
-      makeInternalMcpCatalog,
-      makeSecret,
-      makeMcpServer,
-    }) => {
-      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      // The person has their own key, so the shared one must not answer for them.
-      await shareKey("acme-shared", "shared-key");
-      const install = await installAcme(
-        catalogId,
-        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
-        true,
-      );
-      await makeMcpServer({
-        catalogId,
-        ownerId: userId,
-        scope: "personal",
-        secretId: (await makeSecret()).id,
+    describe("on several servers", () => {
+      const question = { version: 1, kind: "audience", artifact: {} };
+      const call = (prefix: string) => ({
+        ...envelope,
+        artifact: { args: { name: `mcp/${prefix}/own`, arguments: {} } },
       });
-      await attach({
-        organizationId,
-        batteryName: "acme",
-        catalogId: (await makeInternalMcpCatalog({ organizationId })).id,
-        packageHash: install.packageHash,
-        credentialBindings: install.credentialBindings,
+
+      /** The battery on two servers, each connected by the same person with another key. */
+      const installOnTwo = async (
+        make: {
+          makeInternalMcpCatalog: (params: {
+            organizationId: string;
+          }) => Promise<{ id: string }>;
+          makeTool: (params: {
+            catalogId: string;
+            name: string;
+            rawName: string;
+          }) => Promise<unknown>;
+          makeSecret: (params: {
+            secret: { access_token: string };
+          }) => Promise<{ id: string }>;
+          makeMcpServer: (params: {
+            catalogId: string;
+            ownerId: string;
+            scope: "personal";
+            secretId: string;
+          }) => Promise<unknown>;
+        },
+        shared: boolean,
+      ) => {
+        if (shared) await shareKey("acme-shared", "shared-key");
+        const catalogs: string[] = [];
+        for (const prefix of ["docs", "sheets"]) {
+          const { id } = await make.makeInternalMcpCatalog({ organizationId });
+          await make.makeTool({
+            catalogId: id,
+            name: `${prefix}__own`,
+            rawName: "own",
+          });
+          await make.makeMcpServer({
+            catalogId: id,
+            ownerId: userId,
+            scope: "personal",
+            secretId: (
+              await make.makeSecret({
+                secret: { access_token: `key-for-${prefix}` },
+              })
+            ).id,
+          });
+          catalogs.push(id);
+        }
+        const install = await installAcme(
+          catalogs[0],
+          {
+            [URL_VARIABLE]: "acme-url",
+            ...(shared && { [SHARED]: "acme-shared" }),
+          },
+          true,
+        );
+        await attach({
+          organizationId,
+          batteryName: "acme",
+          catalogId: catalogs[1],
+          packageHash: install.packageHash,
+          credentialBindings: install.credentialBindings,
+        });
+        const run = stubSandbox(answered);
+        const principal = (await UserModel.getById(userId))?.email;
+        return async (payload: unknown) => {
+          run.mockClear();
+          const { statusCode } = await consult({
+            installId: install.id,
+            externalName: "acme.own",
+            authorization: bridgeBearer(),
+            principal,
+            payload,
+          });
+          const env = run.mock.calls[0]?.[0]?.secretEnv;
+          return {
+            statusCode,
+            own: env?.find(({ name }) => name === OWN)?.value,
+            shared: env?.find(({ name }) => name === SHARED)?.value,
+          };
+        };
+      };
+
+      test("a check uses the connection to the server whose tool is called", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+        makeSecret,
+        makeMcpServer,
+      }) => {
+        const ask = await installOnTwo(
+          { makeInternalMcpCatalog, makeTool, makeSecret, makeMcpServer },
+          true,
+        );
+        for (const prefix of ["docs", "sheets"])
+          expect(await ask(call(prefix))).toMatchObject({
+            statusCode: 200,
+            own: `key-for-${prefix}`,
+          });
+        // No server of the battery carries this tool.
+        expect(await ask(call("other"))).toMatchObject({ statusCode: 409 });
       });
-      const run = stubSandbox(answered);
-      const response = await consult({
-        installId: install.id,
-        externalName: "acme.own",
-        authorization: bridgeBearer(),
-        principal: (await UserModel.getById(userId))?.email,
+
+      test("a question about no call is for the shared key alone", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+        makeSecret,
+        makeMcpServer,
+      }) => {
+        const ask = await installOnTwo(
+          { makeInternalMcpCatalog, makeTool, makeSecret, makeMcpServer },
+          true,
+        );
+        expect(await ask(question)).toEqual({
+          statusCode: 200,
+          own: undefined,
+          shared: "shared-key",
+        });
       });
-      expect(response.statusCode).toBe(409);
-      expect(run).not.toHaveBeenCalled();
+
+      test("nobody answers a question about no call without the shared key", async ({
+        makeInternalMcpCatalog,
+        makeTool,
+        makeSecret,
+        makeMcpServer,
+      }) => {
+        const ask = await installOnTwo(
+          { makeInternalMcpCatalog, makeTool, makeSecret, makeMcpServer },
+          false,
+        );
+        expect(await ask(question)).toMatchObject({ statusCode: 409 });
+        expect(await ask(call("docs"))).toMatchObject({ statusCode: 200 });
+      });
     });
 
     test("renews the person's expired grant, and never runs on one it cannot renew", async ({
@@ -1147,7 +1247,7 @@ describe("battery helper bridge", () => {
       expect(run).toHaveBeenCalledTimes(1);
     });
 
-    test("is attached to one server only", async ({
+    test("can be attached to several servers", async ({
       makeInternalMcpCatalog,
       makeTool,
     }) => {
@@ -1164,10 +1264,11 @@ describe("battery helper bridge", () => {
         });
       };
       await attachTo("acme_one");
-      await expect(attachTo("acme_two")).rejects.toMatchObject({
-        statusCode: 409,
-        message: expect.stringContaining("one MCP server only"),
-      });
+      await attachTo("acme_two");
+      const installs = await OpenAppaBatteryInstallModel.list(organizationId);
+      expect(
+        installs.filter(({ batteryName }) => batteryName === "acme"),
+      ).toHaveLength(2);
     });
 
     describe("never takes for a person's own key", () => {

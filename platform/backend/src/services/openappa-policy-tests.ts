@@ -314,7 +314,7 @@ async function evaluateWithDraftHelpers(
             resolution: bound.resolution,
             deployed,
           })
-        : new Map<string, string>();
+        : new Map<string, string[]>();
     const composed =
       bound && deployed
         ? await openappaDeclarations.composeForCheck({
@@ -336,7 +336,7 @@ async function evaluateWithDraftHelpers(
                       batteryName: entry.name,
                       packageHash: entry.packageHash,
                       target: battery.target?.name ?? null,
-                      catalogId: catalogs.get(entry.name) ?? null,
+                      catalogIds: catalogs.get(entry.name) ?? [],
                       credentialBindings: Object.fromEntries(
                         battery.credentials.flatMap((variable) => {
                           const key = bound.resolution.credentials[variable];

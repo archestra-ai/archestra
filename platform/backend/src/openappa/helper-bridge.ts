@@ -1,5 +1,7 @@
 import type { BatteryExternal } from "@archestra/openappa-rs";
 import type { EnvironmentTarget } from "@archestra/sandbox-rs";
+import { parseFullToolName } from "@archestra/shared";
+import { z } from "zod";
 import config from "@/config";
 import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
 import { withDeadline } from "@/k8s/mcp-server-runtime";
@@ -8,6 +10,7 @@ import MemberModel from "@/models/member";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import OrganizationModel from "@/models/organization";
+import ToolModel from "@/models/tool";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { resolveCredentialValue } from "@/services/credentials";
 import { skillRootPath } from "@/skills-sandbox/runtime-image";
@@ -329,8 +332,8 @@ class OpenAppaHelperBridge {
     packageHash: string | null;
     target: "multi-user" | null;
     credentialBindings: Record<string, string>;
-    /** Unset where the install's rows name its server. */
-    catalogId?: string | null;
+    /** Unset where the install's rows name its servers. */
+    catalogIds?: string[];
   } | null> {
     const draft = draftHelperSource(installId);
     if (draft) return draft;
@@ -368,7 +371,7 @@ class OpenAppaHelperBridge {
       organizationId: string;
       batteryName: string;
       credentialBindings: Record<string, string>;
-      catalogId?: string | null;
+      catalogIds?: string[];
     };
     external: BatteryExternal;
   }): Promise<
@@ -401,16 +404,16 @@ class OpenAppaHelperBridge {
         "the helper asks each person for more than one credential",
       );
     const { organizationId } = install;
-    const [member, catalogId] = await Promise.all([
+    const [member, server] = await Promise.all([
       MemberModel.findByIdOrEmail(principal, organizationId),
-      this.personalCatalog(install),
+      this.consultedServer({ install, request: params.request }),
     ]);
     if (member?.email !== principal) return refuse("unknown");
     // Whether they have a key of their own is unknown, so no shared key stands in.
-    if (!catalogId)
+    if (server.kind === "unknown")
       return failed(
         "credential",
-        "the battery is not attached to exactly one MCP server, so no connection is each person's own",
+        "no single MCP server of the battery serves this call, so no connection is each person's own",
       );
     const fallback = external.principalTokenFallback;
     const shared = fallback
@@ -429,6 +432,13 @@ class OpenAppaHelperBridge {
       if (key && !("failure" in key)) return { principal, secretEnv: [] };
       return key?.failure === "unresolvable" ? unresolvable() : otherwise();
     };
+    if (server.kind === "any")
+      return sharedKeyOr(() =>
+        failed(
+          "credential",
+          `the battery is attached to several MCP servers, and only a shared key${fallback ? ` (${fallback})` : ""} can answer a question that names no tool`,
+        ),
+      );
     /** The shared key alone, for a person whose own connection is broken. */
     const sharedKeyFor = async (ownKeyFailure: { outcome: OwnKeyFailure }) => {
       const served = await sharedKeyOr(() => ownKeyFailure);
@@ -438,7 +448,7 @@ class OpenAppaHelperBridge {
     };
     const reading = personalCredential({
       organizationId,
-      catalogId,
+      catalogId: server.catalogId,
       userId: member.id,
       refreshGrant: params.refreshGrant,
     });
@@ -497,23 +507,57 @@ class OpenAppaHelperBridge {
   }
 
   /**
-   * The one MCP server the battery is attached to. A draft and the record of an
-   * enforced composition say it themselves. The rows answer otherwise; while a
-   * refusal holds they describe the refused plan, so a row other than the
-   * enforced one names no server.
+   * The MCP server whose connection a consult reads a person's key from. A
+   * battery on one server always uses that one. On several, a consult about a
+   * tool call uses the server that carries the tool. A consult about no call,
+   * such as who is in an audience, names none of them: `any`.
    */
-  private async personalCatalog(install: {
+  private async consultedServer(params: {
+    install: {
+      id: string;
+      organizationId: string;
+      batteryName: string;
+      catalogIds?: string[];
+    };
+    request: string;
+  }): Promise<ConsultedServer> {
+    const [catalogId, ...others] = await this.governedCatalogs(params.install);
+    if (!catalogId) return { kind: "unknown" };
+    if (others.length === 0) return { kind: "server", catalogId };
+    const prefix = consultToolPrefix(params.request);
+    if (prefix === null) return { kind: "any" };
+    const tools = await ToolModel.getToolNamesByCatalogIds([
+      catalogId,
+      ...others,
+    ]);
+    const [carrier, ...rivals] = new Set(
+      tools
+        .filter((tool) => parseFullToolName(tool.name).serverName === prefix)
+        .map((tool) => tool.catalogId),
+    );
+    return carrier && rivals.length === 0
+      ? { kind: "server", catalogId: carrier }
+      : { kind: "unknown" };
+  }
+
+  /**
+   * The MCP servers the battery is attached to. A draft and the record of an
+   * enforced composition say it themselves. The rows answer otherwise; while a
+   * refusal holds they describe the refused plan, so rows without the enforced
+   * one name no server.
+   */
+  private async governedCatalogs(install: {
     id: string;
     organizationId: string;
     batteryName: string;
-    catalogId?: string | null;
-  }): Promise<string | null> {
-    if (install.catalogId !== undefined) return install.catalogId;
+    catalogIds?: string[];
+  }): Promise<string[]> {
+    if (install.catalogIds) return install.catalogIds;
     const rows = (
       await OpenAppaBatteryInstallModel.list(install.organizationId)
     ).filter((row) => row.batteryName === install.batteryName);
-    const [row] = rows;
-    return rows.length === 1 && row?.id === install.id ? row.catalogId : null;
+    if (!rows.some((row) => row.id === install.id)) return [];
+    return rows.flatMap((row) => (row.catalogId ? [row.catalogId] : []));
   }
 
   private async resolveCredential(params: {
@@ -571,6 +615,11 @@ type OwnKeyFailure = Extract<
   { kind: "answered" | "failed" }
 >;
 
+type ConsultedServer =
+  | { kind: "server"; catalogId: string }
+  | { kind: "any" }
+  | { kind: "unknown" };
+
 type ResolvedCredential =
   | { credential: string; value: string }
   | { credential: string; failure: CredentialFailure };
@@ -607,13 +656,20 @@ const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
 const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 1000;
 
 function consultKind(request: string): string | undefined {
-  try {
-    const parsed = JSON.parse(request) as { kind?: unknown };
-    return typeof parsed.kind === "string" ? parsed.kind : undefined;
-  } catch {
-    return undefined;
-  }
+  const kind = parseJsonObject(request)?.kind;
+  return typeof kind === "string" ? kind : undefined;
 }
+
+/** The server prefix of the MCP tool call a consult is about, or null when it is about none. */
+function consultToolPrefix(request: string): string | null {
+  const parsed = ConsultedCallSchema.safeParse(parseJsonObject(request));
+  if (!parsed.success) return null;
+  return /^mcp\/([^/]+)\/./.exec(parsed.data.artifact.args.name)?.[1] ?? null;
+}
+
+const ConsultedCallSchema = z.object({
+  artifact: z.object({ args: z.object({ name: z.string() }) }),
+});
 
 function sectionForKind(kind: string | undefined): string | undefined {
   switch (kind) {

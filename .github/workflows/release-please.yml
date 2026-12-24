@@ -355,6 +355,7 @@ jobs:
           - mcp-server-base
           - p4-shim
           - sandbox-base
+          - runtime-egress
           - agent-claude-code
           - agent-codex
           - agent-opencode
@@ -486,6 +487,28 @@ jobs:
       checkout_ref: ${{ needs.release-please.outputs.platform_checkout_ref }}
       environment: release-publish
 
+  build-and-push-runtime-egress-docker-image:
+    name: Build and push Agent Runtime egress Docker image
+    # The backend defaults every Agent Runtime Pod's egress sidecar to
+    # runtime-egress:<appVersion>, so the image ships with every platform release.
+    if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
+    uses: $/.github/workflows/build-runtime-egress-docker-image.yml
+    needs:
+      - release-please
+      - relay-release-candidates
+    permissions:
+      packages: write # Required by the reusable GHCR-capable publisher.
+      contents: read # Required to invoke the reusable image build workflow.
+      id-token: write # Passed to the image build: Docker Hub OIDC and the CI image attestations.
+      attestations: write # Passed to the image build, which attests CI images.
+    with:
+      # Stage in ci/; only the release publisher writes release names.
+      image_registry: ghcr.io/archestra-ai/ci
+      push_image: true
+      version: ${{ needs.release-please.outputs.platform_version }}
+      checkout_ref: ${{ needs.release-please.outputs.platform_checkout_ref }}
+      environment: release-publish
+
   build-and-push-sandbox-base-docker-image:
     name: Build and push Sandbox Base Docker image
     # The sandbox base ships with every platform release: the engine pulls it as
@@ -555,6 +578,7 @@ jobs:
       - build-and-push-mcp-server-docker-image
       - build-and-push-agent-catalog-images
       - build-and-push-p4-shim-docker-image
+      - build-and-push-runtime-egress-docker-image
       - build-and-push-sandbox-base-docker-image
       - build-and-push-platform-docker-image
     if: ${{ always() && needs.release-please.outputs.platform_should_publish == 'true' && contains(needs.*.result, 'failure') }}
@@ -600,6 +624,7 @@ jobs:
       - build-and-push-mcp-server-docker-image
       - build-and-push-agent-catalog-images
       - build-and-push-p4-shim-docker-image
+      - build-and-push-runtime-egress-docker-image
       - build-and-push-sandbox-base-docker-image
       - build-and-push-platform-docker-image
     permissions:
@@ -628,6 +653,7 @@ jobs:
       - build-and-push-mcp-server-docker-image
       - build-and-push-agent-catalog-images
       - build-and-push-p4-shim-docker-image
+      - build-and-push-runtime-egress-docker-image
       - build-and-push-sandbox-base-docker-image
       - build-and-push-platform-docker-image
       - publish-platform-helm-chart
@@ -804,6 +830,7 @@ jobs:
       base-images-from: |
         platform/Dockerfile
         platform/docker_images/agent/Dockerfile
+        platform/docker_images/runtime_egress/Dockerfile
         platform/docker_images/mcp_server/Dockerfile
         platform/docker_images/p4_shim/Dockerfile
         platform/docker_images/sandbox_base/Dockerfile

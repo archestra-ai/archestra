@@ -52,6 +52,11 @@ workflows:
         - 'archestra-ai/.github@v2.2.0'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/build-platform-release-image.yml': []
+    '.github/workflows/build-runtime-egress-docker-image.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@v1.50.0'
+        - 'archestra-ai/.github@v2.2.0'
+        - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/build-sandbox-base-docker-image.yml':
         - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'

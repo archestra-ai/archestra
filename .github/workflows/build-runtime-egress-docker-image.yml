@@ -1,0 +1,124 @@
+name: Build Runtime Egress Docker Image
+
+# The Agent Runtime egress image (platform/docker_images/runtime_egress) is the sidecar
+# in every Agent Runtime Pod that holds the run's Archestra credentials. It has
+# zero npm dependencies (no lockfiles), so there is no lockfile-drift job; its
+# tests run inside the image build.
+#
+# Reusable via workflow_call (release + dev publishes); also runs a build-only
+# validation (no push) on pull requests that touch the image.
+on:
+  workflow_call:
+    inputs:
+      image_registry:
+        description: "Destination registry prefix"
+        type: string
+        default: ghcr.io/archestra-ai
+      push_image:
+        description: "Whether to push the built image"
+        required: true
+        type: boolean
+      version:
+        description: "Version tag for the Docker image"
+        required: true
+        type: string
+      checkout_ref:
+        description: "Optional ref to checkout when building the image"
+        required: false
+        type: string
+        default: ""
+      reuse_from_version:
+        description: "Previous main SHA whose image may be reused when inputs are unchanged"
+        required: false
+        type: string
+        default: ""
+      environment:
+        description: "GitHub Environment whose secrets the publishing jobs read (release-publish for releases); empty for none"
+        required: false
+        type: string
+        default: ""
+  pull_request:
+    paths:
+      - "platform/docker_images/runtime_egress/**"
+      - ".github/workflows/build-runtime-egress-docker-image.yml"
+
+permissions: {}
+
+concurrency:
+  group: build-runtime-egress-docker-image-${{ inputs.version || github.event.pull_request.number || github.ref }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # workflow_call path (release-please / deploy-dev): callers always pass a
+  # version, so gate on it — `github.event_name` is the CALLER's event here.
+  build-runtime-egress-image:
+    name: Build Runtime Egress Image
+    if: ${{ inputs.version != '' }}
+    permissions:
+      contents: read # Required to checkout the repository and build the image.
+      packages: write # Publish CI images with the repository token.
+      id-token: write # Required for Workload Identity Federation when pushing images.
+      attestations: write # Passed to the image build, which attests CI images.
+    uses: $/.github/workflows/build-native-multi-arch-image.yml
+    with:
+      environment: ${{ inputs.environment }}
+      image_directory: ./platform/docker_images/runtime_egress
+      dockerfile: ./platform/docker_images/runtime_egress/Dockerfile
+      image_name: runtime-egress
+      image_registry: ${{ inputs.image_registry }}
+      version: ${{ inputs.version }}
+      push_image: ${{ inputs.push_image }}
+      auth_provider: ghcr
+      checkout_ref: ${{ inputs.checkout_ref }}
+      reuse_from_version: ${{ inputs.reuse_from_version }}
+      reuse_paths: '["platform/docker_images/runtime_egress", ".github/workflows/build-runtime-egress-docker-image.yml"]'
+
+  # Direct pull_request path: build-only validation, never pushes. A plain
+  # single-arch build (same pattern docker-image-scanning.yml uses for the MCP
+  # server base image) instead of the reusable multi-arch workflow, because
+  # that workflow's jobs request `id-token: write`, which fork PRs are not
+  # allowed and which would fail the run.
+  validate-runtime-egress-image:
+    name: Validate Runtime Egress Image Build
+    if: ${{ inputs.version == '' }}
+    # Spot runners except for releases: a reusable workflow sees its caller in github.workflow_ref.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    permissions:
+      contents: read # Required to checkout the repository and build the image.
+      id-token: write # Read build caches from Artifact Registry; fork PRs get no token and use GHCR.
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Log in to Docker Hardened Images
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
+        with:
+          registry: dhi.io
+          username: archestra
+          password: ${{ secrets.DOCKERHUB_DHI_TOKEN }}
+
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.50.0
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
+      - name: Build runtime egress image
+        uses: $/.github/actions/build-docker-image
+        with:
+          context: ./platform/docker_images/runtime_egress
+          dockerfile: ./platform/docker_images/runtime_egress/Dockerfile
+          platforms: linux/amd64
+          push: "false"
+          load: "true"
+          tags: runtime-egress:${{ github.sha }}
+          # Read-only: the publish paths own cache export for this image.
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/runtime-egress:buildcache-amd64

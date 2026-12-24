@@ -6,10 +6,12 @@
 // (child-agent run), hookDispatcherService.fire (hook scripts run in
 // sandbox pods), the browser-stream feature (browser pods), and
 // the external-IdP session token resolver (IdP network call).
+import { createHash } from "node:crypto";
 import {
   AGENT_TOOL_PREFIX,
   getArchestraToolFullName,
   MCP_EXECUTED_AS_META_KEY,
+  QUOTE_CITATION_INSTRUCTION,
   SELF_FORK_TOOL_NAME,
   SKILL_TOOL_PREFIX,
   slugify,
@@ -17,6 +19,7 @@ import {
   TOOL_GET_AGENT_SHORT_NAME,
   TOOL_POST_AGENT_RUN_FILE_FULL_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
+  TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_START_AGENT_RUN_FULL_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
@@ -24,11 +27,21 @@ import {
 } from "@archestra/shared";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Tool } from "ai";
+import { eq } from "drizzle-orm";
 import { afterEach, vi } from "vitest";
 import { getArchestraToolInputSchema } from "@/archestra-mcp-server";
+import config from "@/config";
+import db, { schema } from "@/database";
 import { hookDispatcherService } from "@/hooks/hook-dispatcher-service";
-import { AgentModel, SkillModel, ToolModel } from "@/models";
+import { queryService } from "@/knowledge-base";
+import {
+  AgentKnowledgeBaseModel,
+  AgentModel,
+  SkillModel,
+  ToolModel,
+} from "@/models";
 import { metrics } from "@/observability";
+import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
 import { accessGrants, beforeEach, describe, expect, test } from "@/test";
 import {
@@ -390,6 +403,150 @@ describe("getChatMcpTools MCP tool execute pipeline", () => {
     expect(result.content.endsWith("[hook feedback] trim it")).toBe(true);
     expect(result.structuredContent).toEqual({ rows: ["for the UI"] });
     expect(readCappedToolResult(result)?.totalChars).toBe(huge.length);
+  });
+
+  describe("a file returned as an embedded resource", () => {
+    const originalSkills = config.skillsSandbox.enabled;
+    // Far below the size at which a text result is saved to the sandbox.
+    const pdf = Buffer.concat([
+      Buffer.from("%PDF-1.7\n"),
+      Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 31) % 256)),
+    ]);
+    const sha256 = createHash("sha256").update(pdf).digest("hex");
+    const toolName = "extsrv__fetch_file";
+
+    beforeEach(() => {
+      (config.skillsSandbox as { enabled: boolean }).enabled = true;
+      vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(true);
+    });
+    afterEach(() => {
+      (config.skillsSandbox as { enabled: boolean }).enabled = originalSkills;
+    });
+
+    async function fetchFile(params: {
+      via: "direct" | "run_tool";
+      sandbox: boolean;
+      suppressContentLogging?: boolean;
+    }) {
+      const { org, user, agent, conversation, gatewayClient, baseParams } =
+        await setupChatToolEnv({
+          gatewayTools: [
+            externalTool(toolName),
+            {
+              name: TOOL_RUN_TOOL_FULL_NAME,
+              description: "",
+              inputSchema: {
+                type: "object",
+                properties: {
+                  tool_name: { type: "string" },
+                  tool_args: { type: "object" },
+                },
+              },
+            },
+          ],
+        });
+      if (params.sandbox) await f.seedAndAssignArchestraTools(agent.id);
+      const catalog = await f.makeInternalMcpCatalog({
+        organizationId: org.id,
+      });
+      const tool = await f.makeTool({ catalogId: catalog.id, name: toolName });
+      await f.makeAgentTool(agent.id, tool.id);
+      chatClient.__test.setCachedClient(
+        chatClient.__test.getCacheKey(
+          agent.id,
+          user.id,
+          conversation?.id ?? "",
+        ),
+        gatewayClient,
+      );
+      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValue({
+        content: [
+          { type: "text", text: "Here is the file:" },
+          {
+            type: "resource",
+            resource: {
+              uri: "files://reports/Q3 report.pdf",
+              mimeType: "application/pdf",
+              blob: pdf.toString("base64"),
+            },
+          },
+        ],
+        isError: false,
+      } as never);
+
+      const tools = await chatClient.getChatMcpTools({
+        ...baseParams,
+        suppressContentLogging: params.suppressContentLogging,
+      });
+      const result =
+        params.via === "direct"
+          ? await tools[toolName].execute?.(
+              { query: "q" },
+              execOptions("call-file"),
+            )
+          : await tools[TOOL_RUN_TOOL_FULL_NAME].execute?.(
+              { tool_name: toolName, tool_args: { query: "q" } },
+              execOptions("call-file"),
+            );
+      const files = await db
+        .select({
+          path: schema.skillSandboxFilesTable.path,
+          data: schema.skillSandboxFilesTable.data,
+        })
+        .from(schema.skillSandboxFilesTable)
+        .innerJoin(
+          schema.skillSandboxesTable,
+          eq(
+            schema.skillSandboxesTable.id,
+            schema.skillSandboxFilesTable.sandboxId,
+          ),
+        )
+        .where(
+          eq(schema.skillSandboxesTable.conversationId, conversation?.id ?? ""),
+        );
+      return { content: toolResultContent(result), files };
+    }
+
+    test.for(["direct", "run_tool"] as const)(
+      "is saved to the sandbox and the model gets its path, not base64 (%s call)",
+      async (via) => {
+        const { content, files } = await fetchFile({ via, sandbox: true });
+
+        expect(files).toHaveLength(1);
+        expect(Buffer.from(files[0].data ?? "").equals(pdf)).toBe(true);
+        expect(files[0].path).toMatch(
+          /^\/home\/sandbox\/tool-results\/[\w-]+-Q3_report\.pdf$/,
+        );
+        expect(content).toContain("Here is the file:");
+        for (const fact of [
+          files[0].path,
+          "application/pdf",
+          `${pdf.length} bytes`,
+          sha256,
+        ]) {
+          expect(content).toContain(fact);
+        }
+        expect(content).not.toContain(pdf.toString("base64").slice(0, 40));
+      },
+    );
+
+    test.for([
+      { via: "direct", sandbox: false },
+      { via: "run_tool", sandbox: false },
+      { via: "direct", sandbox: true, suppressContentLogging: true },
+    ] as const)(
+      "is named as unopenable when it cannot be saved (%o)",
+      async (params) => {
+        const { content, files } = await fetchFile(params);
+
+        expect(files).toHaveLength(0);
+        expect(content).toContain("cannot be opened");
+        expect(content).toContain("application/pdf");
+        expect(content).toContain(`${pdf.length} bytes`);
+        expect(content).toContain(sha256);
+        expect(content).not.toContain(pdf.toString("base64").slice(0, 40));
+      },
+    );
   });
 
   test("shows the identity the gateway resolved, not one the server's tool definition claims", async () => {
@@ -1347,6 +1504,88 @@ describe("getChatMcpTools repeated-call circuit breaker", () => {
       MAX_IDENTICAL_TOOL_CALLS,
     );
   });
+});
+
+describe("getChatMcpTools knowledge search over the result size limit", () => {
+  /** A hit as long as a default chunk with both of its neighbours: about 6 KB. */
+  const longHit = (index: number) => ({
+    content: `Passage ${index}. ${'He said "yes". '.repeat(400)}`,
+    score: 1 - index / 100,
+    chunkIndex: 0,
+    metadata: null,
+    ref: `00000000-0000-4000-8000-00000000000${index}#0`,
+    citation: {
+      title: `Document ${index}`,
+      sourceUrl: null,
+      documentId: `00000000-0000-4000-8000-00000000000${index}`,
+      sourceId: null,
+      connectorType: null,
+    },
+  });
+  const hits = Array.from({ length: 10 }, (_, index) => longHit(index));
+
+  test.for([
+    {
+      mode: "called directly",
+      toolName: TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
+      args: { query: "passages" },
+    },
+    {
+      mode: "dispatched through run_tool",
+      toolName: TOOL_RUN_TOOL_FULL_NAME,
+      args: {
+        tool_name: TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
+        tool_args: { query: "passages" },
+      },
+    },
+  ])(
+    "$mode, gives the model whole hits and the citation instruction",
+    async (
+      { toolName, args },
+      { makeKnowledgeBase, makeKnowledgeBaseConnector },
+    ) => {
+      const { agent, org, baseParams } = await setupChatToolEnv({
+        gatewayTools: [externalTool(toolName)],
+      });
+      await f.seedAndAssignArchestraTools(agent.id);
+      const knowledgeBase = await makeKnowledgeBase(org.id);
+      await makeKnowledgeBaseConnector(knowledgeBase.id, org.id);
+      await AgentKnowledgeBaseModel.assign(agent.id, knowledgeBase.id);
+      vi.spyOn(hookDispatcherService, "fire").mockResolvedValue({
+        decision: "proceed",
+        runs: [],
+      });
+      vi.spyOn(queryService, "query").mockResolvedValue(hits);
+
+      const tools = await chatClient.getChatMcpTools(baseParams);
+      const result = await tools[toolName].execute?.(
+        args,
+        execOptions("knowledge-1"),
+      );
+
+      const text = toolResultContent(result);
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(
+        MAX_TOOL_RESULT_CONTEXT_BYTES,
+      );
+      const seenByModel = JSON.parse(text);
+      const kept = seenByModel.results.length;
+      expect(kept).toBeGreaterThan(1);
+      expect(kept).toBeLessThan(hits.length);
+      expect(seenByModel.results).toEqual(hits.slice(0, kept));
+      expect(seenByModel.totalChunks).toBe(kept);
+      expect(seenByModel.citationInstruction).toBe(QUOTE_CITATION_INSTRUCTION);
+      expect(seenByModel.omittedResults).toContain(`${hits.length - kept} `);
+
+      // The chat page builds the source chips from the structured copy when the
+      // result has one, so it must hold the same hits as the text.
+      const { structuredContent } = result as {
+        structuredContent?: { results: unknown[] };
+      };
+      if (structuredContent) {
+        expect(structuredContent.results).toEqual(seenByModel.results);
+      }
+    },
+  );
 });
 
 describe("getChatMcpTools validation-error parameter skeleton", () => {

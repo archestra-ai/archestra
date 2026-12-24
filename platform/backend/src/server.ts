@@ -183,8 +183,12 @@ import {
   registerStandaloneMetricsEndpoint,
 } from "./metrics-registration";
 import * as routes from "./routes";
-import { msTeamsWebhookRoutes } from "./routes/chatops";
+import {
+  msTeamsGeneratedImageRoutes,
+  msTeamsWebhookRoutes,
+} from "./routes/chatops";
 import { publicConfigRoutes } from "./routes/config";
+import { incomingEmailWebhookRoutes } from "./routes/incoming-email";
 import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import { HEALTH_PATH } from "./routes/route-paths";
 import { registerApiCompression } from "./server/api-compression";
@@ -524,17 +528,18 @@ const startMetricsServer = async () => {
 
 /**
  * Optional dedicated Fastify listener (ARCHESTRA_PUBLIC_ENDPOINTS_PORT) that
- * aliases the publicly-exposable endpoints on their own port. Currently that
- * is the MS Teams incoming webhook; other endpoints that must be reachable
- * from the Internet may join it later.
+ * aliases the publicly-exposable endpoints on their own port: the MS Teams
+ * incoming webhook, the signed image links in its messages, the incoming email
+ * webhook, and the webhook trigger endpoint.
  *
- * It registers the exact same route handler as the main server, and the main
- * API port keeps serving the endpoint in every configuration. The dedicated
+ * It registers the exact same route handlers as the main server, and the main
+ * API port keeps serving the endpoints in every configuration. The dedicated
  * port exists so a firewall can expose only the endpoints that must be
  * publicly reachable without exposing the whole API.
  *
- * As on the main port, the webhook authenticates in-route (Bot Framework JWT
- * validation), so the auth plugin is not registered here.
+ * As on the main port, each authenticates in-route (Bot Framework JWT
+ * validation, an image link's signed token, the email subscription's client
+ * state, a webhook trigger's signature), so the auth plugin is not registered here.
  */
 let publicEndpointsServerInstance: FastifyInstanceWithZod | null = null;
 
@@ -550,10 +555,13 @@ const startPublicEndpointsServer = async () => {
   server.get(HEALTH_PATH, () => ({ status: "ok" }));
 
   await server.register(msTeamsWebhookRoutes);
+  await server.register(msTeamsGeneratedImageRoutes);
+  await server.register(incomingEmailWebhookRoutes);
+  await server.register(eeRoutes.webhookTriggerIngressRoutes);
 
   await server.listen({ port: publicEndpointsPort, host });
   server.log.info(
-    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook endpoint)`,
+    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook, MS Teams image, incoming email and webhook trigger endpoints)`,
   );
 };
 

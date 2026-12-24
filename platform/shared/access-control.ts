@@ -667,6 +667,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetClientConnectionPlan]: {},
   [RouteId.RefreshClientConnectionPlan]: {},
   [RouteId.PrepareClientConnectionSetups]: {},
+  [RouteId.CheckClientConnectionSetups]: {},
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},
@@ -1852,6 +1853,16 @@ export const requiredEndpointPermissionsMap: Partial<
     organizationSettings: ["read"],
   },
   // Schedule Trigger Routes
+  // Webhook triggers: agent read or update access, checked in the service
+  // (requireAgentAccess) like the agent routes themselves.
+  [RouteId.GetWebhookTriggers]: {},
+  [RouteId.CreateWebhookTrigger]: {},
+  [RouteId.GetWebhookTrigger]: {},
+  [RouteId.UpdateWebhookTrigger]: {},
+  [RouteId.DeleteWebhookTrigger]: {},
+  [RouteId.EnableWebhookTrigger]: {},
+  [RouteId.DisableWebhookTrigger]: {},
+  [RouteId.GetWebhookTriggerDeliveries]: {},
   [RouteId.GetScheduleTriggers]: {
     project: ["read"],
   },

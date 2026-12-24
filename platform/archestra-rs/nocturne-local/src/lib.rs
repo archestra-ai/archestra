@@ -14,6 +14,7 @@ pub mod job;
 pub mod llm;
 pub mod local;
 pub mod pipeline;
+pub mod policy;
 pub mod report;
 pub mod score;
 pub mod store;

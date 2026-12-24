@@ -515,8 +515,16 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/organization/mcp-preset-entries", []),
   ...getJson("/api/connected-clients", { appSignedIn: false, clients: [] }),
   ...getJson("/api/connected-devices", []),
+  // The CLI's login command on the Connect page carries a setup code.
+  ...postJson("/api/desktop-devices/setup-codes", {
+    setupCode: "mock-setup-code",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  }),
   ...getJson("/api/chat/agents/:agentId/mcp-tools", []),
   ...getJson("/api/projects", paginated([], { limit: 20 })),
+  // The agents table asks each row's schedules; none by default. The
+  // schedule review mode registers its own list above.
+  ...getJson("/api/schedule-triggers", paginated([], { limit: 25 })),
   ...getJson("/api/apps", {
     data: [],
     pagination: {

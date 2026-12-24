@@ -103,7 +103,7 @@ jobs:
           # Read-only: the publish paths own cache export for these images.
           cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-amd64
       - name: Log in to Docker Hub
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}

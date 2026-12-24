@@ -42,6 +42,7 @@ import { msTeamsDirectory } from "@/agents/chatops/ms-teams-directory";
 import { resolveMSTeamsUserEmail } from "@/agents/chatops/ms-teams-user";
 import { getMsTeamsSignInRedirectUri } from "@/agents/chatops/ms-teams-user-sign-in";
 import { slackAppFactory } from "@/agents/chatops/slack-app-factory";
+import { describeSlackAppMismatch } from "@/agents/chatops/slack-app-match";
 import SlackProvider from "@/agents/chatops/slack-provider";
 import TelegramProvider from "@/agents/chatops/telegram-provider";
 import {
@@ -850,7 +851,9 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
  * image from a URL and cannot take its bytes. Public: the signed token names
  * the one file it serves, its owner and an expiry.
  */
-const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (fastify) => {
+export const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (
+  fastify,
+) => {
   fastify.get(
     `${MS_TEAMS_GENERATED_IMAGE_PATH}/:token`,
     {
@@ -3394,17 +3397,21 @@ function assertSlackStarted(config: SlackDbConfig, agentId?: string): void {
 
 /**
  * Check Slack credentials before saving them: the bot token with auth.test,
- * and for Socket Mode the app-level token by opening a connection.
+ * and for Socket Mode the app-level token by opening a connection, and that
+ * both tokens are of the same Slack app.
  */
 async function validateSlackCredentials(config: {
   enabled: boolean;
   botToken: string;
+  appId: string;
   connectionMode: ChatOpsConnectionMode;
   appLevelToken: string;
 }): Promise<void> {
+  const botClient = makeSlackCheckClient(config.botToken);
+  let botId: string | undefined;
   if (config.enabled && config.botToken) {
     try {
-      await makeSlackCheckClient(config.botToken).auth.test();
+      botId = (await botClient.auth.test()).bot_id;
     } catch (error) {
       throwIfSlackUnreachable(error, config.connectionMode);
       throw new ApiError(
@@ -3428,6 +3435,19 @@ async function validateSlackCredentials(config: {
         "Invalid Slack App-Level Token — could not open a Socket Mode connection. Please check your App-Level Token.",
       );
     }
+
+    let mismatch: string | null;
+    try {
+      mismatch = await describeSlackAppMismatch({
+        client: botClient,
+        botId,
+        config,
+      });
+    } catch (error) {
+      throwIfSlackUnreachable(error, config.connectionMode);
+      throw error;
+    }
+    if (mismatch) throw new ApiError(400, mismatch);
   }
 }
 

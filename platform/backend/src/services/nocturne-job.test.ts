@@ -18,6 +18,7 @@ import {
 } from "@/models";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
+import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import NocturneApplyModel from "@/models/nocturne-apply";
 import { nocturneEvidence } from "@/models/nocturne-evidence";
 import NocturneLabelModel from "@/models/nocturne-label";
@@ -44,6 +45,7 @@ import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
 import { handleNocturneRun } from "./nocturne-job";
+import { nocturneCore } from "./nocturne-pipeline/core";
 import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
 import { getNocturneSettings } from "./nocturne-settings";
 
@@ -297,6 +299,8 @@ type AgentTurn = {
   results: Array<Record<string, unknown> & { status: string }>;
   /** The insights of the agent's accepted submissions so far. */
   covered: string[];
+  /** The insights whose skip was refused for an open proposal so far. */
+  pending: string[];
 };
 
 type AgentCall = { name: string; args: Record<string, unknown> };
@@ -359,7 +363,18 @@ function agentTurn(body: ProviderRequest): AgentTurn {
       : null,
     results,
     covered,
+    pending: body.messages.flatMap(({ role, content }) =>
+      role === "tool" ? openProposalInsights(content) : [],
+    ),
   };
+}
+
+/** The insights of the open proposals a refused skip shows, as fenced JSON. */
+function openProposalInsights(content: string): string[] {
+  const shown = /```json\n([\s\S]*)\n```/.exec(content)?.[1];
+  if (!shown) return [];
+  const proposals = JSON.parse(shown) as Array<{ insight_ids: string[] }>;
+  return proposals.flatMap(({ insight_ids }) => insight_ids);
 }
 
 /** A tool's result: a JSON object, or a file tool's plain text (no status). */
@@ -429,9 +444,13 @@ function resolve(brief: AgentBrief, target: object = RULE_TARGET): AgentCall {
 /** Stands for {@link finishFor} of the turn in an agent script. */
 const FINISH: AgentCall = { name: "finish_curation", args: { skipped: [] } };
 
-/** Finishes with every insight the agent got no accepted proposal for. */
-function finishFor({ brief, covered }: AgentTurn): AgentCall {
+/**
+ * Finishes with every insight the agent got no accepted proposal for; an open
+ * proposal on one stands.
+ */
+function finishFor({ brief, covered, pending: open }: AgentTurn): AgentCall {
   const done = new Set(covered);
+  const pending = new Set(open);
   return {
     name: "finish_curation",
     args: {
@@ -439,7 +458,9 @@ function finishFor({ brief, covered }: AgentTurn): AgentCall {
         .filter(({ insight_id }) => !done.has(insight_id))
         .map(({ insight_id }) => ({
           insight_id,
-          category: "not_actionable",
+          category: pending.has(insight_id)
+            ? "pending_stands"
+            : "not_actionable",
           detail: "no grounded change",
         })),
     },
@@ -2987,6 +3008,57 @@ describe("the Curator stage", () => {
     expect(existsSync(dir)).toBe(false);
   });
 
+  test("a rule section two people's sessions had no use for is an insight of its repository, one insight across runs", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    const text = "# Agents\n\nRun the tests with `make test`.\n";
+    const { sections } = nocturneCore.checkoutIndex({
+      repo: CANONICAL,
+      files: [{ path: "AGENTS.md", text }],
+    });
+    await nocturneTransaction((tx) =>
+      tx.update(schema.nocturneRecordsTable).set({
+        tasks: [
+          {
+            id: "t0",
+            did: "Shipped a release",
+            skill: null,
+            steps: "",
+            contentHash: sha256("Shipped a release"),
+          },
+        ],
+        loads: {
+          skills: [],
+          folders: ["~/app"],
+          sections: sections["AGENTS.md"].map(({ id }) => id),
+          used: [],
+        },
+      }),
+    );
+    const model = serveModel(undefined, () => [FINISH]);
+
+    expect(await runRow(await world.run())).toMatchObject({ status: "done" });
+
+    expect(model.turns[0].brief.insights).toHaveLength(2);
+    const loads = async () =>
+      (await db.select().from(schema.nocturneInsightsTable)).filter(
+        ({ kind }) => kind === "load",
+      );
+    const [first, ...others] = await loads();
+    expect(others).toEqual([]);
+    expect(first.noChange).toMatchObject({ category: "not_actionable" });
+    const entries = await db
+      .select()
+      .from(schema.nocturneInsightEntriesTable)
+      .where(eq(schema.nocturneInsightEntriesTable.insightId, first.id));
+    expect(entries.map(({ entryId }) => entryId)).toEqual(["t0", "t0", "t0"]);
+
+    await fourthSession(world);
+    await world.run();
+    expect((await loads()).map(({ id }) => id)).toEqual([first.id]);
+  });
+
   test("a fact is a whole token outside lockfiles, and a rule that a doc states is no rule", async ({
     world,
   }) => {
@@ -3354,6 +3426,85 @@ describe("the Curator stage", () => {
     expect(model.turns[0]?.brief).toMatchObject({
       repo_skill_names: ["deploy"],
     });
+  });
+
+  test("policy rules are kept with their handoff only when they stop the risk and let the usual call through", async ({
+    world,
+  }) => {
+    const { enabled } = config.openappa;
+    config.openappa.enabled = true;
+    onTestFinished(() => {
+      config.openappa.enabled = enabled;
+    });
+    const content = `[policy]
+version = 2
+[[policy.tool]]
+name = "mail__send"
+delta = {}
+[[policy.tool]]
+name = "mail__read"
+delta = {}
+[[policy.authority]]
+name = "hitl"
+permits = { attention = ["human-approval"] }
+[externals.authorities.hitl]
+builtin = "hitl"
+`;
+    await GuardrailsPolicyModel.save({
+      organizationId: world.organization.id,
+      updatedBy: world.alice.id,
+      content,
+      contentHash: sha256(content),
+      expectedRevision: 0,
+    });
+    await threeSessions(world);
+    const target = { kind: "repo_handoff" };
+    const send = "mcp/mail/send {}\n";
+    const draft = {
+      rules: `[[policy.tool]]
+name = "mail__send"
+delta = {}
+requires = { attention = ["human-approval"] }
+`,
+      risk: `${send}expect authority hitl\n`,
+      allowed: "mcp/mail/read {}\nexpect allow\n",
+    };
+    const handOff = (brief: AgentBrief, policy: typeof draft) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        handoff: {
+          title: "Mail to everyone goes out unasked",
+          owner: "coding_agent",
+          problem: "The deploy login mail went to everyone.",
+          recommended_action: "Ask a person before mail to everyone.",
+          done_condition: "Mail to everyone waits for approval.",
+          policy,
+        },
+      });
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief, target)],
+          [handOff(brief, { ...draft, risk: `${send}expect allow\n` })],
+          [handOff(brief, draft)],
+        ][n] ?? [FINISH],
+    );
+
+    expect(await runRow(await world.run())).toMatchObject({ status: "done" });
+
+    expect(model.turns.at(-1)?.results.map(({ status }) => status)).toEqual([
+      "resolved_scope",
+      "rejected",
+      "accepted",
+    ]);
+    const [proposal, ...others] = await db
+      .select()
+      .from(schema.nocturneProposalsTable);
+    expect(others).toEqual([]);
+    expect(proposal.body.handoff?.policy).toMatchObject(draft);
   });
 
   test("a dismissed handoff holds back its own problem only, and a run hands each problem off once", async ({

@@ -256,7 +256,10 @@ function focusedInstructions(
     });
   const guard = startupGuardStem(client);
   if (!details || !guard) {
-    return client === "cursor" ? cursorInstructions(target) : null;
+    if (client === "cursor") return cursorInstructions(target);
+    return client === "antigravity"
+      ? antigravityInstructions(target, programApps)
+      : null;
   }
   const label = INSTALLER_CLIENT_LABELS[client];
   const withOrigin = (text: string) =>
@@ -320,6 +323,9 @@ function programSteps(params: {
   const { client } = params;
   // The receipt names the address the program connected to: this origin.
   const { origin } = params.target;
+  const setup = GUARD_CLIENTS[client]
+    ? "the setup and its\nstartup check"
+    : "the setup";
   return {
     inventory: `- The archestra program: run archestra disconnect --list --json. It changes nothing.
   When it lists ${client} with its deployment at ${origin}, the program removes that
@@ -330,8 +336,7 @@ function programSteps(params: {
     remove: `### If the archestra program lists it
 
 Run archestra disconnect ${client} (with the full path from step 1 when archestra is not on
-PATH). It asks nothing, opens no browser and needs no sign-in. It removes the setup and its
-startup check from this computer, and revokes this computer's setup on ${origin}. The
+PATH). It asks nothing, opens no browser and needs no sign-in. It removes ${setup} from this computer, and revokes this computer's setup on ${origin}. The
 user's other computers stay connected. A setup of an earlier version left nothing to revoke
 it with: the program removes it from this computer and says that ${origin} still lists it.
 Pass that on in your report. It keeps a value that the user changed after the
@@ -423,6 +428,48 @@ Do not ask the user to check a settings page, their rules or their plugins, and 
 explain the step. Add a second step only for something these instructions could not do:
 a line the helper printed with "Could not disconnect", a command it printed to run, or a
 setting the by-hand steps ask the user to change.`,
+  });
+}
+
+/**
+ * Antigravity is set up only by the `archestra` program, so the program
+ * removes it. The steps by hand are for a computer that no longer has the
+ * program, or has lost its record of the setup.
+ */
+function antigravityInstructions(
+  target: DeploymentTarget,
+  programApps: ReadonlySet<InstallerClientId>,
+): string {
+  const { origin, host } = target;
+  const program = programApps.has("antigravity")
+    ? programSteps({ target, client: "antigravity" })
+    : null;
+  return instructions({
+    target,
+    label: INSTALLER_CLIENT_LABELS.antigravity,
+    inventory: `${program ? `${program.inventory}\n` : ""}Paths start at the user's home folder. The Antigravity app, its IDE and its CLI (agy) share them.
+- MCP server in ~/.gemini/config/mcp_config.json: the entry in mcpServers whose args have
+  mcp-gateway and ${origin}. Its key is the gateway's name, SERVER_NAME below.
+- Allow rules in ~/.gemini/antigravity-cli/settings.json: the entries of permissions.allow
+  that start with mcp(SERVER_NAME/.
+- Skills and plugins: folders in ~/.gemini/config/plugins/ that the program made. The files
+  ~/.archestra/connect/antigravity/*.json name each such folder and the files in it.
+
+Not part of this connection: ~/.gemini also holds the settings of Gemini CLI, and the
+user's own MCP servers, plugins and skills. Leave them as they are.`,
+    remove: `${program ? `${program.remove}\n\n` : ""}### Otherwise, by hand
+
+- Remove the allow rules and the MCP server found above, and keep the user's own entries.
+- In each such folder, delete only the files that the program's file names. Delete the
+  folder if it is then empty, and that file of the program last. If no file of the program
+  names a folder, do not delete it: tell the user its path and that it may hold skills
+  from ${host}.
+- Delete the address that the program fetched them from, which holds a credential: the
+  *.link files beside those *.json files, or, with none there, the "ai.archestra.cli"
+  entries of the system's credential store whose account starts with "antigravity-skills".
+  Do not print them.`,
+    finish:
+      "Tell the user to quit Antigravity and open it again, and to remove any allow rule for the gateway that they added in the app under Settings, then Permissions.",
   });
 }
 

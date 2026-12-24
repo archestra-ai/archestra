@@ -89,6 +89,7 @@ const CLIENT_LABELS: Record<string, string> = {
   "copilot-cli": "Copilot CLI",
   codex: "Codex",
   cursor: "Cursor",
+  antigravity: "Antigravity",
 };
 
 /**

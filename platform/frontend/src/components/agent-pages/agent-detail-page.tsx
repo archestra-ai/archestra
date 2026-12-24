@@ -67,6 +67,7 @@ import {
   useGuardedInAppNavigation,
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
+import { AgentWebhookTriggersSection } from "@/components/webhook-triggers/agent-webhook-triggers-section";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useAgentRuns } from "@/lib/agent-runtime.query";
 import {
@@ -889,6 +890,15 @@ function AgentDetails({
                   runBlock={runBlock}
                   agentId={agent.id}
                   agentName={agent.name}
+                />
+              )}
+            {overviewOnly &&
+              section === "general" &&
+              kind === "agent" &&
+              !isBuiltIn && (
+                <AgentWebhookTriggersSection
+                  agentId={agent.id}
+                  canEdit={canEdit}
                 />
               )}
             {activeFormGroups.length > 0 && (

@@ -41,7 +41,7 @@ export function batteryStatusHint(params: {
   const { credentials, servers } = battery;
   switch (batteryTableStatus(battery)) {
     case "credential": {
-      if (credentials.some(({ key }) => key === null))
+      if (credentials.some(({ key, optional }) => key === null && !optional))
         return "Choose a credential for this battery. Open the battery and select one under Credentials.";
       return credentials.length === 1
         ? `The credential ${credentials[0].key} has no value for the organization. ${ADD_VALUE}`

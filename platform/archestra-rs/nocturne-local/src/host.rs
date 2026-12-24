@@ -11,6 +11,7 @@ use nocturne_core::fit::Edit;
 use nocturne_core::host_tools::{
     BaseRead, Facts, Need, Receipt, ToolCall, ToolRequest, ToolResult, ToolScope, ToolStep, step,
 };
+use nocturne_core::policy::{Replay, Replayed, Verdict};
 use nocturne_core::sink::Routed;
 use nocturne_curator_agent::claude::{AgentReport, CallObserver};
 use nocturne_curator_agent::ipc::{
@@ -25,6 +26,7 @@ use tokio::net::{UnixListener, UnixStream};
 use crate::artifacts::Artifacts;
 use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
 use crate::local::Snapshot;
+use crate::policy::LocalPolicy;
 use crate::store::types::NewTurn;
 use crate::store::{Store, StoreError};
 
@@ -73,6 +75,7 @@ pub struct ScopeHost {
     floor: TeamFloor,
     snapshot: Option<Arc<Snapshot>>,
     store: Option<Arc<dyn Store>>,
+    policy: Option<Arc<LocalPolicy>>,
     pub log: ScopeLog,
 }
 
@@ -83,6 +86,7 @@ impl ScopeHost {
         floor: TeamFloor,
         snapshot: Option<Arc<Snapshot>>,
         store: Option<Arc<dyn Store>>,
+        policy: Option<Arc<LocalPolicy>>,
         earlier: Vec<Vec<Receipt>>,
     ) -> Self {
         let at = earlier.len();
@@ -104,6 +108,7 @@ impl ScopeHost {
             floor,
             snapshot,
             store,
+            policy,
             log: ScopeLog::default(),
         }
     }
@@ -128,6 +133,7 @@ impl ScopeHost {
             .bases
             .retain(|b| b.text.is_some() || b.unfit.is_some());
         (facts.pending_handoff, facts.proposed_before) = (None, None);
+        facts.replay = None;
         let done = loop {
             match step(&self.request, self.floor) {
                 ToolStep::Done(done) => break done,
@@ -197,6 +203,22 @@ impl ScopeHost {
                 facts.pending_handoff = Some(match &self.store {
                     Some(store) => store.has_pending_handoff(&intent_key.0)?,
                     None => false,
+                });
+            }
+            Need::Replay(draft) => {
+                facts.replay = Some(match &self.policy {
+                    Some(policy) => policy.replay(&draft).unwrap_or_else(|e| {
+                        let failed = || Replayed {
+                            risk: Verdict::CannotRun(e.to_string()),
+                            allowed: Verdict::CannotRun(e.to_string()),
+                        };
+                        Replay::Ran {
+                            current: failed(),
+                            proposed: failed(),
+                            repository: None,
+                        }
+                    }),
+                    None => Replay::NoPolicy,
                 });
             }
             Need::ProposedBefore {
@@ -668,7 +690,7 @@ mod tests {
         let personal = BTreeMap::from([(crate::local::OWNER, setup)]);
         scope.context.personal = serde_json::from_value(json!(personal)).unwrap();
         let floor = TeamFloor::local(std::num::NonZeroU32::MIN);
-        let mut host = ScopeHost::new(scope, floor, None, None, Vec::new());
+        let mut host = ScopeHost::new(scope, floor, None, None, None, Vec::new());
         let args = json!({"target": {"kind": "personal_rule"}, "citations": ["sess-a", "sess-b"]});
         let call: ToolCall = serde_json::from_value(json!({ "resolve_target": args })).unwrap();
         for _ in 0..2 {

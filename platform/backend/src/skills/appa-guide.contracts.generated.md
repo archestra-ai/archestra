@@ -1620,8 +1620,9 @@ OpenAPPA evaluates root declarations before included files, processing included 
 - Included files cannot include other files.
 - Included files cannot override deployment-wide settings. The sole exception is `confined_results` under `[policy.deployment]`: included files may append tools they declare. Included files must not set `[policy.deployment] hint`.
 - Root declarations for `[[policy.annotator]]` or `[[policy.sanitizer]]` replace included components sharing the same name. Omitted fields in the replacement are not inherited.
+- A root binding under `[externals.annotators]` replaces an included binding with the same name. It inherits no field of the included binding, so the replacement never receives the credentials that the included binding names.
 - Two included files cannot declare the same annotator name. They also cannot both declare an annotator or sanitizer that the root declares. OpenAPPA refuses such a configuration at load.
-- Multiple files cannot configure the same external component name within the same category (e.g. two `[externals.sanitizers.clean]` blocks).
+- Otherwise, multiple files cannot configure the same external component name within the same category (e.g. two `[externals.sanitizers.clean]` blocks).
 
 See [Batteries](/batteries) for pre-packaged policy bundles.
 
@@ -1704,6 +1705,24 @@ If a command requires credentials, specify `token_env` with an environment varia
 
 OpenAPPA does not require credential variables to be present at policy load time; the process must handle missing credentials at runtime.
 
+### Session principal credentials
+
+A command can act for the [session principal](#session-principal). Three fields of its binding control this:
+
+| Field | Effect |
+|---|---|
+| `principal_token_env` | One variable name or a list. The command gets the credentials that the session principal supplied under these names. The command also gets `APPA_PRINCIPAL`. |
+| `principal = true` | The command gets `APPA_PRINCIPAL` only. |
+| `principal_token_fallback` | One variable of the same binding's `token_env`. If the session principal did not supply a credential, and this variable has a value, the command starts without a credential of the principal. |
+
+`APPA_PRINCIPAL` contains the email address of the session principal. Names in `principal_token_env` must start with `APPA_PROVIDER_`. A name must not be in `token_env` too.
+
+If the session has no principal, or the principal did not supply a credential, OpenAPPA does not start the command, and the consult has no answer. For an audience source, a sanitizer, or an annotator without `on_no_answer`, the call is refused. An annotator with `on_no_answer` uses that fallback. An authority does not approve. A context provider reports an error in place of its facts, and the annotator still judges the call. OpenAPPA does not use a variable of its own environment or a `token_env` credential instead, unless `principal_token_fallback` names that credential. `principal_token_fallback` needs exactly one variable in `principal_token_env`.
+
+A person supplies a credential with `APPA_BATTERY_TARGET=multi-user appa ui --battery <name> --principal <address>`. OpenAPPA keeps it in the credential store beside the root config, separately for each principal.
+
+In a battery, only the policy file of the `multi-user` target can contain these fields.
+
 ### The consult request
 
 Consult requests send a standardized JSON payload to external components across HTTP and local command transports:
@@ -1738,7 +1757,7 @@ Payload structure by component kind:
 | Kind | `declaration` contents | `artifact` contents | Expected `answer` contents |
 |---|---|---|---|
 | `authority` | `hint`, `permits` | `tool`, `arguments`, `requirements` | `ruling`, optional `reason` |
-| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body` | `body` |
+| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body`; `arguments` for the result of a tool call | `body` |
 | `annotation` | `hint`, optional `deployment_hint` and `context_hints`, `inputs`, `trust_ranks`, `audiences`, `attention_marks`, `effects` | `args`, `context` | `delta`, optional `forwards`, `requires`, `emits` |
 | `audience` | `templates` | `selector` or `member` | `members` or `principal` |
 | `context` | Empty | `tool`, `arguments`, optional `cwd` | Arbitrary JSON or `null` |
@@ -1748,6 +1767,8 @@ In audience requests, `declaration.templates` lists the selector templates decla
 OpenAPPA pins membership responses in the audit record alongside the decision. If an evaluation pauses for approval or remediation, cached membership responses are reused when execution resumes. Fresh decisions execute new membership queries. Replaying recorded decisions reuses saved responses without contacting external services.
 
 Consult requests never expose the agent's full trajectory label, history, or conversation transcript. Components process input data in `artifact` strictly within the bounds specified by `declaration`. Context requests uniquely include `cwd`, and context answers are passed directly to annotators without engine validation.
+
+For the result of a tool call, a sanitizer also gets the `arguments` of that call. It can then compare the result with what the agent asked for. A child agent return has no `arguments`. In a request to rewrite arguments, `body` contains them. OpenAPPA does not send the `arguments` field to a model (`claude-code` or `llm`).
 
 Components must respond with `{"version":1,"answer":{...}}` containing fields corresponding to their component type. Additional top-level fields are rejected.
 

@@ -216,7 +216,8 @@ function withProxySuffix(url: string): string {
 
 /**
  * The earlier setup's gateway, else the admin's default, else the person's
- * own.
+ * own. An earlier setup's gateway that the person can no longer use counts as
+ * none; an earlier setup made without one stays without.
  */
 async function defaultGatewayId(params: {
   organization: Organization;
@@ -230,8 +231,9 @@ async function defaultGatewayId(params: {
     (await findAccessibleGateway({ agentId, organizationId, userId }))
       ? agentId
       : null;
-  if (previous) return reachable(previous.mcpGatewayId);
+  if (previous && !previous.mcpGatewayId) return null;
   return (
+    (await reachable(previous?.mcpGatewayId)) ??
     (await reachable(organization.connectionDefaultMcpGatewayId)) ??
     (
       await AgentModel.ensurePersonalMcpGateway({

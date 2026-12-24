@@ -47,6 +47,8 @@ pub(crate) struct StepCx<'a> {
     pub earlier: &'a Earlier,
     /// What Claude Desktop's steps reach outside the files.
     pub desktop: &'a dyn super::desktop::Services,
+    /// What the plugins of Antigravity share in this run.
+    pub antigravity: &'a super::antigravity::Shared,
     /// The person's request to cancel: a sign-in in the browser hears it.
     pub cancel: &'a super::cancel::CancelRequest,
     /// No person asked for this run: a step opens no page in the browser.
@@ -192,6 +194,10 @@ pub(crate) fn apply(
         Action::ClaudeDesktopMarketplace(marketplace) => {
             super::desktop::marketplace::apply(step, marketplace, cx, record)
         }
+        Action::LocalGateway(gateway) => {
+            super::desktop::local_gateway::write(step, gateway, cx, record)
+        }
+        Action::AntigravityPlugin(plugin) => super::antigravity::apply(step, plugin, cx, record),
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -310,9 +316,17 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
             super::desktop::credential::holds(credential, cx)
         }
         Action::ClaudeDesktopGateway(gateway) => super::desktop::gateway::holds(gateway, cx),
-        Action::ClaudeDesktopLocalGateway(gateway) => {
+        Action::ClaudeDesktopLocalGateway(gateway) | Action::LocalGateway(gateway) => {
             super::desktop::local_gateway::holds(gateway, cx)
         }
+        // As a command that failed with a warning.
+        Action::AntigravityPlugin(plugin)
+            if plugin.on_failure.is_some()
+                && entries.iter().all(|entry| entry.before.is_none()) =>
+        {
+            true
+        }
+        Action::AntigravityPlugin(plugin) => super::antigravity::holds(plugin, cx),
         Action::ClaudeDesktopMarketplace(marketplace) => {
             super::desktop::marketplace::holds(marketplace, cx)
         }

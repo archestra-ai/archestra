@@ -276,6 +276,31 @@ const LAYOUTS: Record<PluginClientType, StarterLayout> = {
       [".mcp.json", "MCP servers the plugin adds"],
     ],
   },
+  antigravity: {
+    client: "Antigravity",
+    manifestPath: "plugin.json",
+    hooksPath: "hooks.json",
+    manifest: ({ slug, name, description }) => ({
+      name: slug,
+      displayName: name,
+      description,
+    }),
+    // The top level names groups of hooks, each with its events.
+    hooks: ({ command }) => ({
+      "session-start": { SessionStart: [{ type: "command", command }] },
+    }),
+    // Antigravity runs a plugin's hooks in the plugin's folder.
+    pluginRoot: ".",
+    output: (message) =>
+      JSON.stringify({
+        injectSteps: [{ systemMessage: { systemMessage: message } }],
+      }),
+    moreFolders: [
+      ["agents/", "subagents, one Markdown file each"],
+      ["rules/", "rules: AGENTS.md always applies"],
+      ["mcp_config.json", "MCP servers the plugin adds"],
+    ],
+  },
 };
 
 function starterShell(platforms: PluginPlatform[]): StarterShell {

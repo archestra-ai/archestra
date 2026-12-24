@@ -19,8 +19,9 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::ipc::{
-    CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, ResolveTargetArgs,
-    ResolveTargetResult, SkipReason, Skipped, SubmitProposalArgs, SubmitProposalResult,
+    CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, PendingProposal,
+    ResolveTargetArgs, ResolveTargetResult, SkipReason, Skipped, SubmitProposalArgs,
+    SubmitProposalResult,
 };
 use crate::model_args::{ModelResolveTargetArgs, ModelSubmitProposalArgs};
 use crate::relay::{HostLink, lock};
@@ -243,6 +244,46 @@ pub struct InsightSummary {
     pub evidence_file: Option<String>,
 }
 
+/// The insights of the scope, and the open proposals of earlier runs that answer some of them.
+struct ScopeInsights {
+    all: BTreeSet<InsightId>,
+    pending: Vec<PendingProposal>,
+}
+
+impl ScopeInsights {
+    /// A skip says what becomes of the open proposal, or it would stay in front of people with
+    /// nobody having decided so. All that the batch leaves open are told of at once.
+    fn check(&self, batch: &BTreeMap<InsightId, Skipped>) -> Result<(), FinishRefusal> {
+        let mut left_open = BTreeSet::new();
+        for (id, skipped) in batch {
+            let of_pending = matches!(
+                skipped.category,
+                SkipReason::PendingStands | SkipReason::WithdrawPending
+            );
+            let has_pending = self.pending.iter().any(|p| p.insight_ids.contains(id));
+            match (has_pending, of_pending) {
+                (true, false) => {
+                    left_open.insert(id);
+                }
+                (false, true) => return Err(FinishRefusal::NothingPending(id.clone())),
+                (true, true) | (false, false) => {}
+            }
+        }
+        if left_open.is_empty() {
+            return Ok(());
+        }
+        let told = self.pending.iter().filter_map(|p| {
+            let ids = p.insight_ids.iter().filter(|id| left_open.contains(id));
+            let insight_ids: Vec<InsightId> = ids.cloned().collect();
+            (!insight_ids.is_empty()).then(|| PendingProposal {
+                insight_ids,
+                ..p.clone()
+            })
+        });
+        Err(FinishRefusal::PendingLeftOpen(told.collect()))
+    }
+}
+
 /// Deterministic progress ledger reconstructed from replayed tool calls.
 #[derive(Default)]
 struct CuratorLedger {
@@ -270,20 +311,20 @@ impl CuratorLedger {
         self.covered.contains(id) || self.skipped.contains_key(id)
     }
 
-    /// Atomically validates `entries` against `known_insights` and `self.covered`, then commits
+    /// Atomically validates `entries` against `known` and `self.covered`, then commits
     /// them into `self.skipped`. Returns `(accepted_count, newly_added_count)`.
     /// When `drop_invalid` is true (last-turn salvage), invalid entries are dropped instead of
     /// failing the batch.
     fn record_skips(
         &mut self,
         entries: Vec<Skipped>,
-        known_insights: &BTreeSet<InsightId>,
+        known: &ScopeInsights,
         drop_invalid: bool,
     ) -> Result<(usize, usize), FinishRefusal> {
         let mut staged: BTreeMap<InsightId, Skipped> = BTreeMap::new();
         for skipped in entries {
             let id = &skipped.insight_id;
-            if !known_insights.contains(id) {
+            if !known.all.contains(id) {
                 if drop_invalid {
                     continue;
                 }
@@ -306,6 +347,10 @@ impl CuratorLedger {
             }
             staged.insert(id.clone(), skipped);
         }
+        // With no turn left to correct it, the reason given is worth more than none.
+        if !drop_invalid {
+            known.check(&staged)?;
+        }
         let accepted = staged.len();
         let before = self.skipped.len();
         self.skipped.extend(staged);
@@ -319,11 +364,14 @@ pub fn build_tools(
     evidence_dir: Option<&Path>,
     link: &Arc<HostLink>,
     insights: Vec<InsightSummary>,
+    pending: &[PendingProposal],
     max_turns: usize,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 ) -> ToolMap {
-    let known_insights: Arc<BTreeSet<InsightId>> =
-        Arc::new(insights.iter().map(|i| i.insight_id.clone()).collect());
+    let known_insights = Arc::new(ScopeInsights {
+        all: insights.iter().map(|i| i.insight_id.clone()).collect(),
+        pending: pending.to_vec(),
+    });
     let insights = Arc::new(insights);
     let ledger = Arc::new(Mutex::new(CuratorLedger::default()));
     let has_evidence = evidence_dir.is_some();
@@ -1097,7 +1145,7 @@ impl Tool for SubmitProposalTool {
                     },
                     "removals": {
                         "type": ["array", "null"],
-                        "description": "Why each passage the edits take out may go; it pays for growth elsewhere. because dead: names is the path or command of the passage the repository no longer has. because stated: file has quote, verbatim, once the change is applied (a duplicate, or where the text moves to); the passage pays for no more than the quote is long. Leave the fields of the other reason out, empty or null.",
+                        "description": "Why each passage the edits take out may go; it pays for growth elsewhere. because dead: names is the path or command of the passage the repository no longer has. because stated: file has quote, verbatim, once the change is applied (a duplicate, or where the text moves to; never a shorter wording in the same file); the passage pays for no more than the quote is long. Leave the fields of the other reason out, empty or null.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1119,7 +1167,18 @@ impl Tool for SubmitProposalTool {
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
                             "problem": {"type": "string", "description": "The observed symptoms and their impact."},
                             "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
-                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."}
+                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."},
+                            "policy": {
+                                "type": ["object", "null"],
+                                "description": "Only for a repo_handoff of owner coding_agent that answers a Risk insight, when /evidence/policy is there: rules to add to the APPA policy. The host replays both traces on the policy as it is and with the rules, and rejects the handoff unless the rules stop the risk, which the policy lets through now, and nothing of `allowed`.",
+                                "properties": {
+                                    "rules": {"type": "string", "description": "TOML: [[policy.tool]] tables only."},
+                                    "risk": {"type": "string", "description": "An .appa trace of the risky calls; the last one expects `authority hitl` or `deny`, the ones before it `allow`."},
+                                    "allowed": {"type": "string", "description": "An .appa trace of the closest ordinary work, the same tools with their usual arguments, every call expecting `allow`."}
+                                },
+                                "required": ["rules", "risk", "allowed"],
+                                "additionalProperties": false
+                            }
                         },
                         "required": ["title", "owner", "problem", "recommended_action", "done_condition"],
                         "additionalProperties": false
@@ -1217,7 +1276,7 @@ fn skipped_items_schema() -> Value {
                 "category": {
                     "type": "string",
                     "enum": SkipReason::ALL,
-                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: its entry of pending_proposals is still the right change. withdraw_pending: that proposal no longer helps; it is hidden from people."
+                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: only after a skip was refused for its open proposal: that proposal is worth acting on as it is. withdraw_pending: that proposal no longer helps; it is hidden from people."
                 },
                 "detail": {"type": "string"}
             },
@@ -1235,7 +1294,7 @@ struct SkipInsightsArgs {
 
 struct SkipInsightsTool {
     link: Arc<HostLink>,
-    known_insights: Arc<BTreeSet<InsightId>>,
+    known_insights: Arc<ScopeInsights>,
     ledger: Arc<Mutex<CuratorLedger>>,
 }
 
@@ -1413,7 +1472,7 @@ struct FinishTool {
     link: Arc<HostLink>,
     /// The agent's last turn: a list it gives then has no turn left to be completed in.
     max_turns: usize,
-    known_insights: Arc<BTreeSet<InsightId>>,
+    known_insights: Arc<ScopeInsights>,
     ledger: Arc<Mutex<CuratorLedger>>,
     has_evidence: bool,
     result: Arc<Mutex<Option<CuratorOutput>>>,
@@ -1428,6 +1487,13 @@ enum FinishRefusal {
     Covered(InsightId),
     #[error("insight id {:?} is listed twice with conflicting values", .0.0)]
     Twice(InsightId),
+    #[error(
+        "nothing was recorded: people can still act on these open proposals of the insights you skip. Skip each such insight again as pending_stands or withdraw_pending, or submit a better proposal for it; send the other skips again as they were.\n```json\n{}\n```",
+        serde_json::to_string_pretty(.0).unwrap_or_default()
+    )]
+    PendingLeftOpen(Vec<PendingProposal>),
+    #[error("insight {:?} has no open proposal: give another category", .0.0)]
+    NothingPending(InsightId),
     #[error("{0}")]
     Incomplete(String),
 }
@@ -1444,12 +1510,13 @@ impl FinishTool {
         if newly_added > 0 {
             self.link.record_progress();
         }
-        let total = self.known_insights.len();
+        let total = self.known_insights.all.len();
         let covered = ledger.covered.len();
         let skipped = ledger.skipped.len();
         let accounted = covered + skipped;
         let remaining = self
             .known_insights
+            .all
             .iter()
             .filter(|id| !ledger.is_accounted(id))
             .count();
@@ -1556,6 +1623,7 @@ mod tests {
             None,
             &link,
             Vec::new(),
+            &[],
             5,
             Arc::new(Mutex::new(None)),
         );
@@ -1804,7 +1872,10 @@ mod tests {
                 BearerToken::new("t".into()),
             )),
             max_turns: if last_turn { 0 } else { 10 },
-            known_insights: Arc::new(known.iter().map(|id| insight(id)).collect()),
+            known_insights: Arc::new(ScopeInsights {
+                all: known.iter().map(|id| insight(id)).collect(),
+                pending: Vec::new(),
+            }),
             ledger: Arc::new(Mutex::new(ledger)),
             has_evidence: true,
             result: Arc::new(Mutex::new(None)),
@@ -1886,6 +1957,49 @@ mod tests {
         );
     }
 
+    fn open(ids: &[&str]) -> PendingProposal {
+        PendingProposal {
+            proposal_id: "p1".into(),
+            insight_ids: ids.iter().map(|id| insight(id)).collect(),
+            change: crate::ipc::Change::Rule,
+            target: "AGENTS.md".into(),
+            rationale_excerpt: "why".into(),
+            text_excerpt: "- a rule".into(),
+        }
+    }
+
+    #[test]
+    fn a_skip_says_what_becomes_of_the_open_proposal() {
+        let as_of = |id: &str, category| FinishArgs {
+            skipped: vec![Skipped {
+                category,
+                ..skip(id)
+            }],
+        };
+        let tool = |last_turn| FinishTool {
+            known_insights: Arc::new(ScopeInsights {
+                all: [insight("I-1"), insight("I-2")].into(),
+                pending: vec![open(&["I-1", "I-3"])],
+            }),
+            ..finish(&[], &["I-2"], last_turn)
+        };
+        assert_eq!(
+            tool(false).settle(as_of("I-1", SkipReason::AlreadyCovered)),
+            // The proposal is shown, by the insights skipped now.
+            Err(FinishRefusal::PendingLeftOpen(vec![open(&["I-1"])]))
+        );
+        for category in [SkipReason::PendingStands, SkipReason::WithdrawPending] {
+            assert!(tool(false).settle(as_of("I-1", category)).is_ok());
+            assert_eq!(
+                finish(&["I-1"], &[], false).settle(as_of("I-1", category)),
+                Err(FinishRefusal::NothingPending(insight("I-1")))
+            );
+        }
+        // The last turn keeps the reason it was given.
+        let last = tool(true).settle(as_of("I-1", SkipReason::AlreadyCovered));
+        assert_eq!(last.unwrap().skipped.len(), 1);
+    }
+
     #[test]
     fn the_last_turns_finish_keeps_what_can_stand() {
         let tool = finish(&["I-1", "I-2", "I-3"], &["I-2"], true);
@@ -1912,6 +2026,7 @@ mod tests {
                 summary("I-mid", 5.0, "mid priority"),
                 summary("I-low", 1.0, "low priority"),
             ],
+            &[],
             10,
             Arc::clone(&result),
         );
@@ -2004,6 +2119,7 @@ mod tests {
             Some(&evidence),
             &link,
             Vec::new(),
+            &[],
             5,
             Arc::new(Mutex::new(None)),
         );
@@ -2029,7 +2145,15 @@ mod tests {
             PathBuf::from("/nonexistent.sock"),
             serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
         ));
-        let tools = build_tools(None, None, &link, Vec::new(), 5, Arc::new(Mutex::new(None)));
+        let tools = build_tools(
+            None,
+            None,
+            &link,
+            Vec::new(),
+            &[],
+            5,
+            Arc::new(Mutex::new(None)),
+        );
         let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
         assert_eq!(
             names,
@@ -2079,6 +2203,7 @@ mod tests {
             Some(&evidence),
             &link,
             Vec::new(),
+            &[],
             5,
             Arc::new(Mutex::new(None)),
         );

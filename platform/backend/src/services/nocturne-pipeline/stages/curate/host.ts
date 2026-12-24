@@ -20,6 +20,7 @@ import { baseOf, runGit, type ScopeCheckout } from "./checkout";
 import { standingHistory } from "./history";
 import { standingLanded } from "./landed";
 import { standingPending } from "./pending";
+import { replayDraft } from "./policy";
 import {
   type CuratorProgress,
   type ScopeProgress,
@@ -243,13 +244,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const asked = { submit_proposal: args };
     // Files and git are read before its turn: a slow search holds up no scope.
     this.forgetFailedFacts();
-    await this.readAhead(asked, call);
+    const ahead = await this.readAhead(asked, call);
     // Other scopes may edit the same files: their accepted edits count
     // against this one until its receipt is kept, so one submits at a time.
     const { ledgerWrites } = this.params;
     const next = ledgerWrites.last
       .catch(() => {})
-      .then(() => this.answer(asked, call));
+      .then(() => this.answer(asked, call, ahead));
     ledgerWrites.last = next;
     return (await next) as Wire.SubmitProposalResult;
   }
@@ -302,19 +303,31 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     );
   }
 
-  /** The files and git output a call needs; what is stored is asked in its turn. */
-  private async readAhead(asked: Wire.ToolCall, call: HostToolCall) {
+  /**
+   * What a call needs and is slow to find: files and git output, kept for the
+   * scope, and a replay. What is stored is asked again in the call's turn.
+   */
+  private async readAhead(
+    asked: Wire.ToolCall,
+    call: HostToolCall,
+  ): Promise<Pick<Wire.Facts, "replay">> {
+    const found: Partial<Wire.Facts> = {};
     for (;;) {
-      const step = this.step(asked, call);
-      if ("done" in step || !("bases" in step.need || "git" in step.need))
-        return;
-      await this.find(step.need);
+      const step = this.step(asked, call, found);
+      if ("done" in step) return { replay: found.replay };
+      const slow = "bases" in step.need || "git" in step.need;
+      if (!slow && !triesPolicy(asked)) return {};
+      Object.assign(found, await this.find(step.need));
     }
   }
 
   /** The core's answer to a tool call, given each fact it asks for. */
-  private async decide(asked: Wire.ToolCall, call: HostToolCall) {
-    const found: Partial<Wire.Facts> = {};
+  private async decide(
+    asked: Wire.ToolCall,
+    call: HostToolCall,
+    ahead: Pick<Wire.Facts, "replay">,
+  ) {
+    const found: Partial<Wire.Facts> = { ...ahead };
     for (;;) {
       const step = this.step(asked, call, found);
       if ("done" in step) return step.done;
@@ -326,8 +339,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   private async answer(
     asked: Wire.ToolCall,
     call: HostToolCall,
+    ahead: Pick<Wire.Facts, "replay"> = {},
   ): Promise<Wire.ToolResult> {
-    const { receipt, result } = await this.decide(asked, call);
+    const { receipt, result } = await this.decide(asked, call, ahead);
     if (receipt && !this.over) {
       this.params.scope.receipts.push(receipt);
       await this.save();
@@ -371,6 +385,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         }),
       };
     }
+    if ("replay" in need) {
+      return { replay: await replayDraft(organizationId, need.replay) };
+    }
     if (!repo) throw new Error("The core asked for files of no checkout");
     if ("bases" in need) {
       const read = need.bases.map((file) => baseOf(repo.root, file));
@@ -398,4 +415,11 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       throw error;
     }
   }
+}
+
+// === internal ===
+
+/** Whether the call ends in a replay, which it asks for last. */
+function triesPolicy(asked: Wire.ToolCall): boolean {
+  return "submit_proposal" in asked && !!asked.submit_proposal.handoff?.policy;
 }

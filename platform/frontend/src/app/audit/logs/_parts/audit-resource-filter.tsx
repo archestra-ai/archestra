@@ -458,6 +458,7 @@ const PICKABLE_TYPES = [
   "role",
   "skill",
   "team",
+  "webhookTrigger",
 ];
 
 function pluralType(type: string): string {

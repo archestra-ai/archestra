@@ -5,6 +5,7 @@
 //! context's Archestra ([`check`]). It writes nothing.
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::actions::Runs;
@@ -21,6 +22,7 @@ use crate::connect::manifest::{self, ManifestError};
 use crate::connect::paths::Environment;
 use crate::connect::receipt::{self, Receipt, ReceiptError};
 use crate::connect::remote::Remote;
+use crate::connect::setup_check::{self, EndedSetup, LastAnswer};
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, Offer, host_of};
 use crate::update;
@@ -72,6 +74,8 @@ pub struct Check {
     /// The person's personal Nocturne proposals not applied yet, when this
     /// computer is signed in to it.
     pub proposals: Vec<ProposalLine>,
+    /// The setups of this computer that no longer work there.
+    pub ended: Vec<EndedSetup>,
 }
 
 impl Check {
@@ -85,12 +89,13 @@ impl Check {
             sign_in: false,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         }
     }
 
     /// The Archestra at `base_url` answered with `manifest`. What it
-    /// offers is kept in its context ([`note_answer`]). With no proposals:
-    /// [`check`] asks for them.
+    /// offers is kept in its context ([`note_answer`]). With no proposals
+    /// and no ended setups: [`check`] asks for them.
     fn answered(home: &Path, base_url: &str, manifest: &manifest::Manifest) -> Self {
         let offer = Offer::of(manifest);
         note_answer(home, base_url, &offer);
@@ -206,6 +211,11 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     match runtime.block_on(manifest::fetch(&remote)) {
         Ok(manifest) => Check {
             proposals: proposals(home, base_url),
+            ended: if manifest.setup_check {
+                ended_setups(home, base_url)
+            } else {
+                Vec::new()
+            },
             ..Check::answered(home, base_url, &manifest)
         },
         Err(ManifestError::Remote(_)) => {
@@ -276,6 +286,45 @@ fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
         .collect()
 }
 
+/// What the Archestra at `base_url` last said of the setups of this
+/// computer, for the checks of the tray icon itself ([`check`]).
+static SETUPS: Mutex<Option<LastAnswer>> = Mutex::new(None);
+
+/// The next [`check`] asks for the setups, however new the last ask is: a
+/// run ended, and it can have connected one of the apps again.
+pub fn ask_for_setups_again() {
+    if let Some(last) = &mut *SETUPS.lock().unwrap_or_else(PoisonError::into_inner) {
+        last.ask_again();
+    }
+}
+
+/// The setups of this computer that no longer work at `base_url`: none when
+/// this computer is not signed in there or no answer ever came. The ask
+/// carries a token of the sign-in, which is in the credential store of the
+/// system: `archestra ended-setups` asks, as the tray icon reads no secret.
+fn ended_setups(home: &Path, base_url: &str) -> Vec<EndedSetup> {
+    let setups = setup_check::setups_to_ask(home, base_url);
+    let mut last = SETUPS.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = last.get_or_insert_default();
+    // The program of the tests is the test harness: it runs no command.
+    if !cfg!(test) && last.is_due(base_url, &setups) {
+        let program = super::child::ChildProgram::new(super::program_to_start(home));
+        let ran = super::actions::Program::run(
+            &program,
+            &[setup_check::COMMAND.to_owned(), base_url.to_owned()],
+            &super::actions::Cancel::after(REQUEST_TIMEOUT),
+        );
+        let answer = ran
+            .lines
+            .iter()
+            .rev()
+            .filter(|line| !line.error)
+            .find_map(|line| serde_json::from_str::<Vec<EndedSetup>>(&line.text).ok());
+        last.keep(base_url, setups.clone(), answer);
+    }
+    last.ended(base_url, &setups)
+}
+
 /// What the menu takes from what the agent found at an Archestra
 /// ([`crate::agent::watch`]), as [`check`] takes it from an answer of its
 /// own. It keeps nothing ([`keep_offer`] does). Which app is connected by
@@ -339,6 +388,7 @@ pub fn check_of(home: &Path, observation: &Observation) -> Check {
                 url: proposal.url.clone(),
             })
             .collect(),
+        ended: observation.ended_setups.clone(),
         ..Check::unanswered(base_url)
     }
 }
@@ -467,8 +517,20 @@ fn asked_about(receipt: &Receipt) -> (String, Option<String>) {
 }
 
 /// The setup of a receipt in the menu: as the app said it about this
-/// receipt, else as the receipt recorded it.
-fn setup_of(app: &str, receipt: &Receipt, asked: &[Asked]) -> Setup {
+/// receipt, else as the receipt recorded it. `ended`: the setups that no
+/// longer work in Archestra. No step of such a one says what holds, and no
+/// sign-in of the app brings it back.
+fn setup_of(app: &str, receipt: &Receipt, asked: &[Asked], ended: &[EndedSetup]) -> Setup {
+    if let Some(ended) = ended
+        .iter()
+        .find(|ended| ended.setup_id == receipt.setup_id)
+    {
+        return Setup {
+            needs_person: true,
+            ended: Some(ended.clone()),
+            ..Setup::default()
+        };
+    }
     let about = asked_about(receipt);
     let status = asked
         .iter()
@@ -479,6 +541,7 @@ fn setup_of(app: &str, receipt: &Receipt, asked: &[Asked]) -> Setup {
         steps: setup_steps(&status),
         sign_in_needed,
         needs_person: sign_in_needed || setup_needs_person(&status),
+        ended: None,
     }
 }
 
@@ -557,7 +620,18 @@ pub fn read(sources: &Sources<'_>) -> State {
         ),
         reach: reach_of(check, account == Account::SignedOut),
         apps: with_shared_approval(
-            with_failed_run_of_all(home, apps(&listed, offer.as_ref(), sources), sources.runs),
+            with_failed_run_of_all(
+                home,
+                apps(
+                    &listed,
+                    offer.as_ref(),
+                    check
+                        .map(|check| check.ended.as_slice())
+                        .unwrap_or_default(),
+                    sources,
+                ),
+                sources.runs,
+            ),
             sources.runs,
         ),
         bridge,
@@ -861,7 +935,13 @@ fn local_app() -> LocalApp {
 /// current deployment keeps the setup of says so. After them, the agents that the Connect
 /// page sets up by hand, so that the list has every agent of that page:
 /// one that the admin hides there is off here.
-fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<AppLine> {
+/// `ended`: the setups that no longer work there.
+fn apps(
+    listed: &[Listed],
+    offer: Option<&Offer>,
+    ended: &[EndedSetup],
+    sources: &Sources<'_>,
+) -> Vec<AppLine> {
     let home = sources.env.home();
     // The clients whose setup the current deployment keeps.
     let remembered: &[&crate::connect::apps::App] = listed
@@ -922,7 +1002,7 @@ fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<
             let loaded = receipt::load(home, app.id);
             let resting = resting(app, &loaded);
             let setup = match &loaded {
-                Ok(Some(receipt)) => Some(setup_of(app.id, receipt, sources.asked)),
+                Ok(Some(receipt)) => Some(setup_of(app.id, receipt, sources.asked, ended)),
                 _ => None,
             };
             Found {
@@ -2009,6 +2089,7 @@ mod tests {
             ],
             sign_in_needed: true,
             needs_person: true,
+            ended: None,
         };
         assert_eq!(claude(&state).setup, Some(needed.clone()));
 
@@ -2033,6 +2114,55 @@ mod tests {
         assert_eq!(claude(&state).setup, Some(needed));
     }
 
+    /// The setup that a check of the current Archestra names as ended is so
+    /// in the menu, whatever its receipt recorded. A check with no answer,
+    /// or one of another setup, leaves it as it is.
+    #[test]
+    fn a_setup_that_the_check_names_no_longer_works_in_the_menu() {
+        use crate::connect::setup_check::Remedy;
+
+        let home = home();
+        write_receipt(home.path(), "claude-code", "https://acme.example.com");
+        let setup_id = receipt::load(home.path(), "claude-code")
+            .expect("load")
+            .expect("a receipt")
+            .setup_id;
+        let ended = |setup_id: &str| EndedSetup {
+            setup_id: setup_id.to_owned(),
+            reason: "The key it used for the LLM proxy was deleted.".to_owned(),
+            remedy: Remedy::Connect,
+        };
+        let claude = |observation: &Observation| {
+            let check = check_of(home.path(), observation);
+            let state = read_with(home.path(), RUNNING, Some(&check), &Runs::default());
+            let app = state.apps[0].clone();
+            (app.status, app.setup.expect("a setup"))
+        };
+        let answered = |ended_setups: Vec<EndedSetup>| Observation {
+            reachable: true,
+            apps: Some(Vec::new()),
+            ended_setups,
+            ..Observation::unreachable("https://acme.example.com")
+        };
+
+        assert_eq!(
+            claude(&answered(vec![ended(&setup_id)])),
+            (
+                AppStatus::Connected,
+                Setup {
+                    needs_person: true,
+                    ended: Some(ended(&setup_id)),
+                    ..Setup::default()
+                }
+            )
+        );
+        let as_recorded = (AppStatus::Connected, Setup::default());
+        assert_eq!(claude(&answered(vec![ended("another")])), as_recorded);
+        assert_eq!(claude(&answered(Vec::new())), as_recorded);
+        let offline = Observation::unreachable("https://acme.example.com");
+        assert_eq!(claude(&offline), as_recorded);
+    }
+
     #[test]
     fn the_last_check_says_what_archestra_offers_and_whether_it_answered() {
         let home = home();
@@ -2044,6 +2174,7 @@ mod tests {
             sign_in: false,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         };
         let stopped = Status { running: false };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
@@ -2115,6 +2246,7 @@ mod tests {
             sign_in: true,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         };
         contexts::note_answer(
             home.path(),
@@ -2543,6 +2675,7 @@ mod tests {
             sign_in: false,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         };
         for check in [None, Some(&no_answer)] {
             let state = read_with(home.path(), stopped, check, &Runs::default());
@@ -2609,6 +2742,7 @@ mod tests {
             sign_in,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         };
         let account = |check: Option<&Check>| {
             read_with(home.path(), stopped, check, &Runs::default()).account
@@ -2657,6 +2791,7 @@ mod tests {
             sign_in: false,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&check), None),
@@ -2829,6 +2964,7 @@ mod tests {
             sign_in: false,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&answered), None),

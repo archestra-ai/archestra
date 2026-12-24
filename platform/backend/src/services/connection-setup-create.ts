@@ -1,5 +1,4 @@
 import {
-  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   OPENCODE_PRIMARY_PROVIDERS,
   openCodePassthroughProviders,
   PROVIDER_MODEL_TIERS,
@@ -31,7 +30,6 @@ import {
   SkillModel,
   TeamModel,
 } from "@/models";
-import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import {
   ensurePrimaryProviderKey,
   getVirtualKeyProviderCatalog,
@@ -44,6 +42,7 @@ import {
 } from "@/services/connection-setup";
 import {
   assertPluginDeliveryBudget,
+  defaultPluginIds,
   findAccessibleGateway,
   findAccessibleLlmProxy,
   pluginUseChecker,
@@ -70,6 +69,7 @@ export const CLIENT_SUPPORTED_PROVIDERS: Record<
 > = {
   "claude-code": ["anthropic", "bedrock"],
   "claude-desktop": ["anthropic"],
+  antigravity: INSTALLER_CLIENT_KEY_PROVIDERS.antigravity,
   codex: ["openai"],
   chatgpt: ["openai"],
   pi: INSTALLER_CLIENT_KEY_PROVIDERS.pi,
@@ -598,29 +598,13 @@ export async function createConnectionSetup({
       }
     }
   } else if (takesPlugins(clientId) && organization.connectionPluginsEnabled) {
-    // Every deliverable plugin the user may use among those the Plugins
-    // list shows them: their own, those shared with them, and those
-    // shared with the organization. A plugin an admin reaches only
-    // through organization-wide authority (someone's unshared draft) is
-    // not installed unasked; it can still be named explicitly above. The
-    // budget applies to what this user installs, not the whole catalog.
-    const canUse = await pluginUseChecker({
+    // The budget applies to what this user installs, not the whole catalog.
+    const ids = await defaultPluginIds({
       userId: user.id,
-      organizationId,
-    });
-    const deliverable = await PluginModel.findDeliverableMetadataForClient({
       organizationId,
       clientType: clientId,
       platform: connectPluginPlatform(platform),
-      access: await ResourcePermissionSubjectModel.resolveAccessFilter({
-        userId: user.id,
-        organizationId,
-        relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
-      }),
     });
-    const ids = deliverable
-      .map((plugin) => plugin.id)
-      .filter((id) => canUse(id));
     if (ids.length > 0) {
       await assertPluginDeliveryBudget({ ids, organizationId });
       plugins = await PluginModel.findApprovedByIds({

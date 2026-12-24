@@ -51,6 +51,7 @@ import {
   WELL_KNOWN_ACME_PREFIX,
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
+  WEBHOOK_TRIGGERS_PREFIX,
 } from "@/routes/route-paths";
 import { isUnknownPageRequest } from "@/server/spa/unknown-page";
 import {
@@ -221,8 +222,8 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // The `archestra` program's token, grant, plan, refresh, setups, reissue,
-      // result and revoke calls carry an authorization code with its PKCE
+      // The `archestra` program's token, grant, plan, refresh, setups, setups
+      // check, reissue, result and revoke calls carry an authorization code with its PKCE
       // verifier, a ticket, the device code, a legacy setup token or
       // the CLI grant's connect token in the body instead.
       (method === "POST" &&
@@ -233,6 +234,7 @@ export class Authnz {
           url === "/api/client-connections/plan" ||
           url === "/api/client-connections/refresh" ||
           url === "/api/client-connections/setups" ||
+          url === "/api/client-connections/setups/check" ||
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||
@@ -335,6 +337,8 @@ export class Authnz {
       // ChatOps webhooks - Bot Framework calls these directly
       // JWT validation is handled by the Bot Framework adapter
       url.startsWith("/api/webhooks/chatops/") ||
+      // Webhook triggers: the route verifies the sender's signature.
+      (method === "POST" && url.startsWith(WEBHOOK_TRIGGERS_PREFIX)) ||
       // Workspace transfer bodies are moved by a plain HTTP client that holds
       // no session. The ticket on the request is the proof, and the route
       // re-runs the owner-only workspace gate before any byte moves. The

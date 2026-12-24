@@ -80,6 +80,21 @@ describe("setup documents and the archestra program", () => {
     ).toBeLessThan(program.indexOf("### If the startup check is installed"));
   });
 
+  test("disconnect.md has the program remove Antigravity's setup, and by hand only the files that the program names", async () => {
+    await serve("0.5.14");
+    const today = await read("/disconnect.md?client=antigravity");
+    await serve("0.5.15");
+    const program = await read("/disconnect.md?client=antigravity");
+
+    expect(today).not.toContain("archestra disconnect");
+    expect(program).toContain("Run archestra disconnect antigravity");
+    expect(program).toContain("~/.gemini/config/mcp_config.json");
+    expect(program).toContain("~/.archestra/connect/antigravity/*.json");
+    // Antigravity has no startup check.
+    expect(program).not.toContain("startup check");
+    expect(isSubsequence(lines(today), lines(program))).toBe(true);
+  });
+
   test("disconnect.md gives the user the program's command for Claude Desktop, and keeps the steps by hand", async () => {
     await serve("0.5.12");
     const today = await read("/disconnect.md?client=claude-desktop");

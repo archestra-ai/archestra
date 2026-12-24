@@ -36,6 +36,9 @@ pub enum InsightKind {
     Problem,
     /// A recurring task, how it is done, and what of it could be automated.
     Chore,
+    /// A section of a rule file that most sessions load and have no use for. Code counts it; the
+    /// Grouper neither makes nor sees one.
+    Load,
 }
 
 /// A representative entry of an insight, verbatim: the entry's quote when it has one, else its

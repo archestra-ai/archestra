@@ -422,6 +422,50 @@ describe("knowledge-management tool execution", () => {
       querySpy.mockRestore();
     });
 
+    test("returns every hit to a caller that sets no size limit", async ({
+      makeAgent,
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, org.id, { role: "admin" });
+      const kb = await makeKnowledgeBase(org.id);
+      await makeKnowledgeBaseConnector(kb.id, org.id);
+      const agentWithKb = await makeAgent({
+        organizationId: org.id,
+        knowledgeBaseIds: [kb.id],
+      });
+
+      const hits = Array.from({ length: 10 }, (_, index) => ({
+        content: `Passage ${index}. ${"word ".repeat(1_200)}`,
+        ref: `document-${index}#0`,
+      }));
+      const querySpy = vi
+        .spyOn(queryService, "query")
+        .mockResolvedValueOnce(hits as any);
+
+      // The gateway hands the text to an external client whole.
+      const result = await executeArchestraTool(
+        t("query_knowledge_sources"),
+        { query: "passages" },
+        {
+          agent: { id: agentWithKb.id, name: agentWithKb.name },
+          organizationId: org.id,
+          userId: user.id,
+        },
+      );
+
+      const parsed = JSON.parse((result.content[0] as any).text);
+      expect(parsed.results).toEqual(hits);
+      expect(parsed).not.toHaveProperty("omittedResults");
+
+      querySpy.mockRestore();
+    });
+
     test("omits the citation instruction when quote verification is disabled", async ({
       makeAgent,
       makeOrganization,

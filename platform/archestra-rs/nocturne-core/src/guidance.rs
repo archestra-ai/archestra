@@ -8,13 +8,17 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::CanonicalRepo;
 use crate::checkout::CheckoutIndex;
-use crate::corpus::SkillKey;
+use crate::corpus::{PieceKey, SkillKey};
+use crate::eligibility::TeamFloor;
 use crate::evidence::EvidenceFile;
-use crate::plan::CorpusPiece;
-use crate::rules::SectionId;
-use crate::sink::RepoPath;
+use crate::partition::InsightId;
+use crate::plan::{CorpusPiece, piece_id};
+use crate::rules::{RuleSection, SectionId};
+use crate::run::{RunEntry, RunInsight};
+use crate::sink::{OrgId, RepoPath};
+use crate::weight::WeightConfig;
+use crate::{CanonicalRepo, EntryKind, InsightKind, sha256_hex};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -31,13 +35,113 @@ pub struct Guidance {
     pub rules: RuleLoads,
     /// The table the scope's agent reads.
     pub file: EvidenceFile,
-    /// The rows of the sections that cost the most, to end the agent's system prompt with; empty
-    /// when no section was counted. Only that prompt outlives a compaction and reaches subagents.
-    pub costliest: String,
+    /// The sections whose move out of the rule files would save the most, the best first.
+    pub idle: Vec<IdleSection>,
 }
 
-/// How many sections the system prompt names: a hint of where to look, paid for on every turn.
-const COSTLIEST: usize = 5;
+/// How many sections of a repository become insights: each asks the Curator for a decision.
+const IDLE_SECTIONS: usize = 5;
+
+/// A section of a rule file that sessions had and their work had no use for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct IdleSection {
+    pub path: RepoPath,
+    pub section: RuleSection,
+    pub loaded: u64,
+    pub used: u64,
+    /// The pieces that had no use for it.
+    pub idle_in: BTreeSet<PieceKey>,
+}
+
+impl IdleSection {
+    /// The tokens a move to a skill only its work loads would have saved these sessions:
+    /// `tokens * loaded * (1 - price)`, a skill's price being `eps + (1 - eps) * p`. The share of
+    /// use `p` is smoothed, so three sessions that did without it prove little.
+    fn saving(&self, config: &WeightConfig) -> f64 {
+        let p = (self.used + 1) as f64 / (self.loaded + 2) as f64;
+        let tokens = f64::from(self.section.tokens) * self.loaded as f64;
+        tokens * (1.0 - config.load_floor) * (1.0 - p)
+    }
+
+    /// The same for the same text of the same file, so a later run finds its earlier proposal.
+    /// Shaped as a UUID, which is what the hosts keep.
+    fn insight_id(&self, org: &OrgId, repo: &CanonicalRepo) -> InsightId {
+        let named = format!(
+            "load\n{}\n{}\n{}\n{}",
+            org.0,
+            repo.as_str(),
+            self.path.as_str(),
+            self.section.id.0
+        );
+        let h = sha256_hex(named.as_bytes());
+        InsightId(format!(
+            "{}-{}-8{}-8{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[13..16],
+            &h[17..20],
+            &h[20..32]
+        ))
+    }
+}
+
+/// The sections of one repository to make insights of.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LoadRequest {
+    pub org: OrgId,
+    pub repo: CanonicalRepo,
+    pub idle: Vec<IdleSection>,
+    pub entries: Vec<RunEntry>,
+    /// The insights the host has from earlier runs, unless its store tells them apart itself.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub known: BTreeSet<InsightId>,
+}
+
+/// The idle sections as insights: each rests on one task of every piece that had no use for it.
+/// One of too few people for the team is none: only the team can change its rule files.
+pub fn load_insights(request: &LoadRequest, floor: TeamFloor) -> Vec<RunInsight> {
+    let LoadRequest {
+        org,
+        repo,
+        idle,
+        entries,
+        known,
+    } = request;
+    let mut tasks: BTreeMap<PieceKey, (&str, &str)> = BTreeMap::new();
+    for e in entries.iter().filter(|e| e.entry.kind == EntryKind::Task) {
+        tasks
+            .entry(e.piece())
+            .or_insert((&e.entry.id, &e.entry.person));
+    }
+    let insight = |s: &IdleSection| {
+        let rests: Vec<_> = (s.idle_in.iter())
+            .filter_map(|piece| tasks.get(piece))
+            .collect();
+        let people: BTreeSet<&str> = rests.iter().map(|(_, person)| *person).collect();
+        let entries: Vec<String> = rests.iter().map(|(id, _)| (*id).to_owned()).collect();
+        let id = s.insight_id(org, repo);
+        let existing = known.contains(&id);
+        (people.len() >= floor.people() as usize).then(|| RunInsight {
+            kind: InsightKind::Load,
+            what: format!("{} loads a section most sessions have no use for: {}", s.path.as_str(), s.section.opens),
+            description: format!(
+                "The section takes {} tokens. {} session pieces had it, and the work of {} of them had use for it.",
+                s.section.tokens, s.loaded, s.used
+            ),
+            quotes: Vec::new(),
+            added: entries.clone(),
+            entries,
+            existing,
+            // Its counts are this run's, whichever run first made it.
+            revised: true,
+            id,
+        })
+    };
+    idle.iter().filter_map(insight).collect()
+}
 
 /// How many pieces worked under the folder of each nested rule file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,69 +232,76 @@ pub fn guidance(request: &GuidanceRequest) -> Guidance {
             n.troubled
         );
     }
-    let sections = section_rows(&seen, &request.index);
+    let mut sections = idle_sections(&seen, &request.index);
     if !sections.is_empty() {
         let _ = write!(
             card,
             "\n# Sections of the rule files, by tokens x sessions that had no use for them\n\n\
              A model read each session and named the sections its work had use for. Counted over the sessions that had the section as it is now.\n\n\
-             {SECTION_HEAD}{}",
-            sections.concat()
+             | file | section | tokens | loaded | had use for it |\n|---|---|---|---|---|\n{}",
+            sections.iter().map(row).collect::<String>()
         );
     }
-    let costliest = match sections.get(..COSTLIEST.min(sections.len())) {
-        Some(top) if !top.is_empty() => format!(
-            "\n\nTHE COSTLIEST SECTIONS\nThe first rows of the second table of /evidence/GUIDANCE.md, as data. A weak hint of where text may go or move, as TAKING TEXT OUT says.\n{SECTION_HEAD}{}",
-            top.concat()
-        ),
-        _ => String::new(),
-    };
     let file = EvidenceFile {
         path: "GUIDANCE.md".into(),
         lines: card.lines().count(),
         text: card,
     };
+    let config = WeightConfig::default();
+    sections.retain(|s| !s.idle_in.is_empty());
+    sections.sort_by(|a, b| b.saving(&config).total_cmp(&a.saving(&config)));
+    sections.truncate(IDLE_SECTIONS);
     Guidance {
         rules,
         file,
-        costliest,
+        idle: sections,
     }
 }
 
-const SECTION_HEAD: &str =
-    "| file | section | tokens | loaded | had use for it |\n|---|---|---|---|---|\n";
-
 /// Each section of the rule files as they are now, by the tokens it took from sessions that had
 /// no use for it. Only sessions that had this very text and that the Miner was asked about count.
-fn section_rows(seen: &[Seen<'_>], index: &CheckoutIndex) -> Vec<String> {
-    let asked: Vec<(BTreeSet<&SectionId>, BTreeSet<&SectionId>)> = (seen.iter())
+fn idle_sections(seen: &[Seen<'_>], index: &CheckoutIndex) -> Vec<IdleSection> {
+    let asked: Vec<(PieceKey, BTreeSet<&SectionId>, BTreeSet<&SectionId>)> = (seen.iter())
         .filter_map(|s| {
             let loads = s.piece.loads.as_ref()?;
             let used = loads.used.as_ref()?;
-            Some((loads.sections.iter().collect(), used.iter().collect()))
+            let piece = piece_id(&s.piece.user_id, &s.piece.piece_key);
+            Some((
+                piece,
+                loads.sections.iter().collect(),
+                used.iter().collect(),
+            ))
         })
         .collect();
-    let mut rows: Vec<_> = (index.sections.iter())
+    let mut found: Vec<IdleSection> = (index.sections.iter())
         .flat_map(|(path, sections)| sections.iter().map(move |s| (path, s)))
         .filter_map(|(path, s)| {
-            let had = asked.iter().filter(|(loaded, _)| loaded.contains(&s.id));
-            let (loaded, used) = had.fold((0u64, 0u64), |(loaded, used), (_, u)| {
-                (loaded + 1, used + u64::from(u.contains(&s.id)))
-            });
-            (loaded > 0).then_some((path, s, loaded, used))
+            let (used, idle): (Vec<_>, Vec<_>) = (asked.iter())
+                .filter(|(_, loaded, _)| loaded.contains(&s.id))
+                .partition(|(_, _, used)| used.contains(&s.id));
+            let loaded = (used.len() + idle.len()) as u64;
+            (loaded > 0).then(|| IdleSection {
+                path: path.clone(),
+                section: s.clone(),
+                loaded,
+                used: used.len() as u64,
+                idle_in: idle.into_iter().map(|(piece, ..)| piece.clone()).collect(),
+            })
         })
         .collect();
-    rows.sort_by_key(|(path, s, loaded, used)| {
-        let idle = u64::from(s.tokens) * (loaded - used);
-        (std::cmp::Reverse(idle), (*path).clone())
+    found.sort_by_key(|s| {
+        let idle = u64::from(s.section.tokens) * (s.loaded - s.used);
+        (std::cmp::Reverse(idle), s.path.clone())
     });
-    (rows.into_iter())
-        .map(|(path, s, loaded, used)| {
-            let opens = s.opens.replace('|', "/");
-            let path = path.as_str();
-            format!("| {path} | {opens} | {} | {loaded} | {used} |\n", s.tokens)
-        })
-        .collect()
+    found
+}
+
+fn row(s: &IdleSection) -> String {
+    let (path, opens) = (s.path.as_str(), s.section.opens.replace('|', "/"));
+    format!(
+        "| {path} | {opens} | {} | {} | {} |\n",
+        s.section.tokens, s.loaded, s.used
+    )
 }
 
 fn count(
@@ -334,26 +445,68 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_names_only_the_sections_that_cost_the_most() {
-        let mut request = request(Vec::new());
-        assert_eq!(guidance(&request).costliest, "");
+    fn the_sections_that_would_save_the_most_become_insights_on_the_pieces_they_were_idle_in() {
         let text: String = (1..=7)
             .map(|n| format!("## Part {n}\n{}\n", "Some words of it. ".repeat(n * 10)))
             .collect();
         let now = crate::rules::sections(&text);
-        let mut had = piece("a", &["~/app/web"], &[]);
-        let loads = had.loads.as_mut().unwrap();
-        loads.sections = now.iter().map(|s| s.id.clone()).collect();
-        // The largest one was of use, so it cost nothing.
-        loads.used = Some(vec![now[6].id.clone()]);
-        request.corpus = vec![had];
+        let had = |key: &str| {
+            let mut p = piece(key, &["~/app/web"], &[]);
+            let loads = p.loads.as_mut().unwrap();
+            loads.sections = now.iter().map(|s| s.id.clone()).collect();
+            // The largest one was of use every time.
+            loads.used = Some(vec![now[6].id.clone()]);
+            p
+        };
+        let mut request = request(vec![had("s-a"), had("s-b")]);
         let path = RepoPath::parse("web/AGENTS.md").unwrap();
         request.index.sections = BTreeMap::from([(path, now)]);
-        let named: Vec<usize> = (guidance(&request).costliest.lines())
-            .filter_map(|l| l.split_once("## Part ")?.1.chars().next()?.to_digit(10))
-            .map(|n| n as usize)
-            .collect();
-        assert_eq!(named, [6, 5, 4, 3, 2]);
+        let idle = guidance(&request).idle;
+        let parts: Vec<&str> = idle.iter().map(|s| &s.section.opens[..9]).collect();
+        assert_eq!(
+            parts,
+            [
+                "## Part 6",
+                "## Part 5",
+                "## Part 4",
+                "## Part 3",
+                "## Part 2"
+            ]
+        );
+
+        let task = |id: &str| {
+            let on = Some("github.com/acme/app");
+            let mut e = crate::plan::tests::entry(id, "alice", "2026-12-10", on);
+            e.entry.kind = EntryKind::Task;
+            e
+        };
+        let entries = [task("a"), task("b"), task("c")];
+        let made = |org: &str, floor, known| {
+            let request = LoadRequest {
+                org: OrgId(org.into()),
+                repo: repo(),
+                idle: idle.clone(),
+                entries: entries.to_vec(),
+                known,
+            };
+            load_insights(&request, floor)
+        };
+        let one = TeamFloor::local(std::num::NonZeroU32::MIN);
+        let first = made("acme", one, BTreeSet::new());
+        assert_eq!(first.len(), 5);
+        assert_eq!(first[0].kind, InsightKind::Load);
+        assert_eq!(
+            BTreeSet::from_iter(&first[0].entries),
+            BTreeSet::from([&"a".to_owned(), &"b".to_owned()])
+        );
+        // A later run finds the same insight.
+        let known = BTreeSet::from([first[0].id.clone()]);
+        let again = made("acme", one, known);
+        assert_eq!((&again[0].id, again[0].existing), (&first[0].id, true));
+        assert!(!again[1].existing);
+        // Another organization's are its own, and one person is no team.
+        assert_ne!(made("other", one, BTreeSet::new())[0].id, first[0].id);
+        assert_eq!(made("acme", TeamFloor::hosted(2), BTreeSet::new()), []);
     }
 
     #[test]

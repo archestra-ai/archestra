@@ -278,7 +278,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -430,7 +430,7 @@ jobs:
 
       - name: Log in to GHCR
         if: ${{ !matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -989,7 +989,7 @@ jobs:
         run: ./platform/scripts/e2e-lite.sh up
 
       - name: Configure embedded Kind registry cache
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1163,7 +1163,7 @@ jobs:
       - name: Configure embedded Kind registry cache (OpenAPPA)
         if: ${{ steps.openappa-stack.outcome == 'success' }}
         continue-on-error: true
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1349,7 +1349,7 @@ jobs:
           echo "All services are ready!"
 
       - name: Configure embedded Kind registry cache
-        uses: $/.github/actions/configure-kind-registry-cache
+        uses: archestra-ai/.github/actions/configure-kind-registry-cache@v2.2.0
         with:
           cluster-name: archestra-mcp
 
@@ -1465,16 +1465,17 @@ jobs:
       # this step the network freezes they cause would come back unnoticed.
       - name: Assert the embedded network agent runs without limits
         run: |
+          # One request for both checks: a pod that restarts between two
+          # requests would leave the second one with nothing to find.
           pods=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
-            -n kube-system get pods -l app=kindnet -o name)
+            -n kube-system get pods -l app=kindnet \
+            -o jsonpath='{range .items[*]}{.metadata.name}{" limits="}{.spec.containers[*].resources.limits}{"\n"}{end}')
           if [ -z "${pods}" ]; then
             echo "FAILED: no kindnet pod found"
             exit 1
           fi
-          limits=$(docker exec archestra-quickstart kubectl --kubeconfig /app/data/.kubeconfig \
-            -n kube-system get pods -l app=kindnet -o jsonpath='{.items[*].spec.containers[*].resources.limits}')
-          if [ -n "${limits}" ]; then
-            echo "FAILED: kindnet still has resource limits: ${limits}"
+          if echo "${pods}" | grep -v ' limits=$'; then
+            echo "FAILED: the kindnet pods above still have resource limits"
             docker logs archestra-quickstart --tail=200 2>&1 || true
             exit 1
           fi

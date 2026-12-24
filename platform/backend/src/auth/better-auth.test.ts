@@ -5512,6 +5512,114 @@ describe("SSO account linking onto existing password users", () => {
     expect(teamMemberships.map((row) => row.teamId)).toEqual([team.id]);
   });
 
+  test("a first OIDC sign-in that accepts a pending invitation also syncs role and teams", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeTeam,
+    makeInvitation,
+    makeIdentityProvider,
+  }) => {
+    const email = "invited-sso-user@example.com";
+    const org = await makeOrganization();
+    const admin = await makeAdmin();
+    await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+    const team = await makeTeam(org.id, admin.id, { name: "Engineering" });
+    await TeamModel.addExternalGroup({
+      teamId: team.id,
+      groupIdentifier: "engineering",
+    });
+    const invitation = await makeInvitation(org.id, admin.id, {
+      email,
+      role: ADMIN_ROLE_NAME,
+    });
+
+    const provider = await makeIdentityProvider(org.id, {
+      providerId: "oidc-pending-invitation",
+      issuer: IDP_ORIGIN,
+      domain: "",
+      roleMapping: {
+        rules: [
+          {
+            expression: '{{#equals appRole "basic"}}true{{/equals}}',
+            role: MEMBER_ROLE_NAME,
+          },
+        ],
+      },
+      oidcConfig: {
+        clientId: "test-client-id",
+        clientSecret: "test-client-secret",
+        authorizationEndpoint: `${IDP_ORIGIN}/authorize`,
+        tokenEndpoint: `${IDP_ORIGIN}/token`,
+        userInfoEndpoint: `${IDP_ORIGIN}/userinfo`,
+        jwksEndpoint: `${IDP_ORIGIN}/jwks`,
+        pkce: false,
+      },
+    });
+
+    const signInResponse = await auth.handler(
+      new Request("http://localhost:3000/api/auth/sign-in/sso", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({
+          providerId: provider.providerId,
+          callbackURL: "http://localhost:3000/chat",
+        }),
+      }),
+    );
+    const { url: authorizationUrl } = (await signInResponse.json()) as {
+      url: string;
+    };
+    const state = new URL(authorizationUrl).searchParams.get("state");
+
+    const claims = {
+      sub: "external-subject-invited",
+      email,
+      email_verified: true,
+      name: "Invited User",
+      appRole: "basic",
+      groups: ["engineering"],
+    };
+    mswServer.use(
+      http.post(`${IDP_ORIGIN}/token`, () =>
+        HttpResponse.json({
+          access_token: "sso-access-token",
+          id_token: createMockIdToken(claims),
+          token_type: "Bearer",
+        }),
+      ),
+      http.get(`${IDP_ORIGIN}/userinfo`, () => HttpResponse.json(claims)),
+    );
+
+    const callbackResponse = await auth.handler(
+      new Request(
+        `http://localhost:3000/api/auth/sso/callback/${provider.providerId}?code=fake-code&state=${state}`,
+        { headers: { cookie: cookieHeaderFrom(signInResponse) } },
+      ),
+    );
+    expect(callbackResponse.status).toBe(302);
+    expect(callbackResponse.headers.get("location") ?? "").not.toContain(
+      "error=",
+    );
+
+    const session = await auth.api.getSession({
+      headers: new Headers({ cookie: cookieHeaderFrom(callbackResponse) }),
+    });
+    const userId = session?.user.id as string;
+    expect(session?.user.email).toBe(email);
+    expect(session?.session.activeOrganizationId).toBe(org.id);
+    expect((await InvitationModel.getById(invitation.id))?.status).toBe(
+      "accepted",
+    );
+    expect(await TeamModel.getUserTeamIds(userId)).toEqual([team.id]);
+    expect((await MemberModel.getByUserId(userId, org.id))?.role).toBe(
+      MEMBER_ROLE_NAME,
+    );
+  });
+
   test("OIDC callback refuses a user the identity provider soft-deleted", async ({
     makeOrganization,
     makeUser,

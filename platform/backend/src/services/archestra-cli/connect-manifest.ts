@@ -83,6 +83,7 @@ export async function buildConnectManifest(params: {
     startFields: ["exclude"],
     grantFields: ["lifetimeSeconds"],
     setupRefresh: true,
+    setupCheck: true,
     cliGrant: true,
     grantDevice: true,
     apps: INSTALLER_CLIENT_IDS.map((id) => ({

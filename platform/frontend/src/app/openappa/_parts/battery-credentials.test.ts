@@ -21,6 +21,9 @@ const included = (
   servers: [],
   credentials,
   helpers: [],
+  principalCredentials: [],
+  principalFallbacks: {},
+  credentialNotes: [],
   served: { status: "active", composed: true },
 });
 
@@ -28,6 +31,7 @@ test("an included battery shows what its composition binds, not the stored row",
   const composed = {
     variable: GITHUB_TOKEN,
     key: "repo-token",
+    optional: false,
     source: "policy" as const,
     readers: ["github"],
   };
@@ -47,6 +51,7 @@ test("a battery not included yet takes another reader's key, then a stored bindi
   const composed = {
     variable: GITHUB_TOKEN,
     key: "repo-token",
+    optional: false,
     source: "policy" as const,
     readers: ["github"],
   };
@@ -64,10 +69,17 @@ test("a battery not included yet takes another reader's key, then a stored bindi
     }),
   ).toEqual([
     composed,
-    { variable: JEV_KEY, key: "jev-key", source: "binding", readers: [] },
+    {
+      variable: JEV_KEY,
+      key: "jev-key",
+      optional: false,
+      source: "binding",
+      readers: [],
+    },
     {
       variable: "APPA_PROVIDER_LINEAR_TOKEN",
       key: null,
+      optional: false,
       source: null,
       readers: [],
     },

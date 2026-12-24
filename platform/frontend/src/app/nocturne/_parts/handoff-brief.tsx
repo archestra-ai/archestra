@@ -40,11 +40,43 @@ export function HandoffBrief({ handoff }: { handoff: NocturneHandoff }) {
       {handoff.done_condition && (
         <BriefField label="Done when">{handoff.done_condition}</BriefField>
       )}
+      {handoff.policy && <PolicyDraft policy={handoff.policy} />}
     </NocturneCard>
   );
 }
 
 // === internal ===
+
+/** The guardrails rules a handoff proposes, and the calls they were tried on. */
+function PolicyDraft({
+  policy,
+}: {
+  policy: NonNullable<NocturneHandoff["policy"]>;
+}) {
+  return (
+    <>
+      {policy.repository && (
+        <BriefField label="Policy repository">{policy.repository}</BriefField>
+      )}
+      <CodeField label="Rules to add">{policy.rules}</CodeField>
+      <CodeField label="Calls these rules stop">{policy.risk}</CodeField>
+      <CodeField label="Calls that still go through">
+        {policy.allowed}
+      </CodeField>
+    </>
+  );
+}
+
+function CodeField({ label, children }: { label: string; children: string }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
+        {children.trim()}
+      </pre>
+    </div>
+  );
+}
 
 function BriefField({ label, children }: { label: string; children: string }) {
   return (

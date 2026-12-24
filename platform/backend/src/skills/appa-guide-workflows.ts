@@ -11,7 +11,7 @@ Approval and publishing follow **Approval in Archestra** and **Publish** in the 
 
 ## First policy: a small, usable start
 
-Use this while the policy's revision is 0 and its delivery is local, also for an explicit \`init\`; otherwise follow \`references/init.md\`. Skip validations unless the operator asks for them or the change attaches a battery.
+Use this while the policy's revision is 0 and its delivery is local, also for an explicit \`init\`; otherwise follow \`references/init.md\`. Skip validations unless the operator asks for them.
 
 1. Read the policy, then briefly inspect deployed servers (\`archestra__list_mcp_server_deployments\`) and battery fits (\`archestra__list_guardrails_battery_fits\` without \`mcpServerId\`). Do not enumerate every tool or ask the operator to classify servers.
 2. Use the returned starter text: it declares controls for built-in platform tool calls, the \`run_command\` annotator rule, context control, and the catch-all. Defer batteries, credentials, Git sync, and tuning until after the first save. Never invent a credential key. If the operator explicitly asks for more protection, inspect the relevant tools and ask at most one plain-language question.
@@ -35,8 +35,9 @@ Use this when the operator picks batteries to add: from a review, after the firs
 3. Call \`archestra__request_battery_credentials\` once with every battery that needs a token, and end the turn. The card shows what each battery does and how to get its token; do not repeat them.
    - On the operator's "Battery credentials: …" message, list the credentials again to confirm each named key is connected, then call \`archestra__bind_guardrails_credential\` once per pair with \`{ "variable": "<VARIABLE>", "key": "<key>" }\`. A skipped battery gets no call. The binding is stored beside the policy, not in its text; never add a \`[credentials]\` line.
    - Leave a skipped battery out of this change; its tools keep working as they do now.
-4. Preview one change that adds every battery with its \`include\` and \`[aliases.mcp]\` entries. For every server in the result's \`needsValidation\`, write its validation as **Validate an attached battery** in \`references/validation.md\` says, and preview again with all of them in \`validationFiles\`. Then ask for approval. Describe each battery as **Propose a battery** says.
-5. After a local save, below the result banner, finish in at most five lines: which tools are now protected and how, what the validations checked and whether they passed, which batteries were skipped, and that the operator can ask later to add them.
+4. Preview one change that adds every battery with its \`include\` and \`[aliases.mcp]\` entries, and ask for approval. Describe each battery as **Propose a battery** says.
+5. After a local save, below the result banner, finish in at most five lines: which tools are now protected and how, which batteries were skipped, and that the operator can ask later to add them.
+6. Offer a validation for the change as **When to offer one** in \`references/validation.md\` says.
 
 ## Git sync
 
@@ -71,6 +72,7 @@ Use this to set up a policy that is not an unsaved local starter. Approval and p
 - Check which batteries \`include\` declares and which \`effective.batteries\` marks \`active\`.
 - Call \`archestra__list_guardrails_battery_fits\` without \`mcpServerId\`. Propose only the batteries it returns, described from the rules it returns. Never guess a battery name or what its rules do. Fits are incomplete inventory: servers with a declared battery or no matching battery are absent.
 - Declare a battery with its \`include\` entry, point each namespace at the server's \`toolPrefixes\` in \`[aliases.mcp]\`, and bind each \`credentials\` variable with \`archestra__bind_guardrails_credential\`; collect missing tokens as **Add batteries** in \`references/first-policy.md\` says.
+- The policy repository's own batteries share the entry \`batteries/*/appa.toml\`. Attach or detach one through \`[aliases.mcp]\` alone and leave that entry as it is; until one is attached, \`effective.batteries\` does not list it.
 - An organization-wide annotator-only battery governs no server and stays \`unrouted\` until a tool rule names its annotator. If it needs a credential, calls routed to it are refused until the credential is bound.
 - If the root config changes a battery's default behavior, explain the result in plain English.
 
@@ -85,7 +87,7 @@ If nothing needs to change, say so and how unlisted tools behave (catch-all pres
 Otherwise preview the change, then group the proposal by server:
 
 - what the policy does, in plain English
-- batteries to add, each with its sentence from **Propose a battery**, and what its validation checks; the change carries one for every server a battery is attached to, as **Validate an attached battery** in \`references/validation.md\` says
+- batteries to add, each with its sentence from **Propose a battery**
 - existing behavior that stays unchanged
 - how the remaining installed tools behave, and which are left undeclared (covered by \`name = "*"\` if present, refused otherwise)
 - every configured server whose tools could not be inspected: "<server> is configured, but I could not inspect its tools in this session."
@@ -103,11 +105,11 @@ Start from the operator's requested outcome, not a full tool rescan. Approval an
 1. Read the policy with \`archestra__get_guardrails_policy\`: \`content\`, \`revision\`, \`delivery\`, and \`effective\`.
 2. Find each MCP tool or server the request names before you write a rule or ask about it, unless the request gives its Catalog ID, this conversation already inspected it, or the operator explicitly asks for a client-side or future tool rule. A rule already in \`organization.appa.toml\` does not prove a registered MCP server lists that tool. \`archestra__search_tools\` searches the tools assigned to you, not the tools the policy governs, so a tool missing there is not shown to be absent. Call \`archestra__list_mcp_server_deployments\`, then \`archestra__inspect_guardrails_server\` with each distinct Catalog ID whose server name fits, and \`"tools"\` naming the tool when the request names one; a tool name without a server prefix can belong to several servers. When none of them has the tool, inspect the remaining servers if they are few. When the request gives an exact \`<prefix>__<tool>\` name that is not in the MCP registry, it may still be an observed LLM proxy tool; calling \`archestra__preview_guardrails_policy_change\` without \`allowUnknownTools\` checks both the MCP registry and observed LLM proxy traffic, and returns \`stage: "confirmation_required"\` with \`unknownTools\` instead of a preview when the tool is neither in the registry nor observed. When a request without a server prefix matches multiple servers or none, ask which server or tool the operator means, say which servers you inspected, and offer only names these results returned. If no inspected catalog lists a tool named in \`organization.appa.toml\`, tell the operator before proposing an edit. Native client tools such as \`Bash\` and client-side LLM proxy tools are in no deployment inventory; \`references/archestra.md\` names native client tools.
 3. For syntax or rules the current config does not show, load the \`references/contracts.md\` index and the part it names, and \`references/archestra.md\` for the tool names Archestra evaluates. Before writing a rule on a tool's arguments, inspect it with \`archestra__inspect_guardrails_server\`, \`"detail": "full"\`, and \`"tools"\` naming it, unless this conversation already has that result. Follow **Separate result labels from call requirements** in the skill body.
-4. If a battery helps, check \`archestra__list_guardrails_battery_fits\` for it and add it to \`include\`. Existing root rules keep priority. Describe it as **Propose a battery** says. When it needs a token, collect it as steps 1–3 of **Add batteries** in \`references/first-policy.md\` say, then continue here. The change then carries a validation for every server the battery is attached to, as **Validate an attached battery** in \`references/validation.md\` says.
+4. If a battery helps, check \`archestra__list_guardrails_battery_fits\` for it and add it to \`include\`. Existing root rules keep priority. Describe it as **Propose a battery** says. When it needs a token, collect it as steps 1–3 of **Add batteries** in \`references/first-policy.md\` say, then continue here.
 5. Call \`archestra__preview_guardrails_policy_change\` with \`edits\` and the current revision (without \`allowUnknownTools\`). If it returns \`stage: "confirmation_required"\`, do not proceed to preview yet: explain that the listed tools in \`unknownTools\` are neither in the MCP registry nor observed in LLM proxy traffic, list those tools (and any close matches in \`closest\`), and ask with \`archestra__ask_user\` whether the operator really wants to create rules for them first. Only if the operator approves, call \`archestra__preview_guardrails_policy_change\` again with \`allowUnknownTools: true\` to enter the preview flow.
 6. Follow **Read the preview analysis** in the skill body: fix unintended findings and preview again. Summarize what changes, what stays the same, and any warnings, and whether approval saves locally or opens a GitHub PR. Include which relevant checks automatic approval covers and any gaps. If the operator asked to see the change, show the preview's \`diff\` in a fenced diff block.
 7. Ask for approval in the same turn, then publish.
-8. For a targeted behavior change that attached no battery, offer a validation for it as **When to offer one** in \`references/validation.md\` says.
+8. For a targeted behavior change, offer a validation for it as **When to offer one** in \`references/validation.md\` says.
 
 When the operator asks why a call was blocked, follow **Explain a block** in the policy-writing rules first.
 `;

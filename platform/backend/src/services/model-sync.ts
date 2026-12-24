@@ -15,6 +15,7 @@ import {
   type SupportedProvider,
   type SupportedProviderEndpoint,
 } from "@archestra/shared";
+import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import {
   type ModelsDevApiResponse,
   modelsDevClient,
@@ -38,7 +39,9 @@ import { modelFetchers } from "@/routes/chat/model-fetchers";
 import type { FetchedModelCapabilities } from "@/routes/chat/model-fetchers/types";
 import {
   type BedrockAwsPrices,
+  type BedrockAwsRegionalPrices,
   resolveBedrockAwsPrices,
+  resolveBedrockAwsRegionalPrices,
 } from "@/services/bedrock-aws-pricing";
 import {
   type CrossProviderMetadata,
@@ -172,6 +175,7 @@ class ModelSyncService {
         provider,
         models: providerModels,
         modelsDevData,
+        baseUrl,
       });
 
       const upsertedModels = forceRefresh
@@ -425,8 +429,10 @@ export function buildModelsToUpsert(params: {
     underlyingModelName?: string | null;
   }>;
   modelsDevData: ModelsDevApiResponse;
+  /** The key's own endpoint, which can name the Bedrock region it calls. */
+  baseUrl?: string | null;
 }): CreateModel[] {
-  const { provider, models, modelsDevData } = params;
+  const { provider, models, modelsDevData, baseUrl } = params;
   const capabilitiesMap = buildCapabilitiesMap(modelsDevData, provider);
 
   // A provider catalog can list the same model id more than once — Azure AI
@@ -463,6 +469,16 @@ export function buildModelsToUpsert(params: {
       modelId: model.id,
       underlyingModelName: model.underlyingModelName,
     });
+    // The registry has one rate per id, so it cannot tell one region's price
+    // from another's.
+    const awsRegionalPrices =
+      provider === "bedrock"
+        ? resolveBedrockAwsRegionalPrices({
+            modelId: model.id,
+            underlyingModelName: model.underlyingModelName,
+            region: getBedrockRegion(baseUrl ?? undefined),
+          })
+        : null;
     // Fills models the registry omits, or lists with an empty cost, from the
     // rate their own vendor publishes — otherwise they reach the same
     // fabricated estimate.
@@ -523,6 +539,7 @@ export function buildModelsToUpsert(params: {
       crossProviderPrices,
       crossProviderMetadata,
       awsPrices,
+      awsRegionalPrices,
       publishedPrices,
       underlyingModelName: model.underlyingModelName,
     });
@@ -886,6 +903,8 @@ export function resolveModelCapabilities(params: {
   selfHostedReasoning?: boolean | null;
   /** Prices published by AWS for a Bedrock model. Used where the registry has none. */
   awsPrices?: BedrockAwsPrices | null;
+  /** AWS prices of the region Bedrock is called in. Outranks the registry. */
+  awsRegionalPrices?: BedrockAwsRegionalPrices | null;
   /** Prices from a vendor's own list. Used where the registry has none. */
   publishedPrices?: VendorPublishedPrices | null;
   /** Underlying vendor model name, when the fetcher can determine it (Azure). */
@@ -900,6 +919,7 @@ export function resolveModelCapabilities(params: {
     crossProviderMetadata,
     selfHostedReasoning,
     awsPrices,
+    awsRegionalPrices,
     publishedPrices,
     underlyingModelName,
   } = params;
@@ -916,9 +936,11 @@ export function resolveModelCapabilities(params: {
   // provider, which the resold vendor entry cannot: an Azure embedding
   // deployment emits no output modality even though the OpenAI entry it
   // resolves to lists "text".
-  // Price priority: fetcher -> models.dev (same provider) -> cross-provider ->
-  // vendor-published (AWS, then the vendors' own lists) -> null. The published tiers rank last so
-  // they only fill what the registry omits.
+  // Price priority: fetcher -> AWS in the region Bedrock is called in ->
+  // models.dev (same provider) -> cross-provider -> vendor-published (AWS in
+  // us-east-1, then the vendors' own lists) -> null. The published tiers rank
+  // last so they only fill what the registry omits; the regional one outranks
+  // the registry, which has a single rate per model.
   return normalizeKnownModelCapabilities({
     provider,
     modelId,
@@ -981,6 +1003,7 @@ export function resolveModelCapabilities(params: {
       supportedReasoningEfforts: fetched?.supportedReasoningEfforts ?? null,
       promptPricePerToken:
         fetched?.promptPricePerToken ??
+        awsRegionalPrices?.promptPricePerToken ??
         capabilities?.promptPricePerToken ??
         crossProviderPrices?.promptPricePerToken ??
         awsPrices?.promptPricePerToken ??
@@ -988,6 +1011,7 @@ export function resolveModelCapabilities(params: {
         null,
       completionPricePerToken:
         fetched?.completionPricePerToken ??
+        awsRegionalPrices?.completionPricePerToken ??
         capabilities?.completionPricePerToken ??
         crossProviderPrices?.completionPricePerToken ??
         awsPrices?.completionPricePerToken ??
@@ -995,18 +1019,21 @@ export function resolveModelCapabilities(params: {
         null,
       cacheReadPricePerToken:
         fetched?.cacheReadPricePerToken ??
+        awsRegionalPrices?.cacheReadPricePerToken ??
         capabilities?.cacheReadPricePerToken ??
         crossProviderPrices?.cacheReadPricePerToken ??
         publishedPrices?.cacheReadPricePerToken ??
         null,
       // Keep the tier with its tariff. Metadata-only registry entries must not
       // hide the fallback tier; an explicit same-provider price (including zero)
-      // without a tier must not borrow a different provider's long rates.
+      // without a tier must not borrow a different provider's long rates. AWS
+      // lists no long-context rate, so its regional price carries no tier.
       syncedLongContextPricing:
         fetched?.promptPricePerToken != null ||
         fetched?.completionPricePerToken != null ||
         fetched?.cacheReadPricePerToken != null ||
-        fetched?.cacheWritePricePerToken != null
+        fetched?.cacheWritePricePerToken != null ||
+        awsRegionalPrices != null
           ? null
           : capabilities?.promptPricePerToken != null ||
               capabilities?.completionPricePerToken != null
@@ -1017,6 +1044,7 @@ export function resolveModelCapabilities(params: {
               : (crossProviderPrices?.syncedLongContextPricing ?? null),
       cacheWritePricePerToken:
         fetched?.cacheWritePricePerToken ??
+        awsRegionalPrices?.cacheWritePricePerToken ??
         capabilities?.cacheWritePricePerToken ??
         crossProviderPrices?.cacheWritePricePerToken ??
         null,

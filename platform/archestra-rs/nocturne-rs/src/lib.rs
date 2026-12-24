@@ -11,7 +11,7 @@ use napi_derive::napi;
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::feedback::{self, Label};
-use nocturne_core::guidance::{self, GuidanceRequest};
+use nocturne_core::guidance::{self, GuidanceRequest, LoadRequest};
 use nocturne_core::history::{self, HistoryRequest};
 use nocturne_core::host_tools::{self, ToolRequest};
 use nocturne_core::lanes::LaneError;
@@ -19,6 +19,7 @@ use nocturne_core::outcome;
 use nocturne_core::pending::{self, PendingRequest};
 use nocturne_core::person::PersonAlias;
 use nocturne_core::plan::{PlanRequest, plan};
+use nocturne_core::policy::PolicyDraft;
 use nocturne_core::run::{self, RunError};
 use nocturne_core::sink::{ContentHash, PersonalPath, RepoPath};
 use nocturne_core::{
@@ -360,6 +361,27 @@ pub fn guidance(request_json: String) -> napi::Result<String> {
     guarded(|| {
         let request: GuidanceRequest = parse(&request_json, "guidance request")?;
         to_json(&guidance::guidance(&request))
+    })
+}
+
+/// The `RunInsight[]` JSON of a `LoadRequest` JSON: the rule sections sessions had no use for.
+#[napi]
+pub fn load_insights(request_json: String, team_people: u32) -> napi::Result<String> {
+    guarded(|| {
+        let request: LoadRequest = parse(&request_json, "load request")?;
+        to_json(&guidance::load_insights(
+            &request,
+            TeamFloor::hosted(team_people),
+        ))
+    })
+}
+
+/// A policy's text with the rules of a `PolicyDraft` JSON before its own.
+#[napi]
+pub fn policy_with_rules(policy: String, draft_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let draft: PolicyDraft = parse(&draft_json, "policy draft")?;
+        Ok(draft.applied_to(&policy))
     })
 }
 

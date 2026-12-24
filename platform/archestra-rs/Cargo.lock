@@ -104,8 +104,8 @@ dependencies = [
 
 [[package]]
 name = "appa"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-adapter-amp",
  "appa-adapter-claude-code",
@@ -161,8 +161,8 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-amp"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-runtime-api",
  "serde_json",
@@ -172,8 +172,8 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-claude-code"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-runtime-api",
  "serde",
@@ -183,24 +183,24 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-kagent"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-runtime-api",
 ]
 
 [[package]]
 name = "appa-adapter-opencode"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-runtime-api",
 ]
 
 [[package]]
 name = "appa-builtin"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "serde",
  "serde_json",
@@ -209,8 +209,8 @@ dependencies = [
 
 [[package]]
 name = "appa-engine"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-runtime-api",
  "imbl",
@@ -223,8 +223,8 @@ dependencies = [
 
 [[package]]
 name = "appa-eventlog"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -247,8 +247,8 @@ dependencies = [
 
 [[package]]
 name = "appa-file-tracker"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "serde",
  "serde_json",
@@ -258,8 +258,8 @@ dependencies = [
 
 [[package]]
 name = "appa-package"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-runtime-api",
  "libc",
@@ -272,8 +272,8 @@ dependencies = [
 
 [[package]]
 name = "appa-policy"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -286,8 +286,8 @@ dependencies = [
 
 [[package]]
 name = "appa-runtime-api"
-version = "0.51.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e#3bc0d6ab66a2a1ab0b9e144a9674a55c0892c91e"
+version = "0.52.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=35ffdbee910bce7fa161dc6c9fb85ea5a869ba02#35ffdbee910bce7fa161dc6c9fb85ea5a869ba02"
 dependencies = [
  "serde",
  "serde_json",
@@ -2052,6 +2052,7 @@ dependencies = [
  "axum",
  "clap",
  "getrandom 0.3.4",
+ "indexmap",
  "nitpicker-agent",
  "nocturne-curator-agent",
  "nocturne_core",
@@ -2064,6 +2065,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "toml",
  "uuid",
 ]
 
@@ -2078,6 +2080,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "toml",
  "ts-rs",
 ]
 

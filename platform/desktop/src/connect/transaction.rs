@@ -330,8 +330,8 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> 
 }
 
 /// The step at `index`, when its part needs a step by hand after it: a
-/// note that says so, or a command that failed with a warning. A command
-/// that failed so keeps no change of this run, so no entry of its slot has
+/// note that says so, or a command or a plugin of Antigravity that failed
+/// with a warning. One that failed so keeps no change of this run, so no entry of its slot has
 /// a state to put back. `going`: the entries of the setup of before that
 /// the run still takes out.
 fn warned_at(
@@ -367,8 +367,10 @@ fn warned_at(
             text,
         });
     }
-    let Action::Command(command) = &step.action else {
-        return None;
+    let on_failure = match &step.action {
+        Action::Command(command) => &command.on_failure,
+        Action::AntigravityPlugin(plugin) => &plugin.on_failure,
+        _ => return None,
     };
     if !writer
         .slot(index)
@@ -377,7 +379,7 @@ fn warned_at(
     {
         return None;
     }
-    command.on_failure.as_ref().map(|failure| Warned {
+    on_failure.as_ref().map(|failure| Warned {
         step: step.id.clone(),
         part: step.part,
         text: failure.warn.clone(),
@@ -427,6 +429,7 @@ struct RunCx<'r, 'a> {
     set_aside: RefCell<Vec<String>>,
     /// What names the setup of the run, and where an earlier one is.
     earlier: Earlier,
+    antigravity: super::antigravity::Shared,
 }
 
 impl<'r, 'a> RunCx<'r, 'a> {
@@ -440,6 +443,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             stats: Arc::default(),
             set_aside: RefCell::default(),
             earlier: Earlier::default(),
+            antigravity: super::antigravity::Shared::default(),
         }
     }
 
@@ -472,6 +476,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             again: &[],
             earlier: &self.earlier,
             desktop: self.engine.options.desktop.services(),
+            antigravity: &self.antigravity,
             cancel: &self.engine.options.cancel,
             unattended: self.engine.options.unattended,
         }
@@ -1272,6 +1277,9 @@ impl AppSession<'_, '_> {
         // run. While it is there, the receipt must stay as the commit says:
         // the leftovers then wait in the receipt for the next run.
         let journal_gone = journal::remove(&home, &id).is_ok();
+        if journal_gone {
+            super::antigravity::committed(&home, &entries);
+        }
 
         // After the commit: take out what the new plan did not take over.
         let mut left_alone = Vec::new();
@@ -1593,6 +1601,9 @@ impl AppSession<'_, '_> {
         for &index in &file_level {
             rest[index] = None;
         }
+        for entry in rest.iter_mut().flatten() {
+            entry.take_over_folders(&first);
+        }
         let mut reduced = receipt.clone();
         // The parts that come off leave the parts of the setup: the list
         // and the tray icon show what stays. A part with changes still in
@@ -1624,7 +1635,7 @@ impl AppSession<'_, '_> {
         // 2. The app's own commands. One that fails stays in the receipt.
         let second: Vec<UndoEntry> = commands
             .iter()
-            .map(|&index| receipt.undo[index].clone())
+            .filter_map(|&index| rest[index].clone())
             .collect();
         let replayed_commands = undo::replay(
             &second,

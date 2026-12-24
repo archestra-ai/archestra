@@ -4,6 +4,7 @@ import type {
 } from "@/lib/openappa-batteries.query";
 
 export type BatteryCredential = PolicyBattery["credentials"][number];
+export type BatteryCredentialNote = PolicyBattery["credentialNotes"][number];
 
 /**
  * The credential rows a battery's dialog shows. An included battery shows what
@@ -16,8 +17,10 @@ export function batteryCredentials(params: {
   name: string;
   /** The variables the battery's manifest reads. */
   variables: readonly string[];
+  /** The ones it works without. */
+  optional?: readonly string[];
 }): BatteryCredential[] {
-  const { declarations, name, variables } = params;
+  const { declarations, name, variables, optional = [] } = params;
   const included = declarations.batteries.find(
     (battery) => battery.name === name,
   );
@@ -36,11 +39,12 @@ export function batteryCredentials(params: {
   );
   return variables.map((variable) => {
     const known = composed.get(variable);
-    if (known) return known;
+    if (known) return { ...known, optional: optional.includes(variable) };
     const key = stored.get(variable) ?? null;
     return {
       variable,
       key,
+      optional: optional.includes(variable),
       source: key === null ? null : "binding",
       readers: [],
     };

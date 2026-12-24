@@ -93,10 +93,9 @@ import {
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import {
-  confirmDriveWrite,
-  type DriveClearance,
-  driveCallGuard,
-} from "@/openappa/google-workspace";
+  connectionRefusal,
+  connectionRefusalText,
+} from "@/openappa/personal-connection";
 import {
   discoverOAuthEndpoints,
   refreshOAuthToken,
@@ -186,7 +185,7 @@ import type {
   SelectSecret,
   ToolOwner,
 } from "@/types";
-import { ApiError, agentOwner } from "@/types";
+import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
@@ -1296,55 +1295,28 @@ class McpClient {
       const { secrets, secretId, serverState, oauthRefreshErrorRecorded } =
         secretsResult;
 
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      const driveRefusal = (error?: unknown) =>
-        this.createErrorResult({
+      const refusal = await connectionRefusal({
+        // A server from before organizations has none of its own.
+        organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+        catalogId: catalogItem.id,
+        mcpServerId: targetMcpServerId,
+        userId: tokenAuth?.userId,
+        // A client outside the product shows the result where it runs. Any other
+        // caller names its chat; an app names none, and its author decides
+        // where the result goes.
+        chatId: tokenAuth?.source === "api" ? null : options?.conversationId,
+      });
+      if (refusal) {
+        return this.createErrorResult({
           toolCall,
           owner,
-          authInfo,
+          error: connectionRefusalText(refusal, mcpServerName),
           mcpServerName,
+          authInfo,
           encryptedChatContent,
           startedAt,
-          // A Google client error can include the request headers.
-          error:
-            error instanceof ApiError
-              ? error.message
-              : "Google Drive could not verify your personal connection. Check your connection and try again.",
         });
-      let checkDrive: Awaited<ReturnType<typeof driveCallGuard>>;
-      try {
-        checkDrive = await driveCallGuard(
-          catalogItem,
-          secrets.openappaDrive,
-          owner.type === "agent" &&
-            tokenAuth?.userId &&
-            tokenAuth.llmSessionId &&
-            tokenAuth.llmToolCallId &&
-            tokenAuth.organizationId === catalogItem.organizationId &&
-            !tokenAuth.serviceAccountId &&
-            !tokenAuth.teamId &&
-            !tokenAuth.isOrganizationToken &&
-            !tokenAuth.oauthClientId &&
-            !enterpriseTransportCredential &&
-            !upstreamHttp &&
-            !getSyntheticResourceToolUri(tool.meta)
-            ? {
-                userId: tokenAuth.userId,
-                serverId: targetMcpServerId,
-                sessionId: tokenAuth.llmSessionId,
-                callId: tokenAuth.llmToolCallId,
-                external: tokenAuth.source === "api",
-                toolName: toolCall.name,
-                arguments: toolCall.arguments,
-              }
-            : undefined,
-        );
-      } catch (error) {
-        return driveRefusal(error);
       }
-      // SPDX-SnippetEnd
 
       // A call that succeeds with the current credential disproves a recorded
       // refresh failure (e.g. a proactive refresh failed but the existing
@@ -1676,43 +1648,6 @@ class McpClient {
             ),
           );
 
-          // SPDX-SnippetBegin
-          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-          // Verify the transport that won the pool lookup, not the candidate
-          // built from cached secrets. A retry can have a different bearer.
-          let driveReceipt: DriveClearance["receipt"];
-          if (checkDrive) {
-            const target =
-              client.transport instanceof UpstreamHttpTransport
-                ? client.transport.httpTarget
-                : undefined;
-            let cleared: Awaited<ReturnType<typeof checkDrive>>;
-            try {
-              cleared = await checkDrive(target, targetToolName);
-            } catch (error) {
-              return await driveRefusal(error);
-            }
-            if (!cleared) return await driveRefusal();
-            driveReceipt = cleared.receipt;
-            if (cleared.run) {
-              // From here the write may have happened: never repeat it.
-              upstreamHttpStarted = true;
-              const written = await cleared.run(options?.abortSignal);
-              await clearStaleOAuthRefreshError();
-              return await this.createSuccessResult({
-                toolCall,
-                owner,
-                mcpServerName,
-                ...written,
-                authInfo,
-                encryptedChatContent,
-                startedAt,
-              });
-            }
-          }
-          // SPDX-SnippetEnd
-
           // A detached task answers its client immediately, so the
           // synchronous patience window no longer applies — the task TTL
           // does. Without this, a task outliving the sync timeout dies at
@@ -1763,11 +1698,7 @@ class McpClient {
                     target: httpTarget,
                     toolName: targetToolName,
                     args: toolCall.arguments,
-                    handler: checkDrive
-                      ? confirmDriveWrite(elicitationHandler, () =>
-                          checkDrive(httpTarget, targetToolName),
-                        )
-                      : elicitationHandler,
+                    handler: elicitationHandler,
                     signal: signal
                       ? AbortSignal.any([signal, timeoutSignal])
                       : timeoutSignal,
@@ -1837,16 +1768,6 @@ class McpClient {
 
           // Apply template and return
           await clearStaleOAuthRefreshError();
-          if (driveReceipt && !result.isError)
-            return await this.createSuccessResult({
-              toolCall,
-              owner,
-              mcpServerName,
-              ...(await driveReceipt(result.structuredContent)),
-              authInfo,
-              encryptedChatContent,
-              startedAt,
-            });
           return await this.createSuccessResult({
             toolCall,
             owner,
@@ -5644,8 +5565,6 @@ class McpClient {
     } = params;
 
     const runInspection = async (): Promise<unknown> => {
-      if (method === "tools/call")
-        await driveCallGuard(catalogItem, secrets.openappaDrive);
       const transport = await this.getTransport(
         params.caller,
         catalogItem,
@@ -5819,7 +5738,6 @@ class McpClient {
         id: mcpServerId,
         secretId: server.secretId,
       });
-      await driveCallGuard(catalogItem, secrets.openappaDrive);
       const enterpriseTransportCredential =
         options?.enterpriseTransportCredential ??
         (options?.owner
@@ -6640,7 +6558,6 @@ class McpClient {
         throw new Error(`Secret resolution failed: ${secretResult.error}`);
       }
       const { secrets, secretId } = secretResult;
-      await driveCallGuard(catalogItem, secrets.openappaDrive);
 
       // Resource reads hit the same upstream as tool calls, so they must carry
       // the same enterprise-managed credential. Without it the transport falls

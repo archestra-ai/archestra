@@ -695,6 +695,19 @@ export const auth = betterAuth({
         },
       },
     },
+    account: {
+      update: {
+        // Better Auth leaves out of the update any value the token response
+        // lacks. A new refresh token without an expiry (Keycloak names the
+        // field `refresh_expires_in`, which Better Auth does not read) would
+        // keep the expiry of the token it replaces and never be used.
+        before: async (data) => {
+          if (data.refreshToken && !data.refreshTokenExpiresAt) {
+            return { data: { ...data, refreshTokenExpiresAt: null } };
+          }
+        },
+      },
+    },
     member: {
       create: {
         before: async (member: {
@@ -2609,12 +2622,12 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
           await openappaBatteriesService.recompileOrganizations([
             pendingInvitation.organizationId,
           ]);
-          return;
+        } else {
+          logger.debug(
+            { email: user.email },
+            "[auth:afterHook] No pending invitation found for user",
+          );
         }
-        logger.debug(
-          { email: user.email },
-          "[auth:afterHook] No pending invitation found for user",
-        );
       } catch (error) {
         logger.error({ err: error }, "❌ Failed to auto-accept invitation:");
       }

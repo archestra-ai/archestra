@@ -11,6 +11,7 @@ import {
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
+import AgentModel from "@/models/agent";
 import ArchestraCliGrantModel from "@/models/archestra-cli-grant";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OAuthClientModel from "@/models/oauth-client";
@@ -26,8 +27,17 @@ import {
 } from "@/services/archestra-cli-grant";
 import { cliSetupCodeService } from "@/services/cli-setup-code";
 import { connectTicket } from "@/services/connect-tickets";
+import { revokeConnectionSetupById } from "@/services/connection-setup-revocation";
+import { deleteLlmProviderApiKey } from "@/services/llm-provider-api-key";
 import { marketplaceMaterializer } from "@/skills/marketplace";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  type TestFixtures,
+  test,
+} from "@/test";
 import { type LoopbackProgram, loopbackProgram } from "@/test/loopback-program";
 import {
   type ConnectionSetupClientId,
@@ -1147,6 +1157,258 @@ describe("archestra connect: one approval for several apps", () => {
       expect(after?.provider).toBe("openai");
       // The rest follows the earlier setup.
       expect(after?.mcpGatewayId).toBe(before?.mcpGatewayId);
+    });
+
+    describe("an app whose setup ended", () => {
+      /**
+       * Claude Code connected through an admin's provider key, which the
+       * admin then deletes: the virtual key of its setup goes with it.
+       */
+      async function endedWithItsKey({
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }: Pick<
+        TestFixtures,
+        "makeAdmin" | "makeMember" | "makeSecret" | "makeLlmProviderApiKey"
+      >) {
+        const addKey = async (name: string) =>
+          makeLlmProviderApiKey(
+            organizationId,
+            (await makeSecret({ secret: { apiKey: name } })).id,
+            { name, provider: "bedrock" },
+          );
+        const key = await addKey("first");
+        await OrganizationModel.patch(organizationId, {
+          connectionClientProviderKeys: {
+            "claude-code": [{ provider: "bedrock", providerApiKeyId: key.id }],
+          },
+        });
+        await signedIn();
+        const connected = await prepare({
+          clients: [{ clientId: "claude-code", mode: "new" }],
+        });
+        const { setupId } = connected.json<{
+          setups: Array<{ setupId: string }>;
+        }>().setups[0];
+        const before = await ConnectionSetupModel.findById(setupId);
+        expect(before).toMatchObject({
+          provider: "bedrock",
+          proxyAuth: "virtual-key",
+          virtualApiKeyId: expect.any(String),
+        });
+        expect((await refresh(setupId)).statusCode).toBe(200);
+
+        const admin = await makeAdmin();
+        await makeMember(admin.id, organizationId, { role: "admin" });
+        await deleteLlmProviderApiKey({
+          id: key.id,
+          organizationId,
+          userId: admin.id,
+        });
+        expect((await refresh(setupId)).statusCode).toBe(410);
+        return { setupId, before, addKey };
+      }
+      /** An earlier setup of Claude Code with the person's own gateway. */
+      async function withGateway() {
+        const gateway = await AgentModel.ensurePersonalMcpGateway({
+          userId: user.id,
+          organizationId,
+          includeTools: false,
+        });
+        return redeemed({ mcpGatewayId: gateway.id });
+      }
+      /** What the program asks for once the refresh is refused. */
+      function connectAgain(setupId: string) {
+        return prepare({
+          clients: [
+            {
+              clientId: "claude-code",
+              mode: "current",
+              previousSetupId: setupId,
+            },
+          ],
+        });
+      }
+
+      test("is set up again from its choices when an admin deleted its provider key and another one is there", async ({
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }) => {
+        const ended = await endedWithItsKey({
+          makeAdmin,
+          makeMember,
+          makeSecret,
+          makeLlmProviderApiKey,
+        });
+        await ended.addKey("second");
+
+        const response = await connectAgain(ended.setupId);
+        expect(response.statusCode, response.body).toBe(200);
+        const { setups, refused } = response.json();
+        expect(refused).toEqual([]);
+        expect(setups).toEqual([
+          { clientId: "claude-code", setupId: expect.any(String) },
+        ]);
+        expect(setups[0].setupId).not.toBe(ended.setupId);
+        expect(
+          await ConnectionSetupModel.findById(setups[0].setupId),
+        ).toMatchObject({
+          provider: "bedrock",
+          proxyAuth: "virtual-key",
+          virtualApiKeyId: expect.any(String),
+          mcpGatewayId: ended.before?.mcpGatewayId,
+        });
+        expect((await refresh(setups[0].setupId)).statusCode).toBe(200);
+      });
+
+      test("is refused with the reason when no provider key is left", async ({
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }) => {
+        const ended = await endedWithItsKey({
+          makeAdmin,
+          makeMember,
+          makeSecret,
+          makeLlmProviderApiKey,
+        });
+        const response = await connectAgain(ended.setupId);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json()).toEqual({
+          setups: [],
+          refused: [
+            {
+              clientId: "claude-code",
+              reason: expect.stringContaining(
+                "No bedrock API key is configured",
+              ),
+            },
+          ],
+        });
+      });
+
+      test("gets the person's own gateway when they can no longer use the earlier one", async ({
+        makeUser,
+        makeMember,
+      }) => {
+        await signedIn();
+        const other = await makeUser();
+        await makeMember(other.id, organizationId, { role: "member" });
+        const outOfReach = await AgentModel.ensurePersonalMcpGateway({
+          userId: other.id,
+          organizationId,
+          includeTools: false,
+        });
+        const own = await AgentModel.ensurePersonalMcpGateway({
+          userId: user.id,
+          organizationId,
+          includeTools: false,
+        });
+        const ended = await redeemed({ mcpGatewayId: outOfReach.id });
+
+        const { setups, refused } = (await connectAgain(ended.id)).json();
+        expect(refused).toEqual([]);
+        expect(
+          await ConnectionSetupModel.findById(setups[0].setupId),
+        ).toMatchObject({ mcpGatewayId: own.id });
+      });
+
+      test("stays without a gateway when the earlier setup had none", async () => {
+        await signedIn();
+        const ended = await redeemed();
+        await db
+          .update(schema.connectionSetupsTable)
+          .set({ provider: "anthropic", proxyAuth: "provider-key" })
+          .where(eq(schema.connectionSetupsTable.id, ended.id));
+
+        const { setups, refused } = (await connectAgain(ended.id)).json();
+        expect(refused).toEqual([]);
+        expect(
+          await ConnectionSetupModel.findById(setups[0].setupId),
+        ).toMatchObject({ mcpGatewayId: null, provider: "anthropic" });
+      });
+
+      test("is not set up again without an approval when someone else revoked it, and is when the person did", async ({
+        makeUser,
+      }) => {
+        await signedIn();
+        const admin = await makeUser();
+        const revoked = async (revokedByUserId?: string, gone = false) => {
+          const setup = await withGateway();
+          await withDbTransaction((tx) =>
+            revokeConnectionSetupById({
+              setupId: setup.id,
+              revokedByUserId,
+              tx,
+            }),
+          );
+          // As the database leaves it once that account is deleted.
+          if (gone) {
+            await db
+              .update(schema.connectionSetupsTable)
+              .set({ revokedByUserId: null })
+              .where(eq(schema.connectionSetupsTable.id, setup.id));
+          }
+          return (await connectAgain(setup.id)).json();
+        };
+        for (const gone of [false, true]) {
+          expect(await revoked(admin.id, gone)).toEqual({
+            setups: [],
+            refused: [
+              {
+                clientId: "claude-code",
+                reason: expect.stringContaining("An admin revoked"),
+              },
+            ],
+          });
+        }
+        expect(await revoked()).toEqual({
+          setups: [{ clientId: "claude-code", setupId: expect.any(String) }],
+          refused: [],
+        });
+      });
+
+      test("is set up again by a new sign-in, whoever revoked it: that is approved", async ({
+        makeUser,
+      }) => {
+        const admin = await makeUser();
+        for (const revokedByUserId of [undefined, admin.id]) {
+          const setup = await withGateway();
+          if (revokedByUserId) {
+            await withDbTransaction((tx) =>
+              revokeConnectionSetupById({
+                setupId: setup.id,
+                revokedByUserId,
+                tx,
+              }),
+            );
+          }
+          const pending = await started({
+            signIn: true,
+            clients: [
+              {
+                clientId: "claude-code",
+                mode: "current",
+                previousSetupId: setup.id,
+              },
+            ],
+          });
+          const approved = await decide(
+            pending.id,
+            { decision: "approve", signIn: true },
+            { origin: "http://localhost:3000" },
+          );
+          expect(approved.statusCode, approved.body).toBe(200);
+          expect(pending.answer.clients).toEqual([
+            expect.objectContaining({ clientId: "claude-code" }),
+          ]);
+        }
+      });
     });
 
     test("refuses a token that is not a sign-in's", async () => {

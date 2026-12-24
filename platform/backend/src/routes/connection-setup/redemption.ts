@@ -13,6 +13,7 @@ import {
   takesPlugins,
 } from "@archestra/shared/connect-defaults";
 import {
+  type ConnectSetupPart,
   INSTALLER_CLIENT_LABELS,
   INSTALLER_CLIENT_KEY_PROVIDERS,
   isOpenCodeFamilyClient,
@@ -23,6 +24,7 @@ import { userHasPermission } from "@/auth";
 import config from "@/config";
 import { type Transaction, withDbTransaction } from "@/database";
 import {
+  AgentTeamModel,
   ConnectionSetupModel,
   MemberModel,
   OrganizationModel,
@@ -55,10 +57,12 @@ import {
 } from "@/services/connection-setup";
 import {
   assertPluginDeliveryBudget,
+  defaultPluginIds,
   findAccessibleGateway,
   findAccessibleLlmProxy,
   pluginUseChecker,
 } from "@/services/connection-setup-access";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import { dropRevokedSkillShareLinkRepo } from "@/services/skill-share-link";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import {
@@ -82,6 +86,7 @@ import {
   CONNECTION_INSTRUCTIONS_PATH,
   CONNECTION_RUNTIME_PATH,
   SKILL_MARKETPLACE_PREFIX,
+  SKILL_MARKETPLACE_SETUP_PATH,
   SKILL_MARKETPLACE_STATIC_PATH,
 } from "../route-paths";
 
@@ -192,6 +197,86 @@ export async function refreshConnectionSetup<T>(params: {
   return answer;
 }
 
+/** Why a setup ended, for its person, and who can set the app up again. */
+export interface ConnectionSetupEnd {
+  /** One plain sentence. */
+  reason: string;
+  /** `connect`: the person connects the app again. `admin`: they ask an admin. */
+  remedy: "connect" | "admin";
+}
+
+/**
+ * Whether the app of a setup gets refused now, for the check route of
+ * `archestra` (`POST /api/client-connections/setups/check`). Null: it still
+ * works. It changes nothing, and throws when it cannot tell; the caller must
+ * not take that for an end.
+ *
+ * A refused {@link refreshConnectionSetup} is not enough for an end. The
+ * refresh decides whether a new plan may be issued, so it also refuses for a
+ * deleted skill or plugin and for a switch of the Connect page, and all of
+ * these leave a connected app as it is. What ends it are the rules of the
+ * gateway, of the proxy and, for an app that gets its tokens through the
+ * sign-in of the program, of that exchange (`exchangeArchestraCliToken`).
+ */
+export async function findConnectionSetupEnd(
+  setup: ConnectionSetup,
+  /** The parts that the app does not use on its computer. */
+  exclude: ConnectSetupPart[] = [],
+): Promise<ConnectionSetupEnd | null> {
+  if (setup.revokedAt) {
+    return setup.revokedByUserId === setup.userId
+      ? { reason: "It was disconnected.", remedy: "connect" }
+      : { reason: "An admin disconnected it.", remedy: "admin" };
+  }
+  if (!(await MemberModel.getByUserId(setup.userId, setup.organizationId))) {
+    return {
+      reason: "You are no longer a member of the organization.",
+      remedy: "admin",
+    };
+  }
+  // By the identity provider: the membership stays.
+  if (await UserModel.getSoftDeleted(setup.userId)) {
+    return { reason: "Your account was deactivated.", remedy: "admin" };
+  }
+  if (
+    setup.mcpGatewayId &&
+    !exclude.includes("tools") &&
+    !(await mayUseGateway(setup, setup.mcpGatewayId))
+  ) {
+    return {
+      reason: "You no longer have access to its MCP gateway.",
+      remedy: "connect",
+    };
+  }
+  if (!setup.llmProxyId || !setup.provider || exclude.includes("proxy")) {
+    return null;
+  }
+  if (signsInToProxy(setup)) {
+    return (await findAccessibleLlmProxy(setup))
+      ? null
+      : {
+          reason: "You no longer have access to the LLM proxy.",
+          remedy: "admin",
+        };
+  }
+  const keys = await readProxyKeys(setup);
+  // With no key of Archestra the proxy refuses the person's own provider key,
+  // unless the organization lets such requests in.
+  const refused =
+    !keys ||
+    (!keys.virtualKeyValue &&
+      !keys.passthroughVirtualKey &&
+      !(await OrganizationModel.allowsUnauthenticatedLlmProxyRequests(
+        setup.organizationId,
+      )));
+  return refused
+    ? {
+        reason: "The key it used for the LLM proxy was deleted.",
+        remedy: "connect",
+      }
+    : null;
+}
+
 // ===================================================================
 // Internal helpers
 // ===================================================================
@@ -276,6 +361,10 @@ async function renderConnectionSetup<T>(params: {
         pluginNames: [],
       };
     } else if (marketplaceRender) {
+      // The program fetches from this address each day, for as long as the
+      // setup is there: the link ends with the setup, and its token stays
+      // out of the address.
+      const endsWithSetup = setup.clientId === "antigravity";
       const { link, rawToken: linkToken } = await SkillShareLinkModel.create({
         organizationId: setup.organizationId,
         createdByUserId: setup.userId,
@@ -290,7 +379,7 @@ async function renderConnectionSetup<T>(params: {
         name: `Connection setup (${setup.clientId})`,
         expiresAt: setup.skillLinkTtlDays
           ? new Date(Date.now() + setup.skillLinkTtlDays * 24 * 60 * 60 * 1000)
-          : marketplaceRender.pluginIds.length > 0
+          : marketplaceRender.pluginIds.length > 0 && !endsWithSetup
             ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
             : null,
         tx,
@@ -300,8 +389,16 @@ async function renderConnectionSetup<T>(params: {
         skillShareLinkId: link.id,
         tx,
       });
+      const origin = proxyBaseUrlToOrigin(setup.baseUrl);
+      let cloneUrl = `${origin}${SKILL_MARKETPLACE_PREFIX}/${linkToken}/repo.git`;
+      if (endsWithSetup) {
+        const url = new URL(`${origin}${SKILL_MARKETPLACE_SETUP_PATH}`);
+        url.username = "token";
+        url.password = encodeURIComponent(linkToken);
+        cloneUrl = url.toString();
+      }
       skills = {
-        cloneUrl: `${proxyBaseUrlToOrigin(setup.baseUrl)}${SKILL_MARKETPLACE_PREFIX}/${linkToken}/repo.git`,
+        cloneUrl,
         organizationId: setup.organizationId,
         marketplaceName: marketplaceRender.marketplaceName,
         hasSkills: marketplaceRender.skillIds.length > 0,
@@ -394,46 +491,14 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     });
     if (!proxyAgent) throw GONE();
 
-    let virtualKeyValue: string | null = null;
-    let virtualKeyName: string | null = null;
-    let passthroughVirtualKey: string | null = null;
-    if (
-      setup.proxyAuth === "virtual-key" ||
+    const keys = await readProxyKeys(setup);
+    if (!keys) throw GONE();
+    const { virtualKeyValue, virtualKeyName } = keys;
+    const passthroughVirtualKey =
+      isOpenCodeFamilyClient(setup.clientId) &&
       setup.proxyAuth === "primary-providers"
-    ) {
-      if (!setup.virtualApiKeyId) throw GONE();
-      const virtualKey = await VirtualApiKeyModel.findById(
-        setup.virtualApiKeyId,
-      );
-      virtualKeyValue = await readVirtualKeyValue(setup.virtualApiKeyId);
-      if (
-        !virtualKey ||
-        virtualKey.organizationId !== setup.organizationId ||
-        !virtualKeyValue
-      ) {
-        throw GONE();
-      }
-      virtualKeyName = virtualKey.name;
-      if (
-        isOpenCodeFamilyClient(setup.clientId) &&
-        setup.proxyAuth === "primary-providers"
-      ) {
-        passthroughVirtualKey = await openCodeFamilyPassthroughKey(setup);
-      }
-    } else if (
-      (setup.proxyAuth === "provider-key" ||
-        setup.proxyAuth === "native-session") &&
-      setup.virtualApiKeyId
-    ) {
-      // Passthrough attribution key (provider-key mode reuses virtualApiKeyId).
-      // Best-effort: a revoked key just drops the header — never throw GONE(),
-      // since the subscription credential still passes through unattributed.
-      passthroughVirtualKey = await readVirtualKeyValue(setup.virtualApiKeyId);
-    }
-    if (setup.clientId === "pi" && !virtualKeyValue && !passthroughVirtualKey)
-      throw GONE();
-    if (setup.proxyAuth === "native-session" && !passthroughVirtualKey)
-      throw GONE();
+        ? await openCodeFamilyPassthroughKey(setup)
+        : keys.passthroughVirtualKey;
 
     // The approved installer can change settings in a running conversation.
     // Carry server-authorized setup scope on the URL, independent of client
@@ -555,12 +620,7 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     }
   }
 
-  const pluginIds =
-    setup.clientId === "grok-build"
-      ? []
-      : await ConnectionSetupModel.getPluginIds({
-          connectionSetupId: setup.id,
-        });
+  const pluginIds = await setupPluginIds({ setup, organization });
   let pluginNames: string[] = [];
   if (pluginIds.length > 0) {
     assertConnectPluginsEnabledOrGone(organization);
@@ -594,6 +654,17 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
       throw GONE();
     }
     pluginNames = plugins.map((plugin) => resolvePluginName(plugin.pluginSlug));
+  }
+
+  // Its plugins were all it had, and none is left to give.
+  if (
+    takesCurrentPlugins(setup) &&
+    !mcp &&
+    !proxy &&
+    skillIds.length === 0 &&
+    pluginIds.length === 0
+  ) {
+    throw GONE();
   }
 
   let marketplaceRender: MarketplaceRenderContext | null = null;
@@ -685,6 +756,137 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     },
     marketplaceRender,
   };
+}
+
+/**
+ * Antigravity has no command that installs one plugin, so connecting again is
+ * how a person gets a new one: a setup that took every plugin takes every
+ * plugin there is now, and one deleted since does not withdraw it. Any other
+ * setup keeps the plugins it was made with.
+ */
+function takesCurrentPlugins(setup: ConnectionSetup): boolean {
+  return setup.clientId === "antigravity" && setup.pluginsDefault;
+}
+
+/** The ids of the plugins a setup gives. */
+async function setupPluginIds(params: {
+  setup: ConnectionSetup;
+  organization: Organization;
+}): Promise<string[]> {
+  const { setup, organization } = params;
+  if (setup.clientId === "grok-build") return [];
+  if (takesCurrentPlugins(setup)) {
+    if (!organization.connectionPluginsEnabled) return [];
+    return defaultPluginIds({
+      userId: setup.userId,
+      organizationId: setup.organizationId,
+      clientType: "antigravity",
+      platform: connectPluginPlatform(setup.platform),
+    });
+  }
+  return ConnectionSetupModel.getPluginIds({ connectionSetupId: setup.id });
+}
+
+/**
+ * The apps that get each token for the gateway through the program's sign-in.
+ * ChatGPT is not here: with an older Codex it signs in to the gateway itself,
+ * and the setup does not say which of the two it does.
+ */
+const SIGNS_IN_TO_GATEWAY = new Set<ConnectionSetupClientId>([
+  "antigravity",
+  "claude-code",
+  "claude-desktop",
+  "codex",
+]);
+
+/**
+ * Whether the app gets each token for the LLM proxy through the program's
+ * sign-in, and so carries no key: Claude with the person's own subscription.
+ */
+function signsInToProxy(setup: ConnectionSetup): boolean {
+  return (
+    setup.proxyAuth === "provider-key" &&
+    setup.provider !== "bedrock" &&
+    (setup.clientId === "claude-code" || setup.clientId === "claude-desktop")
+  );
+}
+
+/** Whether the MCP gateway lets the setup's person in, by its own rule. */
+async function mayUseGateway(
+  setup: ConnectionSetup,
+  gatewayId: string,
+): Promise<boolean> {
+  const { userId, organizationId } = setup;
+  if (
+    SIGNS_IN_TO_GATEWAY.has(setup.clientId) &&
+    !(await findAccessibleGateway({
+      agentId: gatewayId,
+      organizationId,
+      userId,
+    }))
+  ) {
+    return false;
+  }
+  return AgentTeamModel.userHasAgentAccess({
+    userId,
+    agentId: gatewayId,
+    action: "use",
+    isAgentAdmin: await ResourcePermissions.allows({
+      userId,
+      organizationId,
+      resource: "mcpGateway",
+      scope: "*",
+      action: "update",
+    }),
+  });
+}
+
+/**
+ * The keys that a setup's app sends to the LLM proxy. Null: one that the app
+ * cannot do without is gone.
+ */
+async function readProxyKeys(setup: ConnectionSetup): Promise<{
+  virtualKeyValue: string | null;
+  virtualKeyName: string | null;
+  passthroughVirtualKey: string | null;
+} | null> {
+  if (
+    setup.proxyAuth === "virtual-key" ||
+    setup.proxyAuth === "primary-providers"
+  ) {
+    if (!setup.virtualApiKeyId) return null;
+    const virtualKey = await VirtualApiKeyModel.findById(setup.virtualApiKeyId);
+    const virtualKeyValue = await readVirtualKeyValue(setup.virtualApiKeyId);
+    if (
+      !virtualKey ||
+      virtualKey.organizationId !== setup.organizationId ||
+      !virtualKeyValue
+    ) {
+      return null;
+    }
+    return {
+      virtualKeyValue,
+      virtualKeyName: virtualKey.name,
+      passthroughVirtualKey: null,
+    };
+  }
+  // Passthrough attribution key (provider-key mode reuses virtualApiKeyId).
+  // Best-effort: a revoked key just drops the header, since the subscription
+  // credential still passes through unattributed. Pi and a native session
+  // do not work without it.
+  const passthroughVirtualKey =
+    (setup.proxyAuth === "provider-key" ||
+      setup.proxyAuth === "native-session") &&
+    setup.virtualApiKeyId
+      ? await readVirtualKeyValue(setup.virtualApiKeyId)
+      : null;
+  if (
+    !passthroughVirtualKey &&
+    (setup.clientId === "pi" || setup.proxyAuth === "native-session")
+  ) {
+    return null;
+  }
+  return { virtualKeyValue: null, virtualKeyName: null, passthroughVirtualKey };
 }
 
 /** Proxy name → TOML-safe provider id, e.g. "Default Proxy" → "default_proxy". */

@@ -14,13 +14,17 @@ import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
-import { packageContentHash } from "@/openappa/declarations";
+import {
+  openappaDeclarations,
+  packageContentHash,
+} from "@/openappa/declarations";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { getChatRosterBootstrap } from "@/routes/agent";
 import { secretManager } from "@/secrets-manager";
 import { createGitlabToken } from "@/services/git-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { githubJson } from "@/services/openappa-github";
+import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
 import { resolveOpenAppaGithubAccess } from "@/services/openappa-github-access";
 import {
   checkDueAppaGithubSyncs,
@@ -104,9 +108,6 @@ delta = { trust = "suspicious" }
  * A repository whose branch head and files the test moves. `reads` counts
  * each file's reads, and the `mcp` folder lists its files with blob ids.
  */
-/** Where the microsoft-learn battery's validation on the Payments API is saved. */
-const BATTERY_VALIDATION = "traces/payments_api-microsoft-learn.appa";
-
 function serveRepository(state: {
   head: string;
   files: Record<string, Record<string, string>>;
@@ -120,7 +121,6 @@ function serveRepository(state: {
     "mcp/github.toml",
     "mcp/README.toml",
     "teams/support.toml",
-    BATTERY_VALIDATION,
     ...Object.keys(TEMPLATE_FILES),
   ];
   // Every commit holds the template's current files beside the policy, so
@@ -227,8 +227,6 @@ async function connectApp(params: {
   path?: string;
   /** Whether the servers' editors change their own rules; on unless told otherwise. */
   selfService?: boolean;
-  /** The folder Git sync reads validations from; none unless told otherwise. */
-  validationDirectory?: string;
 }) {
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
@@ -255,7 +253,7 @@ async function connectApp(params: {
     interval: "1h",
     githubAppConfigId: app.id,
     githubPatId: null,
-    validationDirectory: params.validationDirectory ?? "",
+    validationDirectory: "",
     selfService: params.selfService ?? true,
   });
   const tokens: Array<{
@@ -1766,172 +1764,6 @@ test("a server's editor attaches a bundled battery to several of their servers i
     /^refs\/heads\/archestra\/openappa-server-guides-/,
   );
 });
-
-test.for([
-  { repository: "without validations", saved: [], name: "" },
-  {
-    repository: "with an older file under the validation's name",
-    saved: ["traces/guides-microsoft-learn.appa"],
-    name: "-2",
-  },
-])(
-  "attaching a battery asks a server's editor for a validation of that server and carries it in the pull request; it may call no other server's tools ($repository)",
-  async ({ saved, name }, { makeOrganization, makeUser, makeMember }) => {
-    config.openappa.enabled = true;
-    const org = await makeOrganization();
-    const editor = await makeUser({ name: "Pat" });
-    await makeMember(editor.id, org.id, { role: "member" });
-    const catalog = await InternalMcpCatalogModel.create(
-      {
-        name: "guides",
-        serverType: "remote",
-        serverUrl: "https://guides.example.com/mcp",
-        scope: "org",
-      },
-      {
-        organizationId: org.id,
-        initialPermissionGrants: [
-          {
-            subject: { type: "user", id: editor.id },
-            actions: ["read", "use", "update"],
-          },
-        ],
-      },
-    );
-    await ToolModel.createToolIfNotExists({
-      name: "guides__microsoft_docs_search",
-      description: "search",
-      parameters: {},
-      catalogId: catalog.id,
-    });
-    await connectApp({
-      organizationId: org.id,
-      validationDirectory: "traces",
-    });
-    serveRepository({
-      head: FIRST,
-      files: { [FIRST]: { "appa.toml": RULES } },
-    });
-    server.use(
-      http.get(`${REPO}/contents/traces`, () =>
-        saved.length === 0
-          ? HttpResponse.json({ message: "Not Found" }, { status: 404 })
-          : HttpResponse.json(
-              saved.map((path) => ({
-                type: "file",
-                name: path.slice("traces/".length),
-                path,
-                sha: "6".repeat(40),
-                size: 40,
-              })),
-            ),
-      ),
-      // It calls none of the server's tools, so it checks nothing there.
-      http.get(`${REPO}/contents/traces/:file`, () =>
-        HttpResponse.text("appa/do_something {}\nexpect allow\n"),
-      ),
-    );
-    await syncAppaGithubPolicy(org.id);
-
-    const change = {
-      organizationId: org.id,
-      userId: editor.id,
-      catalogId: catalog.id,
-      battery: "microsoft-learn",
-      change: "attach" as const,
-      expectedCommit: FIRST,
-    };
-    const path = `traces/guides-microsoft-learn${name}.appa`;
-    const asked = await previewServerBatteryChange(change);
-    expect(asked).toMatchObject({
-      valid: true,
-      needsValidation: [
-        {
-          battery: "microsoft-learn",
-          server: "guides",
-          path,
-          // Only the battery's rules for tools this server has.
-          rules: [{ name: "mcp/guides/microsoft_docs_search" }],
-        },
-      ],
-      instruction: expect.stringContaining("Do not propose this yet"),
-    });
-
-    await expect(
-      previewServerBatteryChange({
-        ...change,
-        validation: "mcp/helpdesk/close_ticket {}\nexpect allow\n",
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      message: expect.stringContaining("not a tool of guides"),
-    });
-    await expect(
-      previewServerBatteryChange({
-        ...change,
-        change: "detach",
-        validation: "appa/do_something {}\nexpect allow\n",
-      }),
-    ).rejects.toMatchObject({ statusCode: 400 });
-
-    const validation = `# Microsoft Learn's text is not trusted
-mcp/guides/microsoft_docs_search {
-  query: "storage"
-}
-expect allow
-appa/do_something {
-  requires: {"trust": "trusted"}
-}
-expect deny
-`;
-    await expect(
-      proposeServerBatteryChange({ ...change, summary: "Without one" }),
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      message: expect.stringContaining(path),
-    });
-    const written = await previewServerBatteryChange({ ...change, validation });
-    expect(written).not.toHaveProperty("needsValidation");
-    expect(written).toMatchObject({
-      validationFiles: [{ path, content: validation }],
-      validations: [{ path, status: "passed" }],
-    });
-
-    const trees: Array<{ tree: Array<{ path: string; content: string }> }> = [];
-    const pulls: Array<{ body: string }> = [];
-    server.use(
-      http.get(`${REPO}/git/commits/${FIRST}`, () =>
-        HttpResponse.json({ tree: { sha: TREE } }),
-      ),
-      http.post(`${REPO}/git/trees`, async ({ request }) => {
-        trees.push((await request.json()) as (typeof trees)[number]);
-        return HttpResponse.json({ sha: "4".repeat(40) });
-      }),
-      http.post(`${REPO}/git/commits`, () =>
-        HttpResponse.json({ sha: "5".repeat(40) }),
-      ),
-      http.post(`${REPO}/git/refs`, () => HttpResponse.json({})),
-      http.post(`${REPO}/pulls`, async ({ request }) => {
-        pulls.push((await request.json()) as (typeof pulls)[number]);
-        return HttpResponse.json({
-          number: 9,
-          html_url: "https://github.com/example/policies/pull/9",
-        });
-      }),
-    );
-    await proposeServerBatteryChange({
-      ...change,
-      validation,
-      summary: "The guides server reads Microsoft Learn under its rules",
-    });
-    expect(trees[0]?.tree.map((file) => file.path)).toEqual([
-      "appa.toml",
-      path,
-    ]);
-    expect(trees[0]?.tree[1]?.content).toBe(validation);
-    expect(pulls[0]?.body).toContain(`It adds \`${path}\``);
-  },
-);
 
 test("MCP servers whose tools share a prefix share one rules file: a change takes edit access to each shared server, and members' personal copies follow it", async ({
   makeOrganization,
@@ -3659,10 +3491,11 @@ async function serveAutoMergeRepository(params: {
   /**
    * A bundled battery attached to the Payments API's tools, opened for the
    * requester on that server's branch, as pull request 9. With `more`, the
-   * pull request changes that much more of the policy file; with `validation`,
-   * it adds that file to the validations.
+   * pull request changes that much more of the policy file.
    */
-  batteryChange?: boolean | { more?: string; validation?: string };
+  batteryChange?: boolean | { more: string };
+  /** The battery is a folder of the policy repository, by this name. */
+  repositoryBattery?: string;
   /** Permissions the installation does not grant. */
   refuse?: string[];
 }) {
@@ -3670,7 +3503,9 @@ async function serveAutoMergeRepository(params: {
     organizationId: params.organizationId,
     ...(params.refuse ? { refuse: params.refuse } : {}),
   });
-  const root = `include = ["mcp/*.toml"]\n${RULES}`;
+  const root = `include = ["mcp/*.toml"${
+    params.repositoryBattery ? ', "batteries/*/appa.toml"' : ""
+  }]\n${RULES}`;
   const results = Object.fromEntries(
     [1, 2, 3, 4, 5].map((number) => [number, String(number + 4).repeat(40)]),
   ) as Record<number, string>;
@@ -3834,25 +3669,20 @@ async function serveAutoMergeRepository(params: {
     };
   }
   if (params.batteryChange) {
-    const { more = "", validation } =
-      params.batteryChange === true
-        ? {}
-        : (params.batteryChange as { more?: string; validation?: string });
-    const added: Record<string, string> =
-      validation === undefined ? {} : { [BATTERY_VALIDATION]: validation };
     results[9] = "9a".repeat(20);
     repo.files[results[9]] = {
       ...(repo.files[FIRST] ?? {}),
-      ...added,
       "appa.toml": `${root.replace(
         'include = ["mcp/*.toml"]',
         'include = ["mcp/*.toml", "batteries/microsoft-learn/appa.toml"]',
-      )}\n[aliases.mcp]\nmicrosoft-learn = ["payments_api"]\n${more}`,
+      )}\n[aliases.mcp]\n${params.repositoryBattery ?? "microsoft-learn"} = ["payments_api"]\n${
+        params.batteryChange === true ? "" : params.batteryChange.more
+      }`,
     };
     pulls[9] = {
       ref: "archestra/openappa-server-payments_api-9c8d7e6f",
       user: bot,
-      files: ["appa.toml", ...Object.keys(added)],
+      files: ["appa.toml"],
       commits: [
         {
           sha: results[9],
@@ -4301,7 +4131,8 @@ async function batteryOwners(fixtures: {
   /** The battery pull request's check and whether the App merged it. */
   const checked = async (params: {
     requester: string;
-    batteryChange: boolean | { more?: string; validation?: string };
+    batteryChange: boolean | { more: string };
+    repositoryBattery?: string;
   }) => {
     const { results, runs, merges } = await serveAutoMergeRepository({
       organizationId: org.id,
@@ -4340,6 +4171,56 @@ test("with self-service and auto-merge on, a battery change the APPA Keeper open
     await checked({ requester: editor.email, batteryChange: true }),
   ).toMatchObject({ run: { conclusion: "success" }, merged: true });
 });
+
+for (const { holds, battery, conclusion } of [
+  { holds: "holds", battery: "refunds", conclusion: "success" },
+  { holds: "does not hold", battery: "invoices", conclusion: "failure" },
+])
+  test(`a server's editor attaching a battery the policy repository ${holds} ends in ${conclusion}`, async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const files = [
+      {
+        path: "appa-package.toml",
+        text: 'schema = 1\nname = "refunds"\ndescription = "Refund rules"\n\n[battery]\npolicy = "appa.toml"\nhosts = ["claude-code"]\nnamespaces = ["refunds"]\n',
+      },
+      {
+        path: "appa.toml",
+        text: '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "mcp/refunds/refund_payment"\ndelta = {}\n',
+      },
+    ];
+    const contentHash = packageContentHash(files);
+    const read = vi
+      .spyOn(openappaRepositoryIncludes, "readBatteries")
+      .mockResolvedValue({
+        errors: [],
+        batteries: new Map([
+          [
+            contentHash,
+            await openappaDeclarations.inspectFiles({ contentHash, files }),
+          ],
+        ]),
+      });
+    try {
+      const { editor, checked } = await batteryOwners({
+        makeOrganization,
+        makeUser,
+        makeMember,
+      });
+      expect(
+        await checked({
+          requester: editor.email,
+          batteryChange: true,
+          repositoryBattery: battery,
+        }),
+      ).toMatchObject({ run: { conclusion } });
+    } finally {
+      read.mockRestore();
+    }
+  });
 
 test("a battery change opened for a member who may not edit the server fails its check and is not merged", async ({
   makeOrganization,
@@ -4391,58 +4272,6 @@ test("a battery change that changes more of the policy file than which batteries
       output: {
         summary: expect.stringContaining(
           "it changes more of the policy file than which batteries govern which MCP servers",
-        ),
-      },
-    },
-    merged: false,
-  });
-});
-
-test("a server's editor may save a validation of their own server with the battery they attach", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const { editor, checked } = await batteryOwners({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  });
-  const validation = (tool: string) =>
-    `mcp/${tool} {}\nexpect allow\nappa/do_something {\n  requires: {"trust": "trusted"}\n}\nexpect allow\n`;
-  expect(
-    await checked({
-      requester: editor.email,
-      batteryChange: { validation: validation("payments_api/refund_payment") },
-    }),
-  ).toMatchObject({ run: { conclusion: "success" }, merged: true });
-});
-
-test("a battery change whose validation calls another server's tools fails its check", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const { editor, checked } = await batteryOwners({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  });
-  expect(
-    await checked({
-      requester: editor.email,
-      batteryChange: {
-        validation: "mcp/helpdesk/close_ticket {}\nexpect allow\n",
-      },
-    }),
-  ).toMatchObject({
-    run: {
-      conclusion: "failure",
-      output: {
-        summary: expect.stringContaining(
-          "calls mcp/helpdesk/close_ticket, which is not a tool of payments_api",
         ),
       },
     },

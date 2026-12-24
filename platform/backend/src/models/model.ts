@@ -30,7 +30,7 @@ import { sanitizeOutputLimit } from "@/clients/models-dev-client";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
-import { resolveBedrockAwsPrices } from "@/services/bedrock-aws-pricing";
+import { listBedrockAwsPrices } from "@/services/bedrock-aws-pricing";
 import { mediaPricingFor } from "@/services/media-pricing";
 import { resolveVendorPublishedPriceSchedule } from "@/services/vendor-published-pricing";
 import type {
@@ -1513,34 +1513,31 @@ class ModelModel {
 
     // Tier 2: registry-synced price (convert per-token to per-million). The
     // stored columns do not record which registry supplied them, so the source
-    // is re-derived by re-running the AWS snapshot lookup. AWS only fills what
-    // models.dev omits, so matching the stored value is what identifies it as
-    // the source; a mismatch means the registry won. When both agree the
-    // attribution is ambiguous and either label describes the same number.
+    // is re-derived by re-running the AWS snapshot lookup. AWS prices the
+    // calling region and otherwise fills what models.dev omits, so matching the
+    // stored value is what identifies it as the source; a mismatch means the
+    // registry won. When both agree the attribution is ambiguous and either
+    // label describes the same number.
     if (
       model?.promptPricePerToken != null &&
       model?.completionPricePerToken != null
     ) {
-      const awsPrices = resolveBedrockAwsPrices({
-        provider: model.provider,
-        modelId: model.modelId,
-      });
+      const { promptPricePerToken, completionPricePerToken } = model;
       // Compared as numbers: both sides are decimal strings, but the stored one
       // has been through Postgres numeric and carries its scale's trailing
       // zeros, so "0.0000033" and "0.00000330" are the same price.
-      const samePrice = (a: string | null, b: string) =>
-        a != null && Number.parseFloat(a) === Number.parseFloat(b);
-      const syncedSource: PriceSource =
-        samePrice(
-          awsPrices?.promptPricePerToken ?? null,
-          model.promptPricePerToken,
-        ) &&
-        samePrice(
-          awsPrices?.completionPricePerToken ?? null,
-          model.completionPricePerToken,
-        )
-          ? "aws"
-          : "models_dev";
+      const samePrice = (a: string, b: string) =>
+        Number.parseFloat(a) === Number.parseFloat(b);
+      const syncedSource: PriceSource = listBedrockAwsPrices({
+        provider: model.provider,
+        modelId: model.modelId,
+      }).some(
+        (aws) =>
+          samePrice(aws.promptPricePerToken, promptPricePerToken) &&
+          samePrice(aws.completionPricePerToken, completionPricePerToken),
+      )
+        ? "aws"
+        : "models_dev";
       return {
         pricePerMillionInput: formatPerMillionPrice(
           Number.parseFloat(model.promptPricePerToken) * 1_000_000,

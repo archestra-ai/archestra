@@ -130,6 +130,7 @@ export type ProductEventCapture = {
 export type AgentRunTrigger =
   | "chat"
   | "schedule"
+  | "webhook"
   | "chatops"
   | "email"
   | "a2a"

@@ -10,7 +10,7 @@ use nocturne_core::decisions::{
     TriageSettle,
 };
 use nocturne_core::feedback::Feedback;
-use nocturne_core::guidance::{Guidance, GuidanceRequest};
+use nocturne_core::guidance::{Guidance, GuidanceRequest, LoadRequest};
 use nocturne_core::history::{History, HistoryRequest};
 use nocturne_core::host_tools::{ToolRequest, ToolStep};
 use nocturne_core::lanes::LanePlan;
@@ -115,6 +115,7 @@ fn generate() -> String {
     d.visit::<RunProposalsRequest>();
     d.visit::<PendingRequest>();
     d.visit::<GuidanceRequest>();
+    d.visit::<LoadRequest>();
     d.visit::<Guidance>();
     d.visit::<HistoryRequest>();
     d.visit::<History>();

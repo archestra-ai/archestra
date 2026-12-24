@@ -183,6 +183,11 @@ pub trait Desktop {
     fn open_app(&self, app: &apps::DesktopApp, env: &Environment) -> std::io::Result<()> {
         super::terminal::open_app(app, env)
     }
+    /// Starts the first window of the app that this computer has. `false`:
+    /// it has none ([`super::terminal::open_window`]).
+    fn open_window(&self, windows: &apps::Windows, env: &Environment) -> bool {
+        super::terminal::open_window(windows, env)
+    }
     /// An app whose setup closes it runs now ([`App::closed_for_its_setup`]):
     /// the person may work in it.
     fn app_runs(&self, app: &App, env: &Environment) -> bool {
@@ -2768,7 +2773,8 @@ fn remove(name: &str, seams: &Seams<'_>) {
 }
 
 /// A click on the line of a client: the app itself for an app of the
-/// desktop (ChatGPT, Claude Desktop), else a terminal window that runs the
+/// desktop (ChatGPT, Claude Desktop), the window of a client that has one
+/// beside its command (Antigravity), else a terminal window that runs the
 /// client's command, in the home folder of the person. Nothing is asked
 /// first, and a client that is not connected opens as it is.
 fn open_client(id: &str, seams: &Seams<'_>) {
@@ -2783,6 +2789,11 @@ fn open_client(id: &str, seams: &Seams<'_>) {
                 app.label
             )));
         }
+        return;
+    }
+    if let Some(windows) = &app.windows
+        && seams.desktop.open_window(windows, seams.env)
+    {
         return;
     }
     let Some(program) = app.program(seams.env, seams.runner) else {
@@ -3062,6 +3073,8 @@ mod tests {
         terminals: Mutex<Vec<(PathBuf, PathBuf)>>,
         /// The apps of the desktop that started, by bundle identifier.
         apps_opened: Mutex<Vec<String>>,
+        /// A client that has a window beside its command has it here.
+        has_window: bool,
         /// The apps that run now, by id: the person may work in them.
         apps_running: Mutex<Vec<&'static str>>,
         /// No terminal window opens.
@@ -3171,6 +3184,16 @@ mod tests {
                 .unwrap()
                 .push(app.bundle_ids[0].to_owned());
             Ok(())
+        }
+
+        fn open_window(&self, windows: &apps::Windows, _: &Environment) -> bool {
+            if self.has_window {
+                self.apps_opened
+                    .lock()
+                    .unwrap()
+                    .push(windows.bundle_ids[0].to_owned());
+            }
+            self.has_window
         }
 
         fn app_runs(&self, app: &App, _: &Environment) -> bool {
@@ -3317,6 +3340,7 @@ mod tests {
             sign_in: true,
             outdated: Vec::new(),
             proposals: Vec::new(),
+            ended: Vec::new(),
         }
     }
 
@@ -3573,6 +3597,39 @@ mod tests {
         assert!(person.terminals.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
         assert!(program.runs().is_empty());
+    }
+
+    /// Antigravity is an app and a command: a click opens the app where it
+    /// is installed, and a terminal with `agy` where only that is.
+    #[test]
+    fn a_click_on_antigravity_opens_its_window_or_else_its_command() {
+        for has_window in [true, false] {
+            let home = home();
+            let test = Test::new(home.path());
+            let program = Scripted::new(home.path());
+            let person = Person {
+                has_window,
+                ..Person::default()
+            };
+            let runner = FindsOnly("agy", home.path().join("bin/agy"));
+            let seams = Seams {
+                runner: &runner,
+                ..test.seams(&program, &person)
+            };
+            assert_eq!(
+                perform(&Action::Open { app: "antigravity" }, &seams),
+                After::Nothing
+            );
+            assert_eq!(
+                person.apps_opened.lock().unwrap().len(),
+                usize::from(has_window)
+            );
+            assert_eq!(
+                person.terminals.lock().unwrap().len(),
+                usize::from(!has_window)
+            );
+            assert!(person.notices().is_empty());
+        }
     }
 
     /// A signed-in computer connects an app that is new on it with the

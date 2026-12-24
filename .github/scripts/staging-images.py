@@ -50,7 +50,7 @@ def affects_staging(path):
                     or re.fullmatch(r'platform/(backend|frontend|shared)/.*\.test\.tsx?', path))
     return path.startswith((
         '.github/actions/build-docker-image/', '.github/actions/setup-docker-builder/',
-        '.github/actions/dhi-login/', '.github/actions/docker-login/', '.github/actions/setup-uv/',
+        '.github/actions/dhi-login/', '.github/actions/setup-uv/',
         '.github/actions/github-download-artifact/', '.github/actions/github-upload-artifact/',
     )) or path in {
         '.github/workflows/build-native-multi-arch-image.yml', '.github/workflows/build-agent-catalog-images.yml',

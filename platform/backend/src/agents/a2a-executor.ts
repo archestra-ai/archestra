@@ -12,6 +12,7 @@ import {
   requiresOpenAiResponsesApi,
   type SubagentModelTier,
   type SupportedProvider,
+  TOOL_RUN_COMMAND_SHORT_NAME,
 } from "@archestra/shared";
 import type {
   ModelMessage,
@@ -48,6 +49,7 @@ import {
 } from "@/agents/openai-reasoning-summary";
 import { createStepContextGuard } from "@/agents/step-context-guard";
 import { subagentRunTracker } from "@/agents/subagent-run-tracker";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { canUseAgent } from "@/auth/permission-gated";
 import { agentAutoRouterId } from "@/auto-routing/organization-default";
 import { closeChatMcpClient, getChatMcpTools } from "@/clients/chat-mcp-client";
@@ -1454,9 +1456,12 @@ export async function buildUserContent(
     ...new Map(stagedPointers.map((p) => [p.path, p])).values(),
   ];
   if (uniquePointers.length > 0) {
+    const runCommand = archestraMcpBranding.getToolName(
+      TOOL_RUN_COMMAND_SHORT_NAME,
+    );
     note += `\n\n[Note: ${uniquePointers.length} attachment(s) were placed in your sandbox: ${uniquePointers
       .map((p) => `"${p.name}" at ${p.path}`)
-      .join(", ")}. Use the run_command tool to read or process them.]`;
+      .join(", ")}. Use the ${runCommand} tool to read or process them.]`;
   }
 
   const rejectedSummary = rejected.map((r) => ({

@@ -27,7 +27,10 @@ use crate::sink::{BatchContext, CorpusStats, LivePiece, OrgId, OwnerId, PromptHa
 use crate::weight::{
     PieceFriction, TokenBudget, Weight, WeightConfig, WeightError, WeightInputs, weight,
 };
-use crate::{Audience, CanonicalRepo, EntryKind, InsightQuote, Problem, Record, Task, sha256_hex};
+use crate::{
+    Audience, CanonicalRepo, EntryKind, InsightKind, InsightQuote, Problem, Record, Task,
+    sha256_hex,
+};
 
 /// What the Curator's stage reads of a run.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -608,9 +611,10 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
             .collect(),
     };
     let owners = owners.into_iter().map(str::to_owned).collect();
-    let budget = p
-        .routed
-        .iter()
+    // A section to move buys no growth, however many sessions had it.
+    let loads = |r: &&Routed<'_>| r.insight.insight.kind == InsightKind::Load;
+    let budget = (p.routed.iter())
+        .filter(|r| !loads(r))
         .map(|r| r.budget)
         .max()
         .unwrap_or(TokenBudget(0));
@@ -667,6 +671,10 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
                 (i.insight.id.clone(), pieces)
             })
             .collect(),
+        load_insights: (p.routed.iter())
+            .filter(loads)
+            .map(|r| r.insight.insight.id.clone())
+            .collect(),
         citations,
         corpus,
         skill_pieces: p.stats.skill_pieces,
@@ -705,7 +713,6 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::InsightKind;
     use crate::feedback::{LabelTarget, LabeledPiece};
 
     pub(crate) const APP: &str = "github.com/acme/app";

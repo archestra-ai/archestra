@@ -88,6 +88,8 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     expect(manifest.grantFields).toEqual(["lifetimeSeconds"]);
     // A setup of this deployment connects again with its token.
     expect(manifest.setupRefresh).toBe(true);
+    // The program asks which setups still work only when this says so.
+    expect(manifest.setupCheck).toBe(true);
     // The program shows no icon of the deployment: the manifest names none.
     expect(manifest).not.toHaveProperty("icon");
     expect(manifest.apps.map((app: { id: string }) => app.id)).toEqual([
@@ -153,14 +155,29 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     const withPlan = INSTALLER_CLIENT_IDS.filter(
       (id) => CONNECT_PLAN_BUILDERS[id],
     );
-    expect(await plans("archestra/0.5.13")).toEqual(withPlan);
+    expect(await plans("archestra/0.5.15")).toEqual(withPlan);
+    expect(withPlan).toContain("antigravity");
+    // A program from before Antigravity's plan.
+    const earlier = withPlan.filter((id) => id !== "antigravity");
+    expect(await plans("archestra/0.5.13")).toEqual(earlier);
     // A browser asks for the Connect page, which gives the served program.
     expect(await plans("Mozilla/5.0")).toEqual(["claude-code"]);
     await writeFile(
       path.join(downloadDir, "manifest.json"),
       JSON.stringify({ version: "0.5.13" }),
     );
-    expect(await plans()).toEqual(withPlan);
+    expect(await plans()).toEqual(earlier);
+    // Antigravity connects on each system.
+    for (const platform of ["macos", "linux", "windows"]) {
+      const response = await ctx.app.inject({
+        url: `/api/archestra-cli/connect-manifest?platform=${platform}`,
+        headers: { "user-agent": "archestra/0.5.15" },
+      });
+      const antigravity = response
+        .json()
+        .apps.find((app: { id: string }) => app.id === "antigravity");
+      expect(antigravity.hasPlan, platform).toBe(true);
+    }
     // ChatGPT's plan is for macOS: on Windows the app may run Codex in WSL.
     const windows = await ctx.app.inject({
       url: "/api/archestra-cli/connect-manifest?platform=windows",

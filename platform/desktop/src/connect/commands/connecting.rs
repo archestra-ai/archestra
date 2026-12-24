@@ -30,6 +30,7 @@ use crate::connect::receipt::{self, PartStatus, Receipt, SignInStatus};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote, RemoteError};
 use crate::connect::removal::{self, RevokeWait};
+use crate::connect::setup_check::{self, EndedSetup};
 use crate::connect::status::{self, AppStatus};
 use crate::connect::terminal::{Choice, Terminal};
 use crate::connect::transaction::{ConnectError, ConnectOutcome, ConnectRequest, Engine, Warned};
@@ -221,7 +222,10 @@ fn run(
             ask,
         )
     };
-    let rows = look(args.list);
+    let mut rows = look(args.list);
+    if args.list && manifest.setup_check {
+        mark_ended(&mut rows, &home, &remote, &runtime);
+    }
 
     if args.list {
         let connected = is_connected(&home, &remote, &manifest);
@@ -580,6 +584,17 @@ fn run(
                         .find(|(id, _)| *id == row.app.id)
                         .map(|(_, parts)| parts.exclude.clone())
                         .or_else(|| {
+                            if stale.is_some() {
+                                let id = &row.app.id;
+                                let had = match &row.receipt {
+                                    Some(receipt) => Some(apps::parts_of(receipt)),
+                                    None => context
+                                        .as_ref()
+                                        .and_then(|context| remembered::load(&home, context, id))
+                                        .and_then(|kept| kept.parts),
+                                };
+                                return starts_again_without(id, had.as_deref(), off, &args.parts);
+                            }
                             new.then(|| starts_without(&row.app.id, off, args.unattended, env))?
                         })
                         .filter(|_| manifest.takes_start_exclude()),
@@ -606,19 +621,19 @@ fn run(
         };
         let (given, approved) = match &prepared {
             Some(prepared) => {
-                for refused in &prepared.refused {
-                    if let Some((row, _)) = first
-                        .iter()
-                        .find(|(row, _)| row.app.id == refused.client_id)
-                    {
-                        let (state, end) = refusal(&row.app.id, refused.reason.clone());
-                        progress.event(&Event::ended(
-                            &row.app.id,
-                            state,
-                            Some(refused.reason.clone()),
-                        ));
-                        ended.push((*row, end));
+                for (row, _) in &first {
+                    let id = &row.app.id;
+                    if prepared.setups.iter().any(|setup| setup.client_id == *id) {
+                        continue;
                     }
+                    let reason = prepared
+                        .refused
+                        .iter()
+                        .find(|refused| refused.client_id == *id)
+                        .map_or_else(|| made_no_setup(id), |refused| refused.reason.clone());
+                    let (state, end) = refusal(id, reason.clone());
+                    progress.event(&Event::ended(id, state, Some(reason)));
+                    ended.push((*row, end));
                 }
                 let approved: Vec<String> = prepared
                     .setups
@@ -1594,10 +1609,24 @@ struct Row<'m> {
     legacy: Option<LegacySetup>,
     /// The parts and the sign-in of a setup of this deployment.
     setup: Option<AppStatus>,
+    /// The setup of this deployment no longer works there. Only a list asks
+    /// ([`mark_ended`]).
+    ended: Option<EndedSetup>,
 }
 
 impl Row<'_> {
+    /// The name of the status in `--list --json`.
+    fn status_name(&self) -> &'static str {
+        match &self.ended {
+            Some(_) => "setup_ended",
+            None => self.status.name(),
+        }
+    }
+
     fn detail(&self) -> String {
+        if self.ended.is_some() {
+            return setup_check::ENDED.to_owned();
+        }
         let closes = if self.app.quits_app && self.status.can_connect() {
             format!(" (closes and reopens {})", self.app.label)
         } else {
@@ -1799,9 +1828,27 @@ fn scan<'m>(
                 receipt,
                 legacy,
                 setup,
+                ended: None,
             }
         })
         .collect()
+}
+
+/// Asks the deployment which of its setups on this computer no longer work,
+/// and says so in their rows. With no answer the rows stay as they are.
+fn mark_ended(rows: &mut [Row<'_>], home: &Path, remote: &Remote, runtime: &Runtime) {
+    let setups = setup_check::setups_to_ask(home, remote.base_url());
+    let ended = runtime
+        .block_on(setup_check::ask(home, remote.base_url(), &setups))
+        .unwrap_or_default();
+    for row in rows.iter_mut().filter(|row| row.status.is_own()) {
+        row.ended = row.receipt.as_ref().and_then(|receipt| {
+            ended
+                .iter()
+                .find(|ended| ended.setup_id == receipt.setup_id)
+                .cloned()
+        });
+    }
 }
 
 /// The status of an app with a receipt.
@@ -1915,7 +1962,11 @@ fn say_statuses(terminal: &mut dyn Terminal, rows: &[Row<'_>], parts: bool) {
         .collect();
     for (line, row) in columns(&labels).into_iter().zip(&connectable) {
         terminal.say(&line);
-        if let Some(setup) = row.setup.as_ref().filter(|_| parts) {
+        if let Some(ended) = &row.ended {
+            // Its parts are as they were set up, and none of them works.
+            terminal.say(&format!("      {}", ended.reason));
+            terminal.say(&format!("      {}", ended.how_to(&row.app.id)));
+        } else if let Some(setup) = row.setup.as_ref().filter(|_| parts) {
             for line in status::status_lines(setup) {
                 terminal.say(&format!("      {line}"));
             }
@@ -1933,9 +1984,16 @@ fn list_json(remote: &Remote, connected: bool, rows: &[Row<'_>]) -> String {
             let mut app = json!({
                 "id": row.app.id,
                 "label": row.app.label,
-                "status": row.status.name(),
+                "status": row.status_name(),
                 "detail": row.detail(),
             });
+            if let Some(ended) = &row.ended {
+                app["ended"] = json!({
+                    "reason": ended.reason,
+                    "remedy": ended.remedy,
+                    "howTo": ended.how_to(&row.app.id),
+                });
+            }
             if let Some(setup) = &row.setup {
                 app["parts"] = json!(setup.parts);
                 if let Some(sign_in) = &setup.sign_in {
@@ -2371,6 +2429,16 @@ enum Given<'g> {
 pub(super) const SETUP_GONE: &str =
     "Archestra no longer has the setup. Run archestra connect again";
 
+/// Why an app of a signed-in computer was not connected, where the
+/// deployment gave no setup and no reason: one of before does so for an app
+/// whose setup ended and was not revoked. It makes one for an app that this
+/// computer keeps nothing of.
+fn made_no_setup(id: &str) -> String {
+    format!(
+        "its setup in Archestra has ended. Run `archestra disconnect {id} --forget`, then `archestra connect {id}`"
+    )
+}
+
 /// The parts that the deployment leaves out of a first setup of the app.
 /// `None`: none, because this program takes a part that is `off` out of the
 /// plan itself. It cannot for the shared skills of ChatGPT: they are in the
@@ -2391,6 +2459,32 @@ fn starts_without(
             .is_some_and(|codex| !apps::has_part(&codex, Part::Skills))
     };
     (off.contains(&Part::Skills) || (unattended && codex_has_none())).then(|| vec![Part::Skills])
+}
+
+/// The parts that the deployment leaves out of the setup that takes the place
+/// of one that ended there. `None`: none, as for [`starts_without`]. With the
+/// shared skills of ChatGPT off, all that is not on: the deployment gives a
+/// part that is not named here, also one that the ended setup did not have.
+/// `had`: the parts of the ended one, on or off. `None`: not known (a
+/// program of before disconnected the app), so only the parts that are off
+/// stay out.
+fn starts_again_without(
+    id: &str,
+    had: Option<&[Part]>,
+    off: &[Part],
+    turned_on: &[Part],
+) -> Option<Vec<Part>> {
+    if id != "chatgpt" || !off.contains(&Part::Skills) || off.contains(&Part::Tools) {
+        return None;
+    }
+    let had = |part: &Part| had.is_none_or(|had| had.contains(part));
+    Some(
+        Part::ALL
+            .into_iter()
+            .filter(|part| part.is_resource())
+            .filter(|part| off.contains(part) || !(had(part) || turned_on.contains(part)))
+            .collect(),
+    )
 }
 
 /// The sign-in of an app that was just set up: it runs, its end goes into

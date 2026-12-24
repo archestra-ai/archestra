@@ -301,7 +301,7 @@ Payload structure by component kind:
 | Kind | `declaration` contents | `artifact` contents | Expected `answer` contents |
 |---|---|---|---|
 | `authority` | `hint`, `permits` | `tool`, `arguments`, `requirements` | `ruling`, optional `reason` |
-| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body` | `body` |
+| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body`; `arguments` for the result of a tool call | `body` |
 | `annotation` | `hint`, optional `deployment_hint` and `context_hints`, `inputs`, `trust_ranks`, `audiences`, `attention_marks`, `effects` | `args`, `context` | `delta`, optional `forwards`, `requires`, `emits` |
 | `audience` | `templates` | `selector` or `member` | `members` or `principal` |
 | `context` | Empty | `tool`, `arguments`, optional `cwd` | Arbitrary JSON or `null` |
@@ -311,6 +311,8 @@ In audience requests, `declaration.templates` lists the selector templates decla
 OpenAPPA pins membership responses in the audit record alongside the decision. If an evaluation pauses for approval or remediation, cached membership responses are reused when execution resumes. Fresh decisions execute new membership queries. Replaying recorded decisions reuses saved responses without contacting external services.
 
 Consult requests never expose the agent's full trajectory label, history, or conversation transcript. Components process input data in `artifact` strictly within the bounds specified by `declaration`. Context requests uniquely include `cwd`, and context answers are passed directly to annotators without engine validation.
+
+For the result of a tool call, a sanitizer also gets the `arguments` of that call. It can then compare the result with what the agent asked for. A child agent return has no `arguments`. In a request to rewrite arguments, `body` contains them. OpenAPPA does not send the `arguments` field to a model (`claude-code` or `llm`).
 
 Components must respond with `{"version":1,"answer":{...}}` containing fields corresponding to their component type. Additional top-level fields are rejected.
 

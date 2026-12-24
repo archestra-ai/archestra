@@ -41,6 +41,7 @@
 //! runs commands through [`CommandRunner`], so that a test can stand in for
 //! both.
 
+pub mod antigravity;
 pub mod approval;
 pub mod apps;
 pub(crate) mod base64;
@@ -77,6 +78,7 @@ pub mod remembered;
 pub mod remote;
 pub mod removal;
 pub mod running_sessions;
+pub mod setup_check;
 pub mod sign_out;
 pub mod status;
 mod steps;

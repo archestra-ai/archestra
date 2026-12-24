@@ -43,6 +43,9 @@ struct Inner {
     prepares: Vec<Value>,
     /// Why the deployment makes no setup for a signed-in computer.
     prepare_refusal: Option<String>,
+    /// A deployment of before: it leaves an app whose setup ended out of
+    /// its answer, with no reason.
+    leaves_out_ended: bool,
     /// The `redirectUri`, `codeChallenge` and `state` of each start.
     loopbacks: Vec<(String, String, String)>,
     /// How long the browser takes to come back with the decision.
@@ -106,6 +109,13 @@ struct Inner {
     grant_redeems: u32,
     /// The body of each registration of this device with the grant.
     device_links: Vec<Value>,
+    /// What the check says of each setup it knows: `null` (it works) or why
+    /// it ended.
+    setup_checks: BTreeMap<String, Value>,
+    /// The check answers this status instead.
+    setup_check_status: Option<StatusCode>,
+    /// The setups of each check, in order.
+    checked_setups: Vec<Value>,
 }
 
 impl Default for Inner {
@@ -122,6 +132,7 @@ impl Default for Inner {
             starts: Vec::new(),
             prepares: Vec::new(),
             prepare_refusal: None,
+            leaves_out_ended: false,
             loopbacks: Vec::new(),
             decision_delay: std::time::Duration::ZERO,
             decision: "approved".to_owned(),
@@ -150,6 +161,9 @@ impl Default for Inner {
             refresh_answers: std::collections::VecDeque::new(),
             grant_redeems: 0,
             device_links: Vec::new(),
+            setup_checks: BTreeMap::new(),
+            setup_check_status: None,
+            checked_setups: Vec::new(),
         }
     }
 }
@@ -183,6 +197,7 @@ impl MockDeployment {
             .route("/api/client-connections/result", post(result))
             .route("/api/client-connections/grant", post(grant))
             .route("/api/client-connections/setups", post(prepare))
+            .route("/api/client-connections/setups/check", post(check_setups))
             .route("/api/auth/oauth2/token", post(connect_token))
             .route("/api/desktop-devices/grant", post(device_link))
             .route("/v1/health", get(health))
@@ -217,6 +232,21 @@ impl MockDeployment {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().expect("the mock state")
+    }
+
+    /// What the check says of a setup from now on: `null`, or why it ended.
+    pub fn check_says(&self, setup_id: &str, ended: Value) {
+        self.lock().setup_checks.insert(setup_id.to_owned(), ended);
+    }
+
+    /// Every check of the setups from now on gets this status.
+    pub fn refuse_setup_checks(&self, status: Option<StatusCode>) {
+        self.lock().setup_check_status = status;
+    }
+
+    /// The setups of each check, in order.
+    pub fn checked_setups(&self) -> Vec<Value> {
+        self.lock().checked_setups.clone()
     }
 
     /// Every revoke from now on gets this status. None: 204 again.
@@ -337,9 +367,14 @@ impl MockDeployment {
     }
 
     /// The deployment makes no setup for a signed-in computer from now on.
-    #[cfg(target_os = "macos")]
     pub fn refuse_prepares(&self, reason: &str) {
         self.lock().prepare_refusal = Some(reason.to_owned());
+    }
+
+    /// The deployment is of before: it leaves an app whose setup ended out
+    /// of its answer, with no reason.
+    pub fn leave_out_ended(&self) {
+        self.lock().leaves_out_ended = true;
     }
 
     /// The deployment still has the setup.
@@ -349,7 +384,6 @@ impl MockDeployment {
     }
 
     /// The body of each request for setups of a signed-in computer.
-    #[cfg(target_os = "macos")]
     pub fn prepares(&self) -> Vec<Value> {
         self.lock().prepares.clone()
     }
@@ -834,6 +868,30 @@ fn kept_for_the_grant(setup_id: &str) -> String {
     format!("setup of the grant: {setup_id}")
 }
 
+/// `POST /api/client-connections/setups/check`, as the server answers it: a
+/// setup that it does not know is left out.
+async fn check_setups(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    if body["token"] != json!("cli_at_connect") {
+        return error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    inner.checked_setups.push(body["setups"].clone());
+    if let Some(status) = inner.setup_check_status {
+        return error(status, "Try again later");
+    }
+    let setups: Vec<Value> = body["setups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|setup| {
+            let id = &setup["setupId"];
+            let ended = inner.setup_checks.get(id.as_str()?)?;
+            Some(json!({ "setupId": id, "ended": ended }))
+        })
+        .collect();
+    Json(json!({ "setups": setups })).into_response()
+}
+
 /// `POST /api/client-connections/setups`: the setups of a signed-in
 /// computer, with no approval. Each has the id that its plan names, and its
 /// plan comes from the refresh of its marker.
@@ -847,6 +905,9 @@ async fn prepare(State(inner): State<Shared>, Json(mut body): Json<Value>) -> Re
     let (mut setups, mut refused) = (Vec::new(), Vec::new());
     for client in body["clients"].as_array().into_iter().flatten() {
         let id = client["clientId"].as_str().unwrap_or_default().to_owned();
+        if inner.leaves_out_ended && client["mode"] == json!("current") {
+            continue;
+        }
         if let Some(reason) = &inner.prepare_refusal {
             refused.push(json!({ "clientId": id, "reason": reason }));
             continue;

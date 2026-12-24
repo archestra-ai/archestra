@@ -178,6 +178,13 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     if api_runs {
         runtime.spawn(crate::agent::watch::run(home.clone(), Arc::clone(&watch)));
     }
+    // Only the installed copy, as for the updates: a copy that someone
+    // tries out does not write into Antigravity's folder.
+    if auto_update.is_some()
+        && let Err(error) = crate::connect::antigravity::watch_in_agent(&home)
+    {
+        tracing::warn!(%error, "the agent does not keep Antigravity's skills up to date");
+    }
     runtime.block_on(async {
         let busy = [in_flight.as_ref(), applies.in_work()];
         tokio::select! {

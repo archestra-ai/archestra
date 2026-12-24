@@ -43,6 +43,7 @@ export const SKIP_REASON_LABELS: Record<NocturneSkipReason, string> = {
 export const INSIGHT_KIND_LABELS: Record<NocturneInsightKind, string> = {
   problem: "Problem",
   chore: "Chore",
+  load: "Unused rule text",
 };
 
 export const SCOPE_LABELS: Record<NocturneScope, string> = {
@@ -344,7 +345,19 @@ export function handoffPrompt(handoff: NocturneHandoff): string {
     ...(handoff.done_condition
       ? [`Done when:\n${handoff.done_condition}`]
       : []),
+    ...(handoff.policy ? policyParts(handoff.policy) : []),
   ].join("\n\n");
+}
+
+/** A handoff's policy rules and the traces that tried them, each with its label. */
+function policyParts(policy: NonNullable<NocturneHandoff["policy"]>): string[] {
+  const { repository, rules, risk, allowed } = policy;
+  return [
+    ...(repository ? [`Policy repository:\n${repository}`] : []),
+    `Rules to add before the policy's own [[policy.tool]] tables:\n${rules.trim()}`,
+    `Validation of what the rules stop (.appa):\n${risk.trim()}`,
+    `Validation of what still goes through (.appa):\n${allowed.trim()}`,
+  ];
 }
 
 /** A pull request's link as `owner/repo#12`; another link as it is. */

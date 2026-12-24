@@ -226,6 +226,10 @@ fn a_launch_check_asked_for_with_another_part_goes_to_the_approval() {
 
 /// `archestra parts off <part>`, as the tray icon runs it.
 fn parts_off(world: &World, part: Part) -> (Exit, Person) {
+    set_part(world, part, false)
+}
+
+fn set_part(world: &World, part: Part, on: bool) -> (Exit, Person) {
     let env = world.computer.env(false);
     let progress = Recorder::default();
     let mut person = Person::away();
@@ -240,7 +244,7 @@ fn parts_off(world: &World, part: Part) -> (Exit, Person) {
     };
     let exit = commands::parts(
         &PartsArgs {
-            set: Some((part, false)),
+            set: Some((part, on)),
             url: Some(world.mock.base_url.clone()),
             context: None,
             host: None,
@@ -408,6 +412,21 @@ impl SignedInChatGpt {
             .is_some()
     }
 
+    /// What the deployment remembers of ChatGPT is as an earlier program
+    /// wrote it.
+    fn forget_which_parts_it_had(&self) {
+        use archestra_desktop::connect::remembered;
+
+        let home = self.0.computer.home();
+        let contexts = contexts::load(&home).ready().expect("contexts");
+        let context = contexts
+            .by_address(&self.0.mock.base_url)
+            .expect("the context");
+        let mut kept = remembered::load(&home, context, "chatgpt").expect("remembered");
+        assert!(kept.parts.take().is_some());
+        remembered::save(&home, context, &kept).expect("saved");
+    }
+
     /// The name of the context of the deployment.
     fn context_name(&self) -> String {
         contexts::load(&self.0.computer.home())
@@ -572,6 +591,72 @@ fn a_remembered_chatgpt_connects_without_the_skills_that_are_off() {
             archestra_desktop::connect::remembered::load(&home, context, "chatgpt").is_none(),
             "{case}"
         );
+    }
+}
+
+/// The setup of ChatGPT ended in Archestra: the one that takes its place has
+/// none of the shared skills that are off, and no part that ChatGPT did not
+/// have. ChatGPT is connected, or the deployment remembers it, also from a
+/// program that did not keep which parts it had. A part that was off then
+/// and is on again since comes back.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ended_setup_of_chatgpt_is_made_again_without_the_skills_that_are_off() {
+    for case in [
+        "connected",
+        "disconnected",
+        "disconnected before",
+        "turned on again",
+    ] {
+        let disconnected = case != "connected";
+        let chatgpt = SignedInChatGpt::connected();
+        let mock = &chatgpt.0.mock;
+        let ended = chatgpt.receipt().setup_id;
+        let set = |part: Part, on: bool| {
+            let (exit, person) = set_part(&chatgpt.0, part, on);
+            assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+        };
+        if case == "turned on again" {
+            set(Part::Proxy, false);
+            assert!(chatgpt.receipt().off.contains(&Part::Proxy));
+        }
+        mock.answer_refresh_with(StatusCode::GONE, "This setup link is no longer valid.");
+        if disconnected {
+            let args = DisconnectArgs {
+                app: Some("chatgpt".to_owned()),
+                yes: true,
+                ..DisconnectArgs::default()
+            };
+            assert_eq!(chatgpt.0.disconnect(args, &mut Person::away()), Exit::Done);
+            if case == "disconnected before" {
+                chatgpt.forget_which_parts_it_had();
+            }
+            if case == "turned on again" {
+                set(Part::Proxy, true);
+            }
+            archestra_desktop::connect::choice::set(
+                &chatgpt.0.computer.home(),
+                Part::Skills,
+                false,
+            )
+            .expect("chosen");
+            chatgpt.connect(Vec::new());
+        } else {
+            set(Part::Skills, false);
+        }
+        let asked = asked_of(mock);
+        assert_eq!(asked["mode"], json!("current"), "{case}: {asked}");
+        assert_eq!(asked["previousSetupId"], json!(ended), "{asked}");
+        assert!(left_out(mock, Part::Skills), "{asked}");
+        for stays in [Part::Tools, Part::Proxy] {
+            assert!(!left_out(mock, stays), "{case}: {asked}");
+        }
+        // It had no plugins.
+        let known = case != "disconnected before";
+        assert_eq!(left_out(mock, Part::Plugins), known, "{case}: {asked}");
+        let receipt = chatgpt.receipt();
+        assert_ne!(receipt.setup_id, ended);
+        assert!(receipt.off.contains(&Part::Skills));
     }
 }
 

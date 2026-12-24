@@ -490,10 +490,14 @@ fn run(
                 moving::say_needs_approval(&engine, id, &row.app.label);
                 ended.push((*row, Ended::NeedsApproval));
             }
-            Reconnected::FirstTime(stale) => first.push((*row, stale)),
-            Reconnected::NeedsParts(_) if proxy_waits_for_key(row, &args.parts) => {
+            // Also where the setup went with the admin's key: connected here
+            // still, and no approval brings the part.
+            Reconnected::FirstTime(_) | Reconnected::NeedsParts(_)
+                if row.status.is_own() && proxy_waits_for_key(row, &args.parts) =>
+            {
                 ended.push((*row, keep_for_key(&home, row, progress)));
             }
+            Reconnected::FirstTime(stale) => first.push((*row, stale)),
             // The approval adds the parts the setup does not have.
             Reconnected::NeedsParts(parts) => {
                 wanted.push((row.app.id.clone(), parts));

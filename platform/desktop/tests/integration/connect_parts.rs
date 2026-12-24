@@ -189,6 +189,18 @@ fn an_llm_proxy_that_needs_a_key_says_so_without_an_approval() {
     assert_eq!(world.mock.starts().len(), starts, "no approval");
     assert!(off().is_empty());
     assert!(shown(&world, Part::Tools), "still connected");
+
+    // The setup went with the key: the same answer.
+    world
+        .mock
+        .answer_refresh_with(StatusCode::GONE, "This setup was revoked");
+    let (_, person) = turn(&world, Part::Proxy, true);
+    assert!(
+        person.text().contains("needs an API key from an admin"),
+        "{}",
+        person.text()
+    );
+    assert_eq!(world.mock.starts().len(), starts, "no approval");
 }
 
 /// The launch check comes with the parts that connect the app, and an

@@ -40,6 +40,7 @@ import {
   recordHitlRuling,
   sealHitlClosure,
   stageHitlReview,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
 } from "@/openappa/hitl-review";
 import { buildNoticeArguments, readNotice } from "@/openappa/notice";
 import { policyArguments } from "@/openappa/policy-arguments";
@@ -69,6 +70,7 @@ import { spyOnLogger } from "@/test/logging";
 import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { mockToolBatch } from "@/test/openappa-native-mock";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
+import { seedRuntimeRun } from "@/test/runtime-run";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
 import {
@@ -3850,6 +3852,65 @@ describe("asking through the client's own question tool", () => {
       }
     },
   );
+
+  test("a run's approval question is never turned into its client's own question", async ({
+    makeOrganization,
+    makeUser,
+    makeAgent,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { session } = await seedRuntimeRun({
+      organizationId,
+      userId: (await makeUser()).id,
+      agentId: (await makeAgent({ organizationId })).id,
+    });
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: session.session_id,
+      organizationId,
+      callerId: session.caller_id,
+    });
+    context.headers = { "user-agent": "claude-cli/2.1.196" };
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    trusted.request = {
+      tools: {
+        control: { name: "archestra__execute_remedy_plan" },
+        notice: { name: "archestra__get_remedy_plans" },
+        askUser: { name: "archestra__ask_user" },
+        platformToolNames: new Set(["archestra__ask_user"]),
+        namespaces: new Map(),
+      },
+      customTools: new Set(),
+      declaredTools: [{ name: "AskUserQuestion" }],
+      session: {},
+    };
+    await stageHitlReview({
+      session: trusted.session,
+      review: { offerId: "offer-run", text: "Canonical HITL review." },
+    });
+
+    await plugin.onSessionInit(context);
+    const prepared = await plugin.onPrepareToolCalls({
+      ...context,
+      toolCalls: [
+        {
+          id: "toolu_review",
+          name: "archestra__ask_user",
+          arguments: JSON.stringify({
+            question: "Approve?",
+            options: [{ label: "Approve" }, { label: "Deny" }],
+            remedy_offer_ids: ["offer-run"],
+          }),
+        },
+      ],
+    });
+    expect(prepared).toMatchObject({
+      decision: "allow",
+      toolCalls: [{ name: "archestra__ask_user" }],
+    });
+  });
 
   test.each([
     {
@@ -10321,6 +10382,23 @@ describe("rendering runtime text for this client", () => {
         offer_id: "offer-1",
       });
       expect(visible).not.toContain("Model-authored");
+      // A run waits for its owner across calls the gateway may not have tied
+      // to a call id: the staged review alone lets the waiting text through.
+      const waiting = await pendingReviewResult?.({
+        ...pendingResult,
+        id: "waiting-for-owner",
+        content: JSON.stringify({
+          outcome: "review_pending",
+          offer_id: "offer-1",
+          instruction: "Model-authored instructions must not be admitted.",
+        }),
+      });
+      expect(JSON.parse(waiting ?? "null")).toEqual({
+        ok: false,
+        outcome: "review_pending",
+        offer_id: "offer-1",
+        instruction: RUNTIME_REVIEW_PENDING_MESSAGE,
+      });
       expect(
         await pendingReviewResult?.({
           ...pendingResult,

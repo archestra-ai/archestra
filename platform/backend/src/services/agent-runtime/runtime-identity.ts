@@ -38,6 +38,7 @@ const RUNTIME_BINDING_ENV = "ARCHESTRA_AGENT_RUNTIME_BINDING";
 
 const BINDING_DOMAIN = "archestra.runtime-identity.v1";
 const BINDING_VERSION = 1;
+const MAX_SESSION_DEPTH = 64;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -150,21 +151,41 @@ export async function isRuntimeWorkspaceSession(params: {
   organizationId: string;
   sessionId: string;
 }): Promise<boolean> {
-  // A workspace's session is always scoped to its actor; an unscoped one is none.
-  const scope = params.sessionId.lastIndexOf("|");
-  if (scope < 0) return false;
-  const workloadName = params.sessionId.slice(scope + 1);
-  const workspace = await AgentWorkspaceModel.findByWorkloadName(workloadName);
-  return (
-    workspace?.organizationId === params.organizationId &&
-    runtimeOpenAppaSession({
-      organizationId: workspace.organizationId,
-      workspaceId: workspace.id,
-      workloadName: workspace.workloadName,
-      actorKind: workspace.actorKind,
-      actorId: workspace.actorId,
-    }).session_id === params.sessionId
-  );
+  return (await workspaceOfRootSession(params)) !== null;
+}
+
+/**
+ * The workspace whose run opened this session or one of its ancestors, or
+ * null when no run did. The session's own lineage decides, never the
+ * credential of the request at hand.
+ */
+export async function runtimeWorkspaceOfSession(params: {
+  organizationId: string;
+  sessionId: string;
+  /** Used only for a session that has no stored parent yet. */
+  parentId?: string;
+}): Promise<AgentWorkspace | null> {
+  const { organizationId } = params;
+  const visited = new Set<string>();
+  let sessionId: string | null | undefined = params.sessionId;
+  while (sessionId && !visited.has(sessionId)) {
+    if (visited.size >= MAX_SESSION_DEPTH)
+      throw new ApiError(409, "This session is nested too deeply");
+    const workspace = await workspaceOfRootSession({
+      organizationId,
+      sessionId,
+    });
+    if (workspace) return workspace;
+    visited.add(sessionId);
+    const storedParent = await OpenAppaSessionModel.parentId({
+      organizationId,
+      sessionId,
+    });
+    sessionId =
+      storedParent ??
+      (sessionId === params.sessionId ? params.parentId : undefined);
+  }
+  return null;
 }
 
 /**
@@ -511,6 +532,27 @@ export async function stampRuntimeBinding(params: {
   }
   params.spec.secretEnv[RUNTIME_BINDING_ENV] = token;
   delete params.spec.env[RUNTIME_BINDING_ENV];
+}
+
+async function workspaceOfRootSession(params: {
+  organizationId: string;
+  sessionId: string;
+}): Promise<AgentWorkspace | null> {
+  // A workspace's session is always scoped to its actor; an unscoped one is none.
+  const scope = params.sessionId.lastIndexOf("|");
+  if (scope < 0) return null;
+  const workspace = await AgentWorkspaceModel.findByWorkloadName(
+    params.sessionId.slice(scope + 1),
+  );
+  if (workspace?.organizationId !== params.organizationId) return null;
+  const root = runtimeOpenAppaSession({
+    organizationId: workspace.organizationId,
+    workspaceId: workspace.id,
+    workloadName: workspace.workloadName,
+    actorKind: workspace.actorKind,
+    actorId: workspace.actorId,
+  });
+  return root.session_id === params.sessionId ? workspace : null;
 }
 
 async function associationForCurrentTurn(

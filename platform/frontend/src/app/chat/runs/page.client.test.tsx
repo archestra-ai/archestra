@@ -51,6 +51,8 @@ vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/agent-runtime.query", () => ({
+  useAgentRunOpenappaReview: () => ({ data: null }),
+  useDecideAgentRunOpenappaReview: () => ({ mutate: vi.fn() }),
   useCancelAgentRun: () => cancelState,
   useDeleteAgentRun: () => deleteRunState,
   useDeleteAgentWorkspace: () => ({ isPending: false, mutate: vi.fn() }),

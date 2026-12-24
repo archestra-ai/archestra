@@ -3,7 +3,11 @@ import { TimeInMs } from "@archestra/shared";
 import { dump as dumpYaml } from "js-yaml";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
-import { parseWorkloadPrincipal } from "@/services/agent-runtime/runtime-identity";
+import {
+  parseWorkloadPrincipal,
+  runtimeWorkspaceOfSession,
+} from "@/services/agent-runtime/runtime-identity";
+import type { AgentWorkspace } from "@/types/agent-workspace";
 import { sessionCallerId } from "./actor";
 import { isCommandExecutionTool } from "./command-normalization";
 import { withoutProxyCopies } from "./derived-arguments";
@@ -37,6 +41,7 @@ type HitlClosureReason =
 
 export type HitlReviewOutcome =
   | "review_required"
+  | "review_pending"
   | "review_declined"
   | "review_unanswered"
   | "review_cancelled"
@@ -47,7 +52,7 @@ export type HitlReviewOutcome =
 /** Outcomes after which no further question about the review is opened. */
 export type ClosedHitlReviewOutcome = Exclude<
   HitlReviewOutcome,
-  "review_required" | "answer_not_recorded"
+  "review_required" | "review_pending" | "answer_not_recorded"
 >;
 
 /** Why the answer to the last approval question ruled nothing. */
@@ -83,6 +88,10 @@ function isHitlAnswerNotRecordedReason(
   );
 }
 
+/** What an agent reads while its run's owner has not answered a review yet. */
+export const RUNTIME_REVIEW_PENDING_MESSAGE =
+  "The run's owner has to approve this call on the run's page in the platform, and has been notified. No answer yet, so the call stays blocked. Call execute_remedy_plan again with the same offer_id and plan to keep waiting. The answer cannot be given in this session: do not call ask_user or a question tool for it.";
+
 /** The execute_remedy_plan result for a review whose last answer ruled nothing. */
 export function hitlAnswerNotRecordedResult(
   offerId: string,
@@ -99,6 +108,7 @@ export function hitlAnswerNotRecordedResult(
 
 const HITL_REVIEW_OUTCOMES = [
   "review_required",
+  "review_pending",
   "review_declined",
   "review_unanswered",
   "review_cancelled",
@@ -775,6 +785,8 @@ export async function resolveHitlInspectableAnswer(params: {
   | { status: "closed" }
 > {
   const { session, offerId } = params;
+  if (params.answer === "approve" && (await refusesClientApproval(session)))
+    return { status: "closed" };
   const outcome = await cacheManager.withLock(
     stagePresenceKey(session, offerId),
     async (cache) => {
@@ -902,7 +914,21 @@ export async function recordHitlRuling(params: {
   offerId: string;
   ruling: HitlRuling;
   closure?: HitlClosureReason;
+  /**
+   * `person`: the platform authenticated the person who answered. `client`:
+   * the answer came through the agent's client, which cannot approve for an
+   * Agent Runtime run.
+   */
+  answeredBy?: "person" | "client";
+  /** The review as the person saw it; one staged since then rules nothing. */
+  digest?: string;
 }): Promise<boolean> {
+  if (
+    params.ruling === "approve" &&
+    params.answeredBy !== "person" &&
+    (await refusesClientApproval(params.session))
+  )
+    return false;
   const recorded = await cacheManager.withLock(
     stagePresenceKey(params.session, params.offerId),
     async (cache) => {
@@ -911,6 +937,8 @@ export async function recordHitlRuling(params: {
         stagePresenceKey(params.session, params.offerId),
       );
       if (issued?.offerId !== params.offerId) return false;
+      if (params.digest && params.digest !== hitlInspectionDigest(issued))
+        return false;
       const existing = await readLockedRulings(
         cache,
         params.session,
@@ -978,6 +1006,35 @@ export async function recordHitlRuling(params: {
     params.ruling === "none"
       ? "OpenAPPA review closed without a human ruling"
       : "OpenAPPA human-review ruling recorded",
+  );
+  return true;
+}
+
+/** The run a review belongs to, or null when no Agent Runtime opened it. */
+export function runtimeWorkspaceOfReview(
+  session: OpenAppaSession,
+): Promise<AgentWorkspace | null> {
+  return runtimeWorkspaceOfSession({
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    parentId: session.parent_id,
+  });
+}
+
+/**
+ * An Agent Runtime run's client runs beside the model's shell, which can read
+ * its credentials and drive its terminal. An approval that arrives through
+ * the client is therefore not a person's. A denial only keeps the call
+ * blocked, so it stands.
+ */
+async function refusesClientApproval(
+  session: OpenAppaSession,
+): Promise<boolean> {
+  const workspace = await runtimeWorkspaceOfReview(session);
+  if (!workspace) return false;
+  logger.warn(
+    { sessionId: session.session_id, workspaceId: workspace.id },
+    "OpenAPPA refused an approval that came from inside an Agent Runtime run",
   );
   return true;
 }

@@ -30,7 +30,7 @@ describe("supersededAmong", () => {
   });
 
   test("a proposal a run found still needed stays beside what that run proposed, until a later one replaces it", () => {
-    const pieces = [{ pieceKey: "s1", userId: "alice", promptHashes: ["h1"] }];
+    const pieces = [{ pieceKey: "s1", userId: "alice" }];
     const hidden = (
       stoodRunSeq: number | null,
       later: Partial<NocturneProposalIdentity>,

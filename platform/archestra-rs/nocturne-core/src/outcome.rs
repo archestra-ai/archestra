@@ -314,15 +314,18 @@ pub fn decisions(
         Some(ScopeOutcome::Done { skipped }) => skipped.as_slice(),
         Some(ScopeOutcome::Failed { .. } | ScopeOutcome::Abstained { .. }) | None => &[],
     };
+    // Only when each of its insights is done with: one that still needs the fix keeps it open.
     let withdrawn = scope.pending.iter().filter_map(|p| {
-        let of = |s: &&Skipped| {
-            s.category == SkipReason::WithdrawPending
-                && !proposed.contains(&s.insight_id)
-                && p.insight_ids.contains(&s.insight_id)
-        };
+        let left = p.insight_ids.iter().filter(|id| !proposed.contains(id));
+        let whys: Option<Vec<&Skipped>> = left
+            .map(|id| {
+                let mut of = skipped.iter().filter(|s| s.insight_id == *id);
+                of.find(|s| s.category == SkipReason::WithdrawPending)
+            })
+            .collect();
         Some(Decision::Withdraw {
             proposal_id: p.proposal_id.clone(),
-            reason: skipped.iter().find(of)?.detail.clone(),
+            reason: whys?.first()?.detail.clone(),
         })
     });
     let changes = changes.into_iter().map(|c| Decision::Change(Box::new(c)));
@@ -584,6 +587,19 @@ mod tests {
             })
         };
         assert!(withdrawn(&told));
+        // Another of its insights still needs it, or nobody said that none does.
+        for second in [Some(SkipReason::PendingStands), None] {
+            let mut split = told.clone();
+            split.pending[0].insight_ids.push(InsightId("i2".into()));
+            if let Some(ScopeOutcome::Done { skipped }) = &mut split.outcome {
+                skipped.extend(second.map(|category| Skipped {
+                    insight_id: InsightId("i2".into()),
+                    category,
+                    detail: "still open".into(),
+                }));
+            }
+            assert!(!withdrawn(&split));
+        }
         // A scope that failed decided nothing about it.
         assert!(!withdrawn(&CuratedScope {
             outcome: Some(ScopeOutcome::Failed {

@@ -802,6 +802,7 @@ class AgentRuntimeManager {
   async refreshCredentials(
     session: AgentRunRecord,
   ): Promise<Array<{ key: string; credentialId: string }>> {
+    await this.projectWarmEgress(session);
     const clients = this.requireClients();
     const name = agentRuntimeNames(session.workloadName).secret;
     const secret = await clients.coreApi
@@ -2037,10 +2038,13 @@ class AgentRuntimeManager {
   }
 
   /**
-   * Take the run's credentials back from its egress sidecar. The Secret is
-   * always emptied, so a replacement Pod starts with none. A retained terminal
-   * keeps working from the Pod's own copy, written first; otherwise the
-   * sidecar stops forwarding at once.
+   * Take a turn's credentials back from its egress sidecar. The Secret is
+   * emptied first, so a replacement Pod starts with none, but only while it
+   * still holds this turn: a later turn's credentials stay. A retained
+   * terminal keeps the sidecar's copy, written before the Secret is emptied;
+   * otherwise the sidecar is told to stop forwarding this turn. The run's
+   * credentials are already revoked, so a sidecar that cannot be reached does
+   * not stop the release.
    */
   private async releaseEgressBundle(
     session: AgentRunRecord,
@@ -2056,39 +2060,94 @@ class AgentRuntimeManager {
       });
     // A workspace created before the sidecar has no egress Secret.
     if (!secret) return;
-    const stored = secret.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    const encoded = secret.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    const stored = encoded ? Buffer.from(encoded, "base64") : null;
+    const holdsThisTurn = Boolean(
+      stored && egressBundleTaskId(stored) === session.taskId,
+    );
+    const pod = await this.findPod(session);
+    const podName =
+      pod?.status?.phase === "Running" && podSpecHasEgressSidecar(pod.spec)
+        ? pod.metadata?.name
+        : undefined;
+    if (options.retain && podName && stored && holdsThisTurn)
+      await this.tryDeliverEgressBundle({ session, podName, bundle: stored });
+    if (holdsThisTurn)
+      await clients.coreApi
+        .patchNamespacedSecret(
+          {
+            namespace: session.runtimeScope,
+            name,
+            body: {
+              metadata: { resourceVersion: secret.metadata?.resourceVersion },
+              stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: "" },
+            },
+          },
+          setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+        )
+        .catch((error) => {
+          // A conflict is a later turn storing its own credentials.
+          if (!isK8sConflictError(error) && !isK8sNotFoundError(error))
+            throw error;
+        });
+    if (!options.retain && podName)
+      await this.tryDeliverEgressBundle({
+        session,
+        podName,
+        bundle: Buffer.from(
+          JSON.stringify(
+            emptyEgressBundle(session.taskId, resolveAgentRunEgress().upstream),
+          ),
+        ),
+      });
+  }
+
+  private async tryDeliverEgressBundle(params: {
+    session: AgentRunRecord;
+    podName: string;
+    bundle: Buffer;
+  }): Promise<void> {
+    try {
+      await this.deliverEgressBundle(params);
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: params.session.id, taskId: params.session.taskId },
+        "Could not update the Agent Runtime egress sidecar while releasing a run",
+      );
+    }
+  }
+
+  /**
+   * A Pod made from a warm template mounts no run's egress Secret, so a
+   * replacement for a claimed Pod starts with an empty sidecar. Each refresh
+   * hands it the stored turn's bundle, as recoverRun did for the first Pod; a
+   * turn released since stays refused by the sidecar.
+   */
+  private async projectWarmEgress(session: AgentRunRecord): Promise<void> {
     const pod = await this.findPod(session);
     if (
-      pod?.status?.phase === "Running" &&
-      pod.metadata?.name &&
-      podSpecHasEgressSidecar(pod.spec)
-    ) {
-      const bundle = options.retain
-        ? stored && Buffer.from(stored, "base64")
-        : Buffer.from(
-            JSON.stringify(
-              emptyEgressBundle(
-                session.taskId,
-                resolveAgentRunEgress().upstream,
-              ),
-            ),
-          );
-      if (bundle)
-        await this.deliverEgressBundle({
-          session,
-          podName: pod.metadata.name,
-          bundle,
-        });
-    }
-    if (!stored) return;
-    await clients.coreApi.patchNamespacedSecret(
-      {
+      !pod?.metadata?.labels?.["archestra.io/warm-pool"] ||
+      pod.status?.phase !== "Running" ||
+      !pod.metadata.name ||
+      !podSpecHasEgressSidecar(pod.spec)
+    )
+      return;
+    const secret = await this.requireClients()
+      .coreApi.readNamespacedSecret({
         namespace: session.runtimeScope,
-        name,
-        body: { stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: "" } },
-      },
-      setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
-    );
+        name: agentRuntimeNames(session.workloadName).egressSecret,
+      })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    const bundle = secret?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    if (bundle)
+      await this.deliverEgressBundle({
+        session,
+        podName: pod.metadata.name,
+        bundle: Buffer.from(bundle, "base64"),
+      });
   }
 
   private async projectWarmCredentials(
@@ -2717,6 +2776,18 @@ function findAgentRuntimeContainer(
   return sandbox.spec.podTemplate.spec?.containers.find(
     (entry) => entry.name === AGENT_RUNTIME_CONTAINER_NAME,
   );
+}
+
+/** The turn a stored egress bundle belongs to, or null when unreadable. */
+function egressBundleTaskId(bundle: Buffer): string | null {
+  try {
+    const { taskId } = JSON.parse(bundle.toString("utf8")) as {
+      taskId?: unknown;
+    };
+    return typeof taskId === "string" ? taskId : null;
+  } catch {
+    return null;
+  }
 }
 
 function pendingTurnSecretName(

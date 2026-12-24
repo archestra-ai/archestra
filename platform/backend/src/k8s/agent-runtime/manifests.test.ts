@@ -633,8 +633,12 @@ describe("the credential sidecar", () => {
       taskId: SPEC.taskId,
       upstream,
       replacements: [
-        [`archestra-egress-virtual-key-${SPEC.taskId}`, "arch_virtual"],
-        [`archestra-egress-gateway-token-${SPEC.taskId}`, "arch_secret"],
+        [`archestra-egress-virtual-key-${SPEC.taskId}`, "arch_virtual", []],
+        [
+          `archestra-egress-gateway-token-${SPEC.taskId}`,
+          "arch_secret",
+          ["/v1/mcp/agent-1"],
+        ],
       ],
     });
     expect(buildAgentRuntimeEgressSecret(SPEC)).toBeNull();

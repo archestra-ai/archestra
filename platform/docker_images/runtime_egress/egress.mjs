@@ -8,20 +8,28 @@
 // For each request it:
 // 1. accepts only an origin-form target (`/path`) on 127.0.0.1, so it can never
 //    be used as a proxy to another host;
-// 2. replaces each placeholder found in a request header value with the real
-//    value (bodies are never read or changed);
-// 3. forwards the request to the one upstream named in the bundle, the
+// 2. forwards only to the run's own platform endpoints: each credential names
+//    the paths it may be sent to (the virtual key the LLM proxy, the gateway
+//    token the MCP gateway), and other paths are refused;
+// 3. puts a real value in place of its placeholder only in an authentication
+//    header that holds exactly the placeholder (or `Bearer <placeholder>`),
+//    and refuses a request with a placeholder anywhere else, since the
+//    platform passes some other headers on to model providers and tool
+//    servers (bodies are never read or changed);
+// 4. forwards the request to the one upstream named in the bundle, the
 //    platform's API, and streams the response back unchanged.
 //
 // A placeholder sent anywhere else, by any process, is worthless.
 //
-// The bundle `{taskId, upstream, replacements}` arrives two ways:
+// The bundle `{taskId, upstream, replacements: [[placeholder, value, paths]]}`
+// arrives two ways:
 // - a Secret volume, present when a Pod is created for a run (its first turn);
 // - `write-bundle`, run by the platform over exec for every later turn and for
 //   warm Pods. That file wins whenever it exists, so no clock decides between
 //   them.
 // A bundle with no replacements releases its turn: from then on this Pod
-// refuses that turn's credentials, whichever write arrives last.
+// refuses that turn's credentials, whichever write arrives last. Releasing an
+// earlier turn leaves a later turn's credentials in place.
 //
 // Subcommands: `serve` (default), `healthcheck` (startup probe),
 // `write-bundle` (reads a bundle on stdin and writes it atomically).
@@ -60,6 +68,22 @@ const HOP_BY_HOP = new Set([
   "host",
 ]);
 
+// The only headers a credential is put into.
+const CREDENTIAL_HEADERS = new Set([
+  "authorization",
+  "x-api-key",
+  "x-archestra-virtual-key",
+  "x-archestra-runtime-binding",
+]);
+
+/** A request the sidecar refuses, with the status and message to answer. */
+class Refusal extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /**
  * Parse and check a bundle. Throws on anything unexpected: a malformed bundle
  * must fail loudly, never forward a request half-authenticated.
@@ -79,14 +103,18 @@ export function parseBundle(text) {
     throw new Error("bundle.upstream must not carry a query, fragment or user info");
   if (!Array.isArray(bundle.replacements))
     throw new Error("bundle.replacements must be an array");
-  for (const pair of bundle.replacements) {
+  for (const entry of bundle.replacements) {
     if (
-      !Array.isArray(pair) ||
-      pair.length !== 2 ||
-      !pair.every((part) => typeof part === "string" && /^[\x21-\x7e]+$/.test(part))
+      !Array.isArray(entry) ||
+      entry.length !== 3 ||
+      !entry
+        .slice(0, 2)
+        .every((part) => typeof part === "string" && /^[\x21-\x7e]+$/.test(part)) ||
+      !Array.isArray(entry[2]) ||
+      !entry[2].every((path) => typeof path === "string" && /^\/[\x21-\x7e]*$/.test(path))
     )
       throw new Error(
-        "bundle.replacements must hold [placeholder, value] pairs of visible ASCII",
+        "bundle.replacements must hold [placeholder, value, paths] entries of visible ASCII, paths starting with /",
       );
   }
   return { taskId: bundle.taskId, upstream, replacements: bundle.replacements };
@@ -109,16 +137,34 @@ export function readBundle({ liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) 
  * by an empty one and refused. The marker is checked after the rename, so a
  * release and a late delivery end with no credentials in either order.
  */
-export function writeBundle(text, { liveDir = LIVE_DIR } = {}) {
+export function writeBundle(text, { liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) {
   const bundle = parseBundle(text);
   mkdirSync(liveDir, { recursive: true, mode: 0o700 });
   const released = join(liveDir, `released-${bundle.taskId}`);
-  const release = bundle.replacements.length === 0;
-  if (release) writeFileSync(released, "", { mode: 0o600 });
+  const refuse = () => {
+    throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
+  };
+  if (bundle.replacements.length === 0) {
+    writeFileSync(released, "", { mode: 0o600 });
+    // A late release of an earlier turn leaves the current turn alone.
+    const current = currentTaskId({ liveDir, secretDir });
+    if (current === null || current === bundle.taskId) replaceLiveBundle(liveDir, text);
+    return;
+  }
+  if (existsSync(released)) refuse();
   replaceLiveBundle(liveDir, text);
-  if (release || !existsSync(released)) return;
+  if (!existsSync(released)) return;
   replaceLiveBundle(liveDir, JSON.stringify({ ...JSON.parse(text), replacements: [] }));
-  throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
+  refuse();
+}
+
+/** The turn whose bundle is in force, or null; an unreadable bundle is none. */
+function currentTaskId(dirs) {
+  try {
+    return readBundle(dirs)?.taskId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function replaceLiveBundle(liveDir, text) {
@@ -128,15 +174,35 @@ function replaceLiveBundle(liveDir, text) {
   renameSync(temporary, target);
 }
 
-function replacePlaceholders(value, replacements) {
-  let result = value;
-  for (const [placeholder, real] of replacements)
-    result = result.replaceAll(placeholder, real);
-  return result;
+function withinPaths(pathname, paths) {
+  return paths.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 }
 
-/** Request headers for the upstream, as a flat raw list, placeholders swapped. */
-export function upstreamRequestHeaders(rawHeaders, upstream, replacements) {
+/**
+ * A header value with its credential in place: only an authentication header
+ * that is exactly a placeholder, or `Bearer <placeholder>`, sent to a path
+ * that credential may reach. A placeholder anywhere else is refused.
+ */
+function headerValue(lower, value, replacements, pathname) {
+  const found = replacements.filter(([placeholder]) => value.includes(placeholder));
+  if (found.length === 0) return value;
+  if (CREDENTIAL_HEADERS.has(lower) && found.length === 1) {
+    const [placeholder, real, paths] = found[0];
+    const bearer = /^Bearer /i.exec(value)?.[0] ?? "";
+    if (value === `${bearer}${placeholder}`) {
+      if (!withinPaths(pathname, paths))
+        throw new Refusal(403, "This credential is not accepted at this address.");
+      return `${bearer}${real}`;
+    }
+  }
+  throw new Refusal(400, "Run credentials are only added to authentication headers.");
+}
+
+/**
+ * Request headers for the upstream, as a flat raw list, credentials in place.
+ * Throws a Refusal for a request the sidecar will not forward.
+ */
+export function upstreamRequestHeaders(rawHeaders, upstream, replacements, pathname) {
   const connectionTokens = new Set();
   for (let index = 0; index < rawHeaders.length; index += 2) {
     if (rawHeaders[index].toLowerCase() === "connection")
@@ -148,7 +214,7 @@ export function upstreamRequestHeaders(rawHeaders, upstream, replacements) {
     const name = rawHeaders[index];
     const lower = name.toLowerCase();
     if (HOP_BY_HOP.has(lower) || connectionTokens.has(lower)) continue;
-    headers.push(name, replacePlaceholders(rawHeaders[index + 1], replacements));
+    headers.push(name, headerValue(lower, rawHeaders[index + 1], replacements, pathname));
   }
   headers.push("Host", upstream.host);
   return headers;
@@ -219,11 +285,22 @@ export function createEgressServer({ liveDir = LIVE_DIR, secretDir = SECRET_DIR 
       return sendJson(response, 400, {
         error: "This address only forwards requests to the Archestra platform.",
       });
+    if (!withinPaths(target.pathname, replacements.flatMap(([, , paths]) => paths)))
+      return sendJson(response, 403, {
+        error: "This address only forwards requests to this run's LLM proxy and MCP gateway.",
+      });
+    let headers;
+    try {
+      headers = upstreamRequestHeaders(request.rawHeaders, upstream, replacements, target.pathname);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      return sendJson(response, error.status, { error: error.message });
+    }
 
     const send = upstream.protocol === "https:" ? httpsRequest : httpRequest;
     const upstreamRequest = send(target, {
       method: request.method,
-      headers: upstreamRequestHeaders(request.rawHeaders, upstream, replacements),
+      headers,
       agent: agents[upstream.protocol],
     });
     upstreamRequest.on("response", (upstreamResponse) => {

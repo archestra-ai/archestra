@@ -43,19 +43,28 @@ const CREDENTIAL_SOURCE_ENV: Record<CredentialKind, string> = {
   "runtime-binding": "ARCHESTRA_AGENT_RUNTIME_BINDING",
 };
 
+type PlatformEndpoint = "llm-proxy" | "mcp-gateway";
+
 /** Every variable that names a platform address the agent calls. */
-const PLATFORM_URL_ENV = [
-  "ARCHESTRA_LLM_PROXY_URL",
-  "ARCHESTRA_MCP_GATEWAY_URL",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_BEDROCK_BASE_URL",
-  "OPENAI_BASE_URL",
-];
+const PLATFORM_URL_ENV: Record<string, PlatformEndpoint> = {
+  ARCHESTRA_LLM_PROXY_URL: "llm-proxy",
+  ANTHROPIC_BASE_URL: "llm-proxy",
+  ANTHROPIC_BEDROCK_BASE_URL: "llm-proxy",
+  OPENAI_BASE_URL: "llm-proxy",
+  ARCHESTRA_MCP_GATEWAY_URL: "mcp-gateway",
+};
+
+/** The endpoints each credential is sent to; no other platform path gets it. */
+const CREDENTIAL_ENDPOINTS: Record<CredentialKind, PlatformEndpoint[]> = {
+  "virtual-key": ["llm-proxy"],
+  "gateway-token": ["mcp-gateway"],
+  "runtime-binding": ["llm-proxy", "mcp-gateway"],
+};
 
 export type AgentRuntimeEgressBundle = {
   taskId: string;
   upstream: string;
-  replacements: Array<[placeholder: string, value: string]>;
+  replacements: Array<[placeholder: string, value: string, paths: string[]]>;
 };
 
 /**
@@ -81,14 +90,15 @@ export function applyEgressSidecar(
   secretEnv: Record<string, string>;
   bundle: AgentRuntimeEgressBundle;
 } {
+  const credentials = new Map<string, CredentialKind>();
   const placeholders = new Map<string, string>();
-  for (const [kind, name] of Object.entries(CREDENTIAL_SOURCE_ENV)) {
+  for (const [kind, name] of Object.entries(CREDENTIAL_SOURCE_ENV) as Array<
+    [CredentialKind, string]
+  >) {
     const value = spec.secretEnv[name];
-    if (value)
-      placeholders.set(
-        value,
-        egressPlaceholder(kind as CredentialKind, spec.taskId),
-      );
+    if (!value || placeholders.has(value)) continue;
+    credentials.set(value, kind);
+    placeholders.set(value, egressPlaceholder(kind, spec.taskId));
   }
 
   const secretEnv = Object.fromEntries(
@@ -113,12 +123,17 @@ export function applyEgressSidecar(
   }
 
   const env = { ...spec.env };
-  for (const name of PLATFORM_URL_ENV) {
+  const endpointPaths: Record<PlatformEndpoint, Set<string>> = {
+    "llm-proxy": new Set(),
+    "mcp-gateway": new Set(),
+  };
+  for (const [name, endpoint] of Object.entries(PLATFORM_URL_ENV)) {
     const value = env[name];
     if (value === undefined) continue;
-    if (value !== egress.upstream && !value.startsWith(`${egress.upstream}/`))
-      throw new Error(`${name} does not point at the platform`);
+    if (!value.startsWith(`${egress.upstream}/`))
+      throw new Error(`${name} does not point at a platform endpoint`);
     env[name] = `${EGRESS_ORIGIN}${value.slice(egress.upstream.length)}`;
+    endpointPaths[endpoint].add(new URL(value).pathname.replace(/\/+$/, ""));
   }
 
   const visible = [...Object.values(env), ...Object.values(secretEnv)];
@@ -134,10 +149,13 @@ export function applyEgressSidecar(
     bundle: {
       taskId: spec.taskId,
       upstream: egress.upstream,
-      replacements: [...placeholders].map(([value, placeholder]) => [
-        placeholder,
-        value,
-      ]),
+      replacements: [...placeholders].map(([value, placeholder]) => {
+        const kind = credentials.get(value) as CredentialKind;
+        const paths = CREDENTIAL_ENDPOINTS[kind].flatMap((endpoint) => [
+          ...endpointPaths[endpoint],
+        ]);
+        return [placeholder, value, paths];
+      }),
     },
   };
 }

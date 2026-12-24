@@ -1064,7 +1064,7 @@ Each code sandbox runs as an unprivileged pod. Every namespace that runs sandbox
 
 Agent Runtime turns on when the orchestrator is configured. Agents can override the settings described as defaults. See [Agent Runtime](/docs/agents/runtime) for cluster setup.
 
-- **`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`** - Registry the maintained Claude Code, Codex, OpenCode, Hermes, OpenClaw, Grok Build, and Kimi Code images are pulled from.
+- **`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`** - Registry the maintained Claude Code, Codex, OpenCode, Hermes, OpenClaw, Grok Build, and Kimi Code images, and the credential sidecar every run starts ([`ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE)), are pulled from.
   - Default: `ghcr.io/archestra-ai`
   - Set it when you mirror these images to a private registry.
 
@@ -1081,9 +1081,9 @@ Agent Runtime turns on when the orchestrator is configured. Agents can override 
   - Default: [`ARCHESTRA_INTERNAL_API_BASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_INTERNAL_API_BASE_URL)
   - When neither is set, runs fail to start.
 
-- **`ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE`** - Image of the sidecar that runs next to the agent in every runtime pod. It holds the run's virtual key, MCP gateway token, and runtime credential, and adds them to the requests the agent sends to the platform, so the agent container only ever sees placeholders. A script in the pod that reads them, or an SDK that sends them to another host, gets nothing it can use.
-  - Default: `ghcr.io/archestra-ai/runtime-egress:<platform version>`, pinned by digest on a released chart (see [`ARCHESTRA_RELEASE_IMAGE_DIGESTS`](/docs/admin/deployment/configuration#ARCHESTRA_RELEASE_IMAGE_DIGESTS))
-  - Set it when you mirror the image to a private registry.
+- **`ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE`** - Image of the sidecar that runs next to the agent in every runtime pod. It holds the run's virtual key, MCP gateway token, and runtime credential, and adds them only to the agent's requests to the run's own LLM proxy and MCP gateway, so the agent container only ever sees placeholders. A library that sends them to another host, or a script that copies them out of the pod, has nothing it can use.
+  - Default: `runtime-egress` from [`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY), with the tag in [`ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG), pinned by digest on a released chart (see [`ARCHESTRA_RELEASE_IMAGE_DIGESTS`](/docs/admin/deployment/configuration#ARCHESTRA_RELEASE_IMAGE_DIGESTS))
+  - Every run uses it, whichever image the agent runs, so a mirror of the maintained images needs it too.
 
 - **`ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS`** - Default maximum duration of a run, in hours. A run's files are kept for the same time.
   - Default: `24`

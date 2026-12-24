@@ -45,15 +45,26 @@ const sidecar = buildEgressSidecar({
   image: "ghcr.io/archestra-ai/runtime-egress:test",
   credentialsSecret: true,
 });
-const bundle = JSON.stringify({
-  taskId: "turn",
-  upstream: "http://platform:9000",
-  replacements: [["archestra-egress-virtual-key-turn", "arch_real"]],
-});
+const bundleFor = (taskId: string) =>
+  JSON.stringify({
+    taskId,
+    upstream: "http://platform:9000",
+    replacements: [
+      [
+        `archestra-egress-virtual-key-${taskId}`,
+        "arch_real",
+        ["/v1/anthropic/agent"],
+      ],
+    ],
+  });
+const bundle = bundleFor("turn");
 
 type ExecCall = { container: string; command: string[]; stdin: string };
 let execs: ExecCall[];
 let secrets: Map<string, Record<string, string>>;
+// Bumped on every write, so a stale resourceVersion conflicts as it would.
+let secretVersions: Map<string, number>;
+let podLabels: Record<string, string>;
 
 const test = base.extend<{ run: AgentRunRecord }>({
   run: async ({ makeOrganization, makeUser, makeAgent }, use) => {
@@ -88,6 +99,8 @@ const test = base.extend<{ run: AgentRunRecord }>({
 beforeEach(() => {
   execs = [];
   secrets = new Map();
+  secretVersions = new Map();
+  podLabels = {};
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
   vi.spyOn(KubeConfig.prototype, "loadFromDefault").mockImplementation(
     function (this: KubeConfig) {
@@ -124,6 +137,9 @@ beforeEach(() => {
             metadata: {
               name: params.name,
               labels: { [AGENT_RUNTIME_WORKSPACE_LABEL]: "egress-test" },
+              resourceVersion: String(
+                secretVersions.get(String(params.name)) ?? 1,
+              ),
             },
             data,
           })
@@ -131,10 +147,19 @@ beforeEach(() => {
     }),
     http.patch(`${secretsUrl}/:name`, async ({ params, request }) => {
       const body = (await request.json()) as {
+        metadata?: { resourceVersion?: string };
         data?: Record<string, string>;
         stringData?: Record<string, string>;
       };
       const name = String(params.name);
+      const version = secretVersions.get(name) ?? 1;
+      const expected = body.metadata?.resourceVersion;
+      if (expected !== undefined && expected !== String(version))
+        return HttpResponse.json(
+          { kind: "Status", code: 409, reason: "Conflict" },
+          { status: 409 },
+        );
+      secretVersions.set(name, version + 1);
       const next = { ...(secrets.get(name) ?? {}), ...(body.data ?? {}) };
       for (const [key, value] of Object.entries(body.stringData ?? {}))
         next[key] = Buffer.from(value).toString("base64");
@@ -156,7 +181,7 @@ beforeEach(() => {
       HttpResponse.json({
         items: [
           {
-            metadata: { name: "worker" },
+            metadata: { name: "worker", labels: podLabels },
             spec: { containers: [], initContainers: [sidecar] },
             status: { phase: "Running" },
           },
@@ -198,7 +223,7 @@ test("a released run's sidecar stops forwarding and a new Pod starts with nothin
   run,
 }) => {
   secrets.set("egress-test-egress-credentials", {
-    "bundle.json": base64(bundle),
+    "bundle.json": base64(bundleFor(run.taskId)),
   });
 
   await manager.releaseRun(run);
@@ -219,7 +244,7 @@ test("a retained terminal keeps the sidecar's copy while the Secret is emptied",
   run,
 }) => {
   secrets.set("egress-test-egress-credentials", {
-    "bundle.json": base64(bundle),
+    "bundle.json": base64(bundleFor(run.taskId)),
   });
   // The retained-terminal check reads the tmux pane through exec.
   vi.mocked(Exec.prototype.exec).mockImplementationOnce(async (...args) => {
@@ -234,7 +259,7 @@ test("a retained terminal keeps the sidecar's copy while the Secret is emptied",
 
   expect(
     execs.find(({ container }) => container === "runtime-egress")?.stdin,
-  ).toBe(bundle);
+  ).toBe(bundleFor(run.taskId));
   expect(secrets.get("egress-test-egress-credentials")).toEqual({
     "bundle.json": "",
   });
@@ -248,4 +273,56 @@ test("a workspace from before the sidecar is released as it always was", async (
   expect(execs.some(({ container }) => container === "runtime-egress")).toBe(
     false,
   );
+});
+
+test("a late release of an earlier turn leaves the next turn's credentials stored", async ({
+  run,
+}) => {
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor("next-turn")),
+  });
+
+  await manager.releaseRun(run);
+
+  expect(secrets.get("egress-test-egress-credentials")).toEqual({
+    "bundle.json": base64(bundleFor("next-turn")),
+  });
+});
+
+test("a sidecar that cannot be reached does not stop a release", async ({
+  run,
+}) => {
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor(run.taskId)),
+  });
+  const exec = vi.mocked(Exec.prototype.exec).getMockImplementation();
+  vi.mocked(Exec.prototype.exec).mockImplementation(async (...args) => {
+    if (args[2] === "runtime-egress") throw new Error("container not found");
+    return (exec as NonNullable<typeof exec>)(...args);
+  });
+
+  await manager.releaseRun(run);
+
+  expect(secrets.get("egress-test-egress-credentials")).toEqual({
+    "bundle.json": "",
+  });
+});
+
+test("a replacement for a claimed warm Pod gets the stored turn's credentials", async ({
+  run,
+}) => {
+  podLabels["archestra.io/warm-pool"] = "pool";
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor(run.taskId)),
+  });
+
+  await manager.refreshCredentials(run);
+
+  expect(execs).toEqual([
+    {
+      container: "runtime-egress",
+      command: WRITE_EGRESS_BUNDLE_COMMAND,
+      stdin: bundleFor(run.taskId),
+    },
+  ]);
 });

@@ -59,13 +59,23 @@ describe("applyEgressSidecar", () => {
       ARCHESTRA_AGENT_RUNTIME_TASK: "Fix the build",
       GITHUB_TOKEN: "ghs_third_party",
     });
+    const llmPaths = ["/v1/anthropic/agent-1", "/v1/unified-model/agent-1"];
     expect(result.bundle).toEqual({
       taskId,
       upstream: egress.upstream,
+      // Each credential goes only to the endpoints that take it.
       replacements: [
-        ["archestra-egress-virtual-key-task-1", virtualKey],
-        ["archestra-egress-gateway-token-task-1", gatewayToken],
-        ["archestra-egress-runtime-binding-task-1", binding],
+        ["archestra-egress-virtual-key-task-1", virtualKey, llmPaths],
+        [
+          "archestra-egress-gateway-token-task-1",
+          gatewayToken,
+          ["/v1/mcp/agent-1"],
+        ],
+        [
+          "archestra-egress-runtime-binding-task-1",
+          binding,
+          [...llmPaths, "/v1/mcp/agent-1"],
+        ],
       ],
     });
     expect(JSON.stringify(result.env)).not.toContain(egress.upstream);
@@ -93,7 +103,7 @@ describe("applyEgressSidecar", () => {
       ANTHROPIC_CUSTOM_HEADERS: `X-Archestra-Run-Id: ${taskId}\nX-Archestra-Virtual-Key: archestra-egress-virtual-key-task-1`,
     });
     expect(result.bundle.replacements).toEqual([
-      ["archestra-egress-virtual-key-task-1", virtualKey],
+      ["archestra-egress-virtual-key-task-1", virtualKey, []],
     ]);
   });
 
@@ -161,7 +171,9 @@ describe("applyEgressSidecar", () => {
         },
         egress,
       ),
-    ).toThrow("ARCHESTRA_MCP_GATEWAY_URL does not point at the platform");
+    ).toThrow(
+      "ARCHESTRA_MCP_GATEWAY_URL does not point at a platform endpoint",
+    );
   });
 });
 

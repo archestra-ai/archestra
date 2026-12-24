@@ -72,13 +72,25 @@ build_agent_catalog_images_locally = (
 if build_agent_catalog_images_locally:
   agent_catalog_registry = os.getenv('ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY', '').strip() or 'archestra.local'
   os.putenv('ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY', agent_catalog_registry)
-  for image_name in agent_catalog_image_names.values():
+  # Every run Pod also starts the credential sidecar from the same registry.
+  # Its image has no shell tools, so its anchor idles in node.
+  local_agent_images = [
+    (image_name, '..', '../docker_images/agent/Dockerfile', image_name, '["sleep", "infinity"]')
+    for image_name in agent_catalog_image_names.values()
+  ] + [(
+    'runtime-egress',
+    '../docker_images/runtime_egress',
+    '../docker_images/runtime_egress/Dockerfile',
+    '',
+    '["node", "-e", "setInterval(() => {}, 1 << 30)"]',
+  )]
+  for image_name, context, dockerfile, target, anchor_command in local_agent_images:
     image_ref = agent_catalog_registry + '/' + image_name
     docker_build(
       image_ref,
-      '..',
-      dockerfile='../docker_images/agent/Dockerfile',
-      target=image_name,
+      context,
+      dockerfile=dockerfile,
+      target=target,
       # Sandboxes are created dynamically by the backend, outside
       # Tilt's image-reference injection. Keep their stable local tag current
       # alongside Tilt's content-addressed anchor Deployment tag.
@@ -103,8 +115,8 @@ spec:
       containers:
         - name: image-anchor
           image: %s:dev
-          command: ["sleep", "infinity"]
-''' % (image_name, mcp_namespace, image_name, image_name, image_ref)))
+          command: %s
+''' % (image_name, mcp_namespace, image_name, image_name, image_ref, anchor_command)))
     k8s_resource(
       image_name + '-image',
       labels=['dev'],

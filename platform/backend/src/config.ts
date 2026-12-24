@@ -1860,6 +1860,12 @@ export function parseServiceAccountBootstrap(
   return parsed.length > 0 ? parsed : null;
 }
 
+const agentRuntimeImageRegistry =
+  process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY?.trim() ||
+  AGENT_CATALOG_IMAGE_REGISTRY;
+const agentRuntimeImageTag =
+  process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG?.trim() || appVersion;
+
 const releaseImageDigests = parseReleaseImageDigests({
   rawValue: process.env.ARCHESTRA_RELEASE_IMAGE_DIGESTS,
   appVersion,
@@ -2859,11 +2865,8 @@ const config = {
     catalogImages: Object.fromEntries(
       Object.entries(
         getAgentCatalogImages({
-          registry:
-            process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY?.trim() ||
-            AGENT_CATALOG_IMAGE_REGISTRY,
-          tag:
-            process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG?.trim() || appVersion,
+          registry: agentRuntimeImageRegistry,
+          tag: agentRuntimeImageTag,
         }),
       ).map(([id, image]) => [
         id,
@@ -2920,6 +2923,19 @@ const config = {
       process.env.ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS?.trim() ||
       undefined,
     /**
+     * The sidecar in every run Pod that holds the run's Archestra credentials,
+     * so the agent container never does. It comes from the same registry and
+     * tag as the maintained Agent images, so a mirror or a development build
+     * of those carries it too, and is pinned to the digest its release
+     * shipped with.
+     */
+    egressImage:
+      process.env.ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE?.trim() ||
+      pinReleaseImage({
+        image: `${agentRuntimeImageRegistry}/runtime-egress:${agentRuntimeImageTag}`,
+        digests: releaseImageDigests,
+      }),
+    /**
      * Base URL an Agent Runtime pod uses to reach this deployment's LLM
      * proxy and MCP gateway. Must be reachable from inside the cluster, so it
      * defaults to the internal API URL rather than the browser-facing one.
@@ -2928,17 +2944,6 @@ const config = {
      * bypasses the proxy loses all observability, so a missing URL fails the
      * spawn loudly instead of falling back to a direct provider call.
      */
-    /**
-     * The sidecar in every run Pod that holds the run's Archestra credentials,
-     * so the agent container never does. Its tag is the platform version,
-     * pinned to the digest its release shipped with.
-     */
-    egressImage:
-      process.env.ARCHESTRA_AGENT_RUNTIME_EGRESS_IMAGE?.trim() ||
-      pinReleaseImage({
-        image: `ghcr.io/archestra-ai/runtime-egress:${appVersion}`,
-        digests: releaseImageDigests,
-      }),
     platformBaseUrl:
       process.env.ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL?.trim() ||
       process.env.ARCHESTRA_INTERNAL_API_BASE_URL?.trim() ||

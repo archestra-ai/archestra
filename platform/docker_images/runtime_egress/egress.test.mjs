@@ -12,6 +12,8 @@ import { createEgressServer, writeBundle } from "./egress.mjs";
 
 const PLACEHOLDER = "archestra-egress-virtual-key-task-1";
 const SECRET = "arch_real_virtual_key";
+const GATEWAY_PLACEHOLDER = "archestra-egress-gateway-token-task-1";
+const GATEWAY_SECRET = "arch_real_gateway_token";
 
 /** A stand-in for the platform API that records what reaches it. */
 async function startUpstream(handler) {
@@ -62,7 +64,7 @@ function send({ port, path, method = "GET", headers = {}, body }) {
   });
 }
 
-function bundle(upstream, replacements = [[PLACEHOLDER, SECRET]]) {
+function bundle(upstream, replacements = [[PLACEHOLDER, SECRET, ["/v1"]]]) {
   return JSON.stringify({ taskId: "task-1", upstream, replacements });
 }
 
@@ -93,7 +95,7 @@ describe("egress sidecar", () => {
   after(() => egress.server.close());
 
   test("swaps placeholders in header values only, under the upstream path", async () => {
-    writeBundle(bundle(`${upstream.url}/base/`), dirs);
+    writeBundle(bundle(`${upstream.url}/base/`, [[PLACEHOLDER, SECRET, ["/base/v1/mcp"]]]), dirs);
     const response = await send({
       port: egress.port,
       path: "/v1/mcp/agent?x=1",
@@ -118,7 +120,7 @@ describe("egress sidecar", () => {
     writeBundle(bundle(upstream.url), dirs);
     await send({
       port: egress.port,
-      path: "/",
+      path: "/v1",
       headers: {
         connection: "x-private, keep-alive",
         "x-private": "1",
@@ -135,12 +137,12 @@ describe("egress sidecar", () => {
   test("the exec-written bundle wins over the Secret volume", async () => {
     writeFileSync(
       join(dirs.secretDir, "bundle.json"),
-      bundle(upstream.url, [[PLACEHOLDER, "stale"]]),
+      bundle(upstream.url, [[PLACEHOLDER, "stale", ["/v1"]]]),
     );
     writeBundle(bundle(upstream.url), dirs);
     await send({
       port: egress.port,
-      path: "/",
+      path: "/v1",
       headers: { authorization: `Bearer ${PLACEHOLDER}` },
     });
     assert.equal(upstream.seen[0].headers.authorization, `Bearer ${SECRET}`);
@@ -150,7 +152,7 @@ describe("egress sidecar", () => {
     writeFileSync(join(dirs.secretDir, "bundle.json"), bundle(upstream.url));
     await send({
       port: egress.port,
-      path: "/",
+      path: "/v1",
       headers: { authorization: `Bearer ${PLACEHOLDER}` },
     });
     assert.equal(upstream.seen[0].headers.authorization, `Bearer ${SECRET}`);
@@ -166,7 +168,7 @@ describe("egress sidecar", () => {
   ])
     test(`answers 503 and forwards nothing with ${name}`, async () => {
       setup();
-      const response = await send({ port: egress.port, path: "/" });
+      const response = await send({ port: egress.port, path: "/v1" });
       assert.equal(response.status, 503);
       assert.equal(upstream.seen.length, 0);
     });
@@ -174,20 +176,94 @@ describe("egress sidecar", () => {
   test("refuses a released turn's credentials that arrive late, and takes the next turn's", async () => {
     writeBundle(bundle(upstream.url, []), dirs);
     assert.throws(() => writeBundle(bundle(upstream.url), dirs), /task-1 was released/);
-    const refused = await send({ port: egress.port, path: "/" });
+    const refused = await send({ port: egress.port, path: "/v1" });
     assert.equal(refused.status, 503);
     assert.equal(upstream.seen.length, 0);
 
     writeBundle(
-      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET]] }),
+      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"]]] }),
       dirs,
     );
     const next = await send({
       port: egress.port,
-      path: "/",
+      path: "/v1",
       headers: { authorization: `Bearer ${PLACEHOLDER}` },
     });
     assert.equal(next.status, 200);
+  });
+
+  test("a late release of an earlier turn leaves the current turn's credentials", async () => {
+    writeBundle(
+      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"]]] }),
+      dirs,
+    );
+    writeBundle(bundle(upstream.url, []), dirs);
+    const response = await send({
+      port: egress.port,
+      path: "/v1",
+      headers: { authorization: `Bearer ${PLACEHOLDER}` },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(upstream.seen[0].headers.authorization, `Bearer ${SECRET}`);
+  });
+
+  for (const [name, headers] of [
+    // The platform passes some headers on to model providers.
+    ["another header", { "anthropic-beta": PLACEHOLDER, authorization: `Bearer ${PLACEHOLDER}` }],
+    ["an authentication header that holds more than the placeholder", { authorization: `Bearer x${PLACEHOLDER}` }],
+    ["two placeholders in one header", { authorization: `Bearer ${PLACEHOLDER} ${GATEWAY_PLACEHOLDER}` }],
+  ])
+    test(`refuses a placeholder in ${name}`, async () => {
+      writeBundle(
+        bundle(upstream.url, [
+          [PLACEHOLDER, SECRET, ["/v1"]],
+          [GATEWAY_PLACEHOLDER, GATEWAY_SECRET, ["/v1"]],
+        ]),
+        dirs,
+      );
+      const response = await send({ port: egress.port, path: "/v1/messages", headers });
+      assert.equal(response.status, 400);
+      assert.equal(upstream.seen.length, 0);
+    });
+
+  test("sends each credential only to the paths it names, and no other path at all", async () => {
+    writeBundle(
+      bundle(upstream.url, [
+        [PLACEHOLDER, SECRET, ["/v1/anthropic/agent"]],
+        [GATEWAY_PLACEHOLDER, GATEWAY_SECRET, ["/v1/mcp/agent"]],
+      ]),
+      dirs,
+    );
+    const gatewayAtProxy = await send({
+      port: egress.port,
+      path: "/v1/anthropic/agent/v1/messages",
+      headers: { authorization: `Bearer ${GATEWAY_PLACEHOLDER}` },
+    });
+    assert.equal(gatewayAtProxy.status, 403);
+    for (const path of ["/api/agents", "/v1/mcp/agent-other", "/v1/mcp/agent/../../../api/agents"]) {
+      const elsewhere = await send({
+        port: egress.port,
+        path,
+        headers: { authorization: `Bearer ${GATEWAY_PLACEHOLDER}` },
+      });
+      assert.equal(elsewhere.status, 403, path);
+    }
+    assert.equal(upstream.seen.length, 0);
+
+    const gateway = await send({
+      port: egress.port,
+      path: "/v1/mcp/agent",
+      headers: { authorization: `Bearer ${GATEWAY_PLACEHOLDER}`, "x-api-key": PLACEHOLDER },
+    });
+    // The virtual key is refused at the gateway even in an authentication header.
+    assert.equal(gateway.status, 403);
+    const allowed = await send({
+      port: egress.port,
+      path: "/v1/mcp/agent",
+      headers: { authorization: `Bearer ${GATEWAY_PLACEHOLDER}` },
+    });
+    assert.equal(allowed.status, 200);
+    assert.equal(upstream.seen[0].headers.authorization, `Bearer ${GATEWAY_SECRET}`);
   });
 
   test("refuses an absolute-form target naming another host", async () => {
@@ -206,7 +282,7 @@ describe("egress sidecar", () => {
     writeBundle(bundle(upstream.url), dirs);
     const response = await send({
       port: egress.port,
-      path: "/",
+      path: "/v1",
       headers: { connection: "upgrade", upgrade: "websocket" },
     });
     assert.equal(response.status, 501);
@@ -217,7 +293,7 @@ describe("egress sidecar", () => {
     const closed = await startUpstream(() => {});
     closed.server.close();
     writeBundle(bundle(closed.url), dirs);
-    const response = await send({ port: egress.port, path: "/" });
+    const response = await send({ port: egress.port, path: "/v1" });
     assert.equal(response.status, 502);
   });
 
@@ -231,7 +307,7 @@ describe("egress sidecar", () => {
     writeBundle(bundle(streaming.url), dirs);
     const firstChunk = await new Promise((resolve, reject) => {
       const req = request(
-        { host: "127.0.0.1", port: egress.port, path: "/stream" },
+        { host: "127.0.0.1", port: egress.port, path: "/v1/stream" },
         (res) => res.once("data", (chunk) => resolve(chunk.toString())),
       );
       req.on("error", reject);
@@ -256,7 +332,7 @@ describe("egress sidecar", () => {
     writeBundle(bundle(hanging.url), dirs);
     await new Promise((resolve, reject) => {
       const req = request(
-        { host: "127.0.0.1", port: egress.port, path: "/" },
+        { host: "127.0.0.1", port: egress.port, path: "/v1" },
         (res) =>
           res.once("data", () => {
             req.destroy();
@@ -288,11 +364,15 @@ describe("writeBundle", () => {
       JSON.stringify({ taskId: "t", upstream: "file:///etc", replacements: [] }),
     ],
     [
+      "a path that is not absolute",
+      JSON.stringify({ taskId: "t", upstream: "http://p", replacements: [["a", "b", ["v1"]]] }),
+    ],
+    [
       "a value with a line break",
       JSON.stringify({
         taskId: "t",
         upstream: "http://p",
-        replacements: [["a", "b\r\nX-Injected: 1"]],
+        replacements: [["a", "b\r\nX-Injected: 1", ["/v1"]]],
       }),
     ],
   ])

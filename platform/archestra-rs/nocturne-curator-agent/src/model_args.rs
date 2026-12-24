@@ -230,6 +230,16 @@ pub(crate) struct ModelSubmitProposalArgs {
     citations: Vec<PieceKey>,
     grounding: Vec<Grounding>,
     rationale: String,
+    /// For the agent's own check of open proposals: the host is not sent it.
+    #[serde(default)]
+    beyond_open: Option<String>,
+}
+
+impl ModelSubmitProposalArgs {
+    /// It says what it gives people over the open proposal it would replace.
+    pub(crate) fn says_what_it_adds(&self) -> bool {
+        self.beyond_open.as_deref().is_some_and(|b| !blank(b))
+    }
 }
 
 impl TryFrom<ModelSubmitProposalArgs> for SubmitProposalArgs {

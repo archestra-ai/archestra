@@ -1221,16 +1221,13 @@ impl Tool for SubmitProposalTool {
         )
     }
 
-    fn call(&self, mut args: Value, _work_dir: PathBuf) -> ToolFuture {
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
         let ledger = Arc::clone(&self.ledger);
         let known = Arc::clone(&self.known_insights);
         Box::pin(async move {
-            // For this check alone: the host does not know the field.
-            let beyond = args.as_object_mut().and_then(|a| a.remove("beyond_open"));
-            let says_why = beyond.is_some_and(|b| b.as_str().is_some_and(|b| !b.trim().is_empty()));
-            if !says_why {
-                let typed = parse_args::<ModelSubmitProposalArgs>(args.clone())?;
+            let typed = parse_args::<ModelSubmitProposalArgs>(args.clone())?;
+            if !typed.says_what_it_adds() {
                 let typed = SubmitProposalArgs::try_from(typed)
                     .map_err(|err| eyre::eyre!("invalid arguments: {err}"))?;
                 let open = known.restated(&typed);

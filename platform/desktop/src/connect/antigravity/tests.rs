@@ -183,12 +183,6 @@ impl Run {
         connected_plugins(self.home.path()).expect("connected").1[0].clone()
     }
 
-    fn state(&self) -> State {
-        State::load(self.home.path(), &self.folder())
-            .expect("read")
-            .expect("a state")
-    }
-
     /// `seconds` after the last fetch of the plugin that was fetched last:
     /// those of one setup can be a second apart.
     fn refresh_after(&self, seconds: u64) -> Result<Refreshed, String> {

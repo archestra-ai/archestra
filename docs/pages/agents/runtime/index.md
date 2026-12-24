@@ -174,7 +174,7 @@ What to know:
 [Guardrails](/docs/agents/guardrails) check each tool call and tool result inside the run.
 
 - **Delegated runs** get their parent's restrictions before work starts. Follow-up instructions keep them. An answer crosses the guardrail check before another agent gets it.
-- **Review:** a run has no person at hand. By default, a call that needs human approval waits: the review shows in the run's live terminal as the agent's own question card or form, and only the run's owner approves or denies it there. Client permission settings cannot approve it. Set **Approvals** to **Automatic in Agent Runtime** under **Settings → Guardrails** to have the platform approve for the agent in runs.
+- **Review:** a run has no person at hand. By default, a call that needs human approval waits up to 10 minutes. The review shows on the run's page, above the live terminal, and the run's owner approves or denies it there, signed in to the platform. Nothing inside the run can approve it: not the terminal, not client permission settings, not an API key. Set **Approvals** to **Automatic in Agent Runtime** under **Settings → Guardrails** to have the platform approve for the agent in runs.
 - **File downloads:** a protected transfer checks the pinned file content before it returns a download command. It refuses a file that needs changes or that passes the protected export limit. The session owner can still download directly.
 - **Old sessions:** turning on Guardrails does not protect work that started before. Start a new session. Guardrails do not replace filesystem or network sandboxing.
 

@@ -1,7 +1,9 @@
 import {
   INLINE_TEXT_MAX_BYTES,
   isInlineableTextMimeType,
+  TOOL_RUN_COMMAND_SHORT_NAME,
 } from "@archestra/shared";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import logger from "@/logging";
 import ConversationAttachmentModel from "@/models/conversation-attachment";
@@ -309,7 +311,7 @@ function dualAvailabilityPointer(
   const name = JSON.stringify(attachment.originalName ?? "attachment");
   return {
     type: "text",
-    text: `[The attached file ${name} is also available in your sandbox under ${SKILL_SANDBOX_ATTACHMENTS_DIR} — run \`ls ${SKILL_SANDBOX_ATTACHMENTS_DIR}\` to find it (the filename may be sanitized), then process it with run_command.]`,
+    text: `[The attached file ${name} is also available in your sandbox under ${SKILL_SANDBOX_ATTACHMENTS_DIR} — run \`ls ${SKILL_SANDBOX_ATTACHMENTS_DIR}\` to find it (the filename may be sanitized), then process it with ${archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME)}.]`,
   };
 }
 
@@ -401,7 +403,7 @@ function referenceSandboxFilePart(
 
   return {
     type: "text",
-    text: `[Attachment ${label} ${why}, so it is not shown inline. It has been placed in your sandbox under ${SKILL_SANDBOX_ATTACHMENTS_DIR} — run \`ls ${SKILL_SANDBOX_ATTACHMENTS_DIR}\` to find it (the filename may be sanitized), then read it with run_command.]`,
+    text: `[Attachment ${label} ${why}, so it is not shown inline. It has been placed in your sandbox under ${SKILL_SANDBOX_ATTACHMENTS_DIR} — run \`ls ${SKILL_SANDBOX_ATTACHMENTS_DIR}\` to find it (the filename may be sanitized), then read it with ${archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME)}.]`,
   };
 }
 

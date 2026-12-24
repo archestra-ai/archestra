@@ -19,6 +19,7 @@ import { openappaBatteriesService } from "@/openappa/batteries";
 import { openappaDeclarations } from "@/openappa/declarations";
 import { withDraftHelperSources } from "@/openappa/draft-helper-sources";
 import { openappaHelperBridge } from "@/openappa/helper-bridge";
+import type { RefreshGrant } from "@/openappa/personal-credential";
 import { OPENAPPA_HELPERS_PREFIX } from "@/routes/route-paths";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -869,7 +870,7 @@ describe("battery helper bridge", () => {
       makeMcpServer,
     }) => {
       const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      const install = await installAcme(catalogId);
+      const install = await installAcme(catalogId, undefined, true);
       const secret = await makeSecret({
         secret: { access_token: "old", refresh_token: "r", expires_at: 1 },
       });
@@ -901,6 +902,8 @@ describe("battery helper bridge", () => {
       await openappaHelperBridge.consult({
         ...params,
         refreshGrant: async () => {
+          // Longer than the wait that a shared key would end.
+          await new Promise((resolve) => setTimeout(resolve, 3200));
           await SecretModel.update(secret.id, {
             secret: {
               access_token: "renewed",
@@ -923,13 +926,7 @@ describe("battery helper bridge", () => {
       makeMcpServer,
     }) => {
       const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
-      // A shared key serves people without a connection, not one who has lost theirs.
-      await shareKey("acme-shared", "shared-key");
-      const install = await installAcme(
-        catalogId,
-        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
-        true,
-      );
+      const install = await installAcme(catalogId, undefined, true);
       const connection = await makeMcpServer({
         catalogId,
         ownerId: userId,
@@ -971,6 +968,135 @@ describe("battery helper bridge", () => {
       expect(await ask()).toMatchObject(connect);
       expect(refreshGrant).toHaveBeenCalledTimes(1);
       expect(run).not.toHaveBeenCalled();
+    });
+
+    test("runs on the shared key alone while the person's own key cannot be used", async ({
+      makeInternalMcpCatalog,
+      makeSecret,
+      makeMcpServer,
+    }) => {
+      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
+      const connect = async () =>
+        makeMcpServer({
+          catalogId,
+          ownerId: userId,
+          scope: "personal",
+          secretId: (
+            await makeSecret({
+              secret: {
+                access_token: "old",
+                refresh_token: "r",
+                expires_at: 1,
+              },
+            })
+          ).id,
+        });
+      const connection = await connect();
+      const run = stubSandbox(answered);
+      const principal = (await UserModel.getById(userId))?.email;
+      const expectSharedKeyAlone = async (refreshGrant: RefreshGrant) => {
+        run.mockClear();
+        expect(
+          await openappaHelperBridge.consult({
+            installId: install.id,
+            externalName: "acme.own",
+            request: JSON.stringify({ ...envelope, annotator: "acme.own" }),
+            principal,
+            refreshGrant,
+          }),
+        ).toMatchObject({ kind: "answered", answer: { answer: {} } });
+        expect(run).toHaveBeenCalledTimes(1);
+        const env = run.mock.calls[0]?.[0]?.secretEnv;
+        expect(env).toContainEqual({ name: SHARED, value: "shared-key" });
+        expect(env?.map(({ name }) => name)).not.toContain(OWN);
+      };
+
+      // The provider does not answer.
+      await expectSharedKeyAlone(async () => ({
+        ok: false,
+        kind: "transient",
+        reason: "timeout",
+      }));
+      // It accepts the renewal, and never answers it.
+      await expectSharedKeyAlone(() => new Promise(() => {}));
+      // The provider has ended the grant, and the registry still says so.
+      await expectSharedKeyAlone(async () => ({
+        ok: false,
+        kind: "terminal",
+        category: "refresh_failed",
+        message: "The provider refused the grant",
+      }));
+      expect(await McpServerModel.findById(connection.id)).toMatchObject({
+        oauthRefreshError: "refresh_failed",
+      });
+      // Nothing says which of two connections is theirs.
+      await connect();
+      await expectSharedKeyAlone(async () => ({ ok: true }));
+    });
+
+    test("says what is wrong with the person's own connection when the shared key alone is not enough", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+    }) => {
+      const catalogId = (await makeInternalMcpCatalog({ organizationId })).id;
+      await shareKey("acme-shared", "shared-key");
+      const install = await installAcme(
+        catalogId,
+        { [URL_VARIABLE]: "acme-url", [SHARED]: "acme-shared" },
+        true,
+      );
+      const run = stubSandbox({ exitCode: 1, stdout: "", stderr: "no key" });
+      const principal = (await UserModel.getById(userId))?.email;
+      const ask = () =>
+        openappaHelperBridge.consult({
+          installId: install.id,
+          externalName: "acme.own",
+          request: JSON.stringify({ ...envelope, annotator: "acme.own" }),
+          principal,
+        });
+      const connect = {
+        kind: "answered",
+        answer: {
+          version: 1,
+          refusal: { principal: { credential_missing: OWN } },
+        },
+        diagnostics: "no key",
+      };
+
+      // They have no connection to repair, so the helper's failure stands.
+      expect(await ask()).toMatchObject({
+        kind: "failed",
+        cause: "helper_exited",
+        diagnostics: "no key",
+      });
+      // Theirs no longer signs in.
+      const connection = await makeMcpServer({
+        catalogId,
+        ownerId: userId,
+        scope: "personal",
+      });
+      await McpServerModel.recordOAuthRefreshFailure(connection.id, {
+        oauthRefreshError: "refresh_failed",
+        oauthRefreshErrorMessage: "The provider refused the grant",
+        oauthRefreshErrorDescription: null,
+        oauthRefreshFailedAt: new Date(),
+      });
+      expect(await ask()).toMatchObject(connect);
+      expect(run).toHaveBeenCalledTimes(2);
+      // They have two, and connecting again would not help.
+      await makeMcpServer({ catalogId, ownerId: userId, scope: "personal" });
+      expect(await ask()).toMatchObject({
+        kind: "failed",
+        cause: "credential",
+        reason: "the person has more than one connection to this server",
+        diagnostics: "no key",
+      });
     });
 
     test("runs without the optional shared key once its value is gone", async ({

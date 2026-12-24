@@ -38,6 +38,7 @@
     "src/services/apps/app-runtime-native.ts",
     "src/services/apps/app-ui-policy.ts",
     "src/services/bedrock-aws-prices.json",
+    "src/services/bedrock-aws-regional-prices.json",
     "src/services/bedrock-aws-pricing.ts",
     "src/services/config-cache.ts",
     "src/services/connected-client-oauth.ts",

@@ -10,7 +10,8 @@ const removeKindnetLimits = entrypoint.match(/^remove_kindnet_limits\(\) \{\n[\s
 
 /**
  * Runs the entrypoint's remove_kindnet_limits against a stand-in cluster: a
- * `kubectl` that answers `get` with the limits and records what else is asked.
+ * `kubectl` that answers `get` with the limits and records what is asked, and
+ * whether `timeout` runs it. The real `timeout` is missing on macOS.
  */
 function run({ limits, failing = "none" }) {
   assert.ok(removeKindnetLimits, "docker-entrypoint.sh has no remove_kindnet_limits");
@@ -22,9 +23,18 @@ function run({ limits, failing = "none" }) {
 for argument in "$@"; do
     case "$argument" in get|patch|rollout) verb="$argument"; break ;; esac
 done
-echo "$verb" >> "$CALLS"
-[ "$verb" != "$FAILING" ] || exit 1
+echo "$verb$TIME_LIMIT" >> "$CALLS"
+case " $FAILING " in *" $verb "*) exit 1 ;; esac
 [ "$verb" != get ] || printf '%s' "$LIMITS"
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    path.join(directory, "timeout"),
+    `#!/bin/sh
+export TIME_LIMIT=" within $1s"
+shift
+exec "$@"
 `,
     { mode: 0o755 },
   );
@@ -47,34 +57,39 @@ echo "$verb" >> "$CALLS"
 }
 
 const LIMITS = '{"cpu":"100m","memory":"50Mi"}';
+const GET = "get within 15s";
+const PATCH = "patch within 15s";
+const ROLLOUT = "rollout within 65s";
 
 test("removes the network agent's limits and waits for its restart", () => {
   const { calls, output, status } = run({ limits: LIMITS });
-  assert.deepEqual(calls, ["get", "patch", "rollout"]);
+  assert.deepEqual(calls, [GET, PATCH, ROLLOUT]);
   assert.equal(output, "finished\n");
   assert.equal(status, 0);
 });
 
-test("leaves a network agent without limits alone, so it does not restart", () => {
+test("does not restart a network agent without limits, but waits for a restart an earlier start left behind", () => {
   const { calls, output, status } = run({ limits: "" });
-  assert.deepEqual(calls, ["get"]);
+  assert.deepEqual(calls, [GET, ROLLOUT]);
   assert.equal(output, "finished\n");
   assert.equal(status, 0);
 });
 
 test("still removes the limits when it cannot read them first", () => {
   const { calls, output, status } = run({ limits: LIMITS, failing: "get" });
-  assert.deepEqual(calls, ["get", "patch", "rollout"]);
+  assert.deepEqual(calls, [GET, PATCH, ROLLOUT]);
   assert.equal(output, "finished\n");
   assert.equal(status, 0);
 });
 
 for (const [failing, warning] of [
   ["patch", /^WARNING: Could not remove the resource limits/],
+  ["get patch", /^WARNING: Could not remove the resource limits/],
   ["rollout", /^WARNING: The KinD network agent is still restarting/],
 ]) {
   test(`goes on with the start when kubectl ${failing} fails`, () => {
-    const { output, status } = run({ limits: LIMITS, failing });
+    const { calls, output, status } = run({ limits: LIMITS, failing });
+    assert.deepEqual(calls, [GET, PATCH, ROLLOUT]);
     assert.match(output, warning);
     assert.match(output, /\nfinished\n$/);
     assert.equal(status, 0);

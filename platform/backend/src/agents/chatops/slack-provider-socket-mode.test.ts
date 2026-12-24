@@ -3,6 +3,7 @@ import { SocketModeClient } from "@slack/socket-mode";
 import Fastify from "fastify";
 import { describe, expect, test, vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
+import logger from "@/logging";
 import ChatOpsConfigModel from "@/models/chatops-config";
 import {
   beginLlmProxyDrain,
@@ -622,6 +623,27 @@ describe("Slack startup cancellation", () => {
       await fixture.close();
     }
   }, 15000);
+
+  test("logs that saved tokens of two different Slack apps will not answer", async () => {
+    const fixture = await createSlackSocketFixture({ botAppId: "A0FIRST" });
+    const logged = vi.spyOn(logger, "error");
+    const provider = new SlackProvider({
+      ...slackConfig,
+      appId: "",
+      appLevelToken: "xapp-1-A0SECOND-1234-abcdef",
+    });
+    try {
+      await provider.initialize();
+      await expect
+        .poll(() => logged.mock.calls.flat().join("\n"))
+        .toMatch(/A0FIRST.*A0SECOND/);
+      expect(provider.getBotUserId()).toBe("UBOT_TEST");
+    } finally {
+      logged.mockRestore();
+      await provider.cleanup();
+      await fixture.close();
+    }
+  });
 
   test("the SDK propagates a failed URL retry to its explicit start caller", async () => {
     const fixture = await createSlackSocketFixture();

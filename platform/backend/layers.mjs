@@ -94,12 +94,13 @@ const layerTable = [
       // models filter by.
       "src/services/environments/environment-isolation.ts",
       // Pricing and catalog data the model rows are enriched with, and the
-      // price table the Bedrock pricing reads.
+      // price tables the Bedrock pricing reads.
       "src/services/media-pricing.ts",
       "src/services/vendor-published-pricing.ts",
       "src/services/cross-provider-pricing.ts",
       "src/services/bedrock-aws-pricing.ts",
       "src/services/bedrock-aws-prices.json",
+      "src/services/bedrock-aws-regional-prices.json",
       "src/clients/models-dev-client.ts",
       // Contracts the agent run and app render diagnostics models store: the
       // runtime contract, and the app diagnostics with the native app runtime
@@ -515,6 +516,7 @@ const layerTable = [
       "src/knowledge-base/connectors/linear/linear-connector.ts",
       "src/knowledge-base/connectors/mfiles/mfiles-connector.ts",
       "src/knowledge-base/connectors/notion/notion-connector.ts",
+      "src/knowledge-base/connectors/notion/notion-content.ts",
       "src/knowledge-base/connectors/onedrive/onedrive-connector.ts",
       "src/knowledge-base/connectors/outline/outline-connector.ts",
       "src/knowledge-base/connectors/perforce/perforce-connector.ts",

@@ -9,6 +9,7 @@ import {
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ConnectionSetupModel from "@/models/connection-setup";
+import PluginModel from "@/models/plugin";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import SkillShareLinkModel from "@/models/skill-share-link";
 import {
@@ -331,6 +332,47 @@ describe("POST /api/client-connections/refresh", () => {
     }
   });
 
+  test("Antigravity gets the plugins there are now, unless the person chose them", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const gateway = await makeAgent({
+      organizationId,
+      agentType: "mcp_gateway",
+    });
+    const other = await makeUser();
+    await makeMember(other.id, organizationId);
+    const [kept, deleted] = [await plugin("Kept"), await plugin("Deleted")];
+    const connect = (pluginsDefault: boolean) =>
+      redeemed({
+        clientId: "antigravity",
+        mcpGatewayId: gateway.id,
+        pluginIds: [kept.id, deleted.id],
+        pluginsDefault,
+      });
+    const every = await connect(true);
+    const chosen = await connect(false);
+    await PluginModel.delete({ id: deleted.id, organizationId });
+    const added = await plugin("Added");
+    await plugin("Someone's draft", other.id);
+
+    const response = await refresh(every.token, { programVersion: "0.5.15" });
+    expect(response.statusCode, response.body).toBe(200);
+    const steps = response.json<{
+      plan: { steps: Array<{ type: string; whole?: boolean; name: string }> };
+    }>().plan.steps;
+    expect(
+      steps
+        .filter((step) => step.type === "antigravityPlugin" && step.whole)
+        .map((step) => step.name)
+        .sort(),
+    ).toEqual([added.pluginSlug, kept.pluginSlug].sort());
+    expect(
+      (await refresh(chosen.token, { programVersion: "0.5.15" })).statusCode,
+    ).toBe(410);
+  });
+
   test("leaves the person's gateway sign-in, virtual key and other setups as they are", async ({
     makeVirtualApiKey,
     makeOAuthClient,
@@ -427,6 +469,29 @@ describe("POST /api/client-connections/refresh", () => {
         ...more,
       },
     });
+  }
+  /** An approved Antigravity plugin of the person, or of `authorId`. */
+  async function plugin(displayName: string, authorId = user.id) {
+    const created = await PluginModel.create({
+      organizationId,
+      userId: authorId,
+      input: {
+        displayName,
+        description: "Connection test",
+        clientType: "antigravity",
+        supportedPlatforms: ["posix"],
+        files: [
+          {
+            path: "plugin.json",
+            content: "{}\n",
+            encoding: "utf8",
+            mode: "100644",
+          },
+        ],
+      },
+    });
+    if (!created) throw new Error("failed to seed plugin");
+    return created;
   }
   /** A setup as a connect left it: redeemed, with the token its plan carried. */
   async function redeemed(

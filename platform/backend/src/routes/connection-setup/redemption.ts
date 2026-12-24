@@ -55,6 +55,7 @@ import {
 } from "@/services/connection-setup";
 import {
   assertPluginDeliveryBudget,
+  defaultPluginIds,
   findAccessibleGateway,
   findAccessibleLlmProxy,
   pluginUseChecker,
@@ -555,12 +556,7 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     }
   }
 
-  const pluginIds =
-    setup.clientId === "grok-build"
-      ? []
-      : await ConnectionSetupModel.getPluginIds({
-          connectionSetupId: setup.id,
-        });
+  const pluginIds = await setupPluginIds({ setup, organization });
   let pluginNames: string[] = [];
   if (pluginIds.length > 0) {
     assertConnectPluginsEnabledOrGone(organization);
@@ -594,6 +590,17 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
       throw GONE();
     }
     pluginNames = plugins.map((plugin) => resolvePluginName(plugin.pluginSlug));
+  }
+
+  // Its plugins were all it had, and none is left to give.
+  if (
+    takesCurrentPlugins(setup) &&
+    !mcp &&
+    !proxy &&
+    skillIds.length === 0 &&
+    pluginIds.length === 0
+  ) {
+    throw GONE();
   }
 
   let marketplaceRender: MarketplaceRenderContext | null = null;
@@ -685,6 +692,35 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     },
     marketplaceRender,
   };
+}
+
+/**
+ * Antigravity has no command that installs one plugin, so connecting again is
+ * how a person gets a new one: a setup that took every plugin takes every
+ * plugin there is now, and one deleted since does not withdraw it. Any other
+ * setup keeps the plugins it was made with.
+ */
+function takesCurrentPlugins(setup: ConnectionSetup): boolean {
+  return setup.clientId === "antigravity" && setup.pluginsDefault;
+}
+
+/** The ids of the plugins a setup gives. */
+async function setupPluginIds(params: {
+  setup: ConnectionSetup;
+  organization: Organization;
+}): Promise<string[]> {
+  const { setup, organization } = params;
+  if (setup.clientId === "grok-build") return [];
+  if (takesCurrentPlugins(setup)) {
+    if (!organization.connectionPluginsEnabled) return [];
+    return defaultPluginIds({
+      userId: setup.userId,
+      organizationId: setup.organizationId,
+      clientType: "antigravity",
+      platform: connectPluginPlatform(setup.platform),
+    });
+  }
+  return ConnectionSetupModel.getPluginIds({ connectionSetupId: setup.id });
 }
 
 /** Proxy name → TOML-safe provider id, e.g. "Default Proxy" → "default_proxy". */

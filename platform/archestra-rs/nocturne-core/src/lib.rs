@@ -110,7 +110,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "327cb7f74587";
+pub const PIPELINE_VERSION: &str = "8062deeaa374";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.

@@ -244,26 +244,43 @@ pub struct InsightSummary {
     pub evidence_file: Option<String>,
 }
 
-/// The insights of the scope, and those an open proposal of an earlier run answers.
+/// The insights of the scope, and the open proposals of earlier runs that answer some of them.
 struct ScopeInsights {
     all: BTreeSet<InsightId>,
-    pending: BTreeSet<InsightId>,
+    pending: Vec<PendingProposal>,
 }
 
 impl ScopeInsights {
     /// A skip says what becomes of the open proposal, or it would stay in front of people with
-    /// nobody having decided so.
-    fn check(&self, skipped: &Skipped) -> Result<(), FinishRefusal> {
-        let id = &skipped.insight_id;
-        let of_pending = matches!(
-            skipped.category,
-            SkipReason::PendingStands | SkipReason::WithdrawPending
-        );
-        match (self.pending.contains(id), of_pending) {
-            (true, false) => Err(FinishRefusal::PendingLeftOpen(id.clone())),
-            (false, true) => Err(FinishRefusal::NothingPending(id.clone())),
-            (true, true) | (false, false) => Ok(()),
+    /// nobody having decided so. All that the batch leaves open are told of at once.
+    fn check(&self, batch: &BTreeMap<InsightId, Skipped>) -> Result<(), FinishRefusal> {
+        let mut left_open = BTreeSet::new();
+        for (id, skipped) in batch {
+            let of_pending = matches!(
+                skipped.category,
+                SkipReason::PendingStands | SkipReason::WithdrawPending
+            );
+            let has_pending = self.pending.iter().any(|p| p.insight_ids.contains(id));
+            match (has_pending, of_pending) {
+                (true, false) => {
+                    left_open.insert(id);
+                }
+                (false, true) => return Err(FinishRefusal::NothingPending(id.clone())),
+                (true, true) | (false, false) => {}
+            }
         }
+        if left_open.is_empty() {
+            return Ok(());
+        }
+        let told = self.pending.iter().filter_map(|p| {
+            let ids = p.insight_ids.iter().filter(|id| left_open.contains(id));
+            let insight_ids: Vec<InsightId> = ids.cloned().collect();
+            (!insight_ids.is_empty()).then(|| PendingProposal {
+                insight_ids,
+                ..p.clone()
+            })
+        });
+        Err(FinishRefusal::PendingLeftOpen(told.collect()))
     }
 }
 
@@ -319,10 +336,6 @@ impl CuratorLedger {
                 }
                 return Err(FinishRefusal::Covered(id.clone()));
             }
-            // With no turn left to correct it, the reason given is worth more than none.
-            if !drop_invalid {
-                known.check(&skipped)?;
-            }
             if let Some(prev) = staged.get(id) {
                 if prev == &skipped {
                     continue;
@@ -333,6 +346,10 @@ impl CuratorLedger {
                 return Err(FinishRefusal::Twice(id.clone()));
             }
             staged.insert(id.clone(), skipped);
+        }
+        // With no turn left to correct it, the reason given is worth more than none.
+        if !drop_invalid {
+            known.check(&staged)?;
         }
         let accepted = staged.len();
         let before = self.skipped.len();
@@ -353,10 +370,7 @@ pub fn build_tools(
 ) -> ToolMap {
     let known_insights = Arc::new(ScopeInsights {
         all: insights.iter().map(|i| i.insight_id.clone()).collect(),
-        pending: pending
-            .iter()
-            .flat_map(|p| p.insight_ids.iter().cloned())
-            .collect(),
+        pending: pending.to_vec(),
     });
     let insights = Arc::new(insights);
     let ledger = Arc::new(Mutex::new(CuratorLedger::default()));
@@ -1262,7 +1276,7 @@ fn skipped_items_schema() -> Value {
                 "category": {
                     "type": "string",
                     "enum": SkipReason::ALL,
-                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: you would propose the same as its entry of pending_proposals today; the detail names what. withdraw_pending: that proposal no longer helps; it is hidden from people."
+                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: only after a skip was refused for its open proposal: that proposal is worth acting on as it is. withdraw_pending: that proposal no longer helps; it is hidden from people."
                 },
                 "detail": {"type": "string"}
             },
@@ -1474,11 +1488,11 @@ enum FinishRefusal {
     #[error("insight id {:?} is listed twice with conflicting values", .0.0)]
     Twice(InsightId),
     #[error(
-        "insight {:?} has an open proposal in pending_proposals: skip it as pending_stands or withdraw_pending, or submit a better one",
-        .0.0
+        "nothing was recorded: people can still act on these open proposals of the insights you skip. Skip each such insight again as pending_stands or withdraw_pending, or submit a better proposal for it; send the other skips again as they were.\n```json\n{}\n```",
+        serde_json::to_string_pretty(.0).unwrap_or_default()
     )]
-    PendingLeftOpen(InsightId),
-    #[error("insight {:?} has no open proposal in pending_proposals: give another category", .0.0)]
+    PendingLeftOpen(Vec<PendingProposal>),
+    #[error("insight {:?} has no open proposal: give another category", .0.0)]
     NothingPending(InsightId),
     #[error("{0}")]
     Incomplete(String),
@@ -1860,7 +1874,7 @@ mod tests {
             max_turns: if last_turn { 0 } else { 10 },
             known_insights: Arc::new(ScopeInsights {
                 all: known.iter().map(|id| insight(id)).collect(),
-                pending: BTreeSet::new(),
+                pending: Vec::new(),
             }),
             ledger: Arc::new(Mutex::new(ledger)),
             has_evidence: true,
@@ -1943,6 +1957,17 @@ mod tests {
         );
     }
 
+    fn open(ids: &[&str]) -> PendingProposal {
+        PendingProposal {
+            proposal_id: "p1".into(),
+            insight_ids: ids.iter().map(|id| insight(id)).collect(),
+            change: crate::ipc::Change::Rule,
+            target: "AGENTS.md".into(),
+            rationale_excerpt: "why".into(),
+            text_excerpt: "- a rule".into(),
+        }
+    }
+
     #[test]
     fn a_skip_says_what_becomes_of_the_open_proposal() {
         let as_of = |id: &str, category| FinishArgs {
@@ -1954,13 +1979,14 @@ mod tests {
         let tool = |last_turn| FinishTool {
             known_insights: Arc::new(ScopeInsights {
                 all: [insight("I-1"), insight("I-2")].into(),
-                pending: [insight("I-1")].into(),
+                pending: vec![open(&["I-1", "I-3"])],
             }),
             ..finish(&[], &["I-2"], last_turn)
         };
         assert_eq!(
             tool(false).settle(as_of("I-1", SkipReason::AlreadyCovered)),
-            Err(FinishRefusal::PendingLeftOpen(insight("I-1")))
+            // The proposal is shown, by the insights skipped now.
+            Err(FinishRefusal::PendingLeftOpen(vec![open(&["I-1"])]))
         );
         for category in [SkipReason::PendingStands, SkipReason::WithdrawPending] {
             assert!(tool(false).settle(as_of("I-1", category)).is_ok());

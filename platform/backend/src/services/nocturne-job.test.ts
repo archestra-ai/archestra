@@ -277,7 +277,6 @@ type AgentBrief = {
   steering?: { organization?: string; personal?: string };
   rejected_feedback: Array<{ feedback: string | null }>;
   merged_proposals: Array<{ change: string; path: string | null }>;
-  pending_proposals?: Array<{ insight_ids: string[] }>;
   insights: Array<{
     insight_id: string;
     what: string;
@@ -300,6 +299,8 @@ type AgentTurn = {
   results: Array<Record<string, unknown> & { status: string }>;
   /** The insights of the agent's accepted submissions so far. */
   covered: string[];
+  /** The insights whose skip was refused for an open proposal so far. */
+  pending: string[];
 };
 
 type AgentCall = { name: string; args: Record<string, unknown> };
@@ -362,7 +363,18 @@ function agentTurn(body: ProviderRequest): AgentTurn {
       : null,
     results,
     covered,
+    pending: body.messages.flatMap(({ role, content }) =>
+      role === "tool" ? openProposalInsights(content) : [],
+    ),
   };
+}
+
+/** The insights of the open proposals a refused skip shows, as fenced JSON. */
+function openProposalInsights(content: string): string[] {
+  const shown = /```json\n([\s\S]*)\n```/.exec(content)?.[1];
+  if (!shown) return [];
+  const proposals = JSON.parse(shown) as Array<{ insight_ids: string[] }>;
+  return proposals.flatMap(({ insight_ids }) => insight_ids);
 }
 
 /** A tool's result: a JSON object, or a file tool's plain text (no status). */
@@ -436,11 +448,13 @@ const FINISH: AgentCall = { name: "finish_curation", args: { skipped: [] } };
  * Finishes with every insight the agent got no accepted proposal for; an open
  * proposal on one stands.
  */
-function finishFor({ brief, covered }: AgentTurn): AgentCall {
+function finishFor({
+  brief,
+  covered,
+  pending: open,
+}: AgentTurn): AgentCall {
   const done = new Set(covered);
-  const pending = new Set(
-    (brief.pending_proposals ?? []).flatMap(({ insight_ids }) => insight_ids),
-  );
+  const pending = new Set(open);
   return {
     name: "finish_curation",
     args: {

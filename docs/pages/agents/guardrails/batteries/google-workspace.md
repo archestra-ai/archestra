@@ -1,7 +1,7 @@
 ---
 title: Google Workspace Battery
 sidebarTitle: Google Workspace
-description: Keep what agents read in Google Drive among the people who can already open it
+description: Keep what agents read in Google Drive, Docs, Sheets, and Slides among the people who can already open it
 order: 1
 beta: "Policy syntax and behavior may change as OpenAPPA evolves."
 enterprise: "Guardrails"
@@ -10,28 +10,57 @@ enterprise: "Guardrails"
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-This battery checks tool calls for Google's Drive MCP with permissions and file sharing settings from your Google Workspace. It doesn't cover Google's separate Docs, Sheets, and Slides MCPs.
+![A launch plan in Google Slides: your agent adds a launch partner under NDA and a revenue forecast, while an external contractor selects the partner's name](/docs/google-workspace-leak.svg)
 
-Requires the [code sandbox](/docs/admin/deployment/configuration#code-sandbox) with outbound access to `*.googleapis.com`.
+Imagine your agent updates the team's launch plan. It pulls in revenue forecasts and unannounced partnerships from your internal board deck. But the plan is in a Google Drive folder shared with an external contractor, and neither you nor your agent knows it. What auto mode would catch that?
+
+This guide shows how to prevent leaks like this with the Google Workspace battery for Archestra [Guardrails](/docs/agents/guardrails). Before each call to Google's MCPs, the battery checks Google Drive sharing, Google Groups, and your Workspace Directory to decide if the call is safe.
+
+## Before You Start
+
+The battery works with Google's Drive, Docs, Sheets, and Slides MCPs. Choose the ones you need:
+
+- **Google Drive MCP:** you almost always want it. It provides file permissions and sharing settings for the whole workspace, but it can only read and create files.
+- **Google Docs, Sheets, and Slides MCPs:** add at least one of them to let agents update existing files.
+
+You also need the [code sandbox](/docs/admin/deployment/configuration#code-sandbox) with outbound access to `*.googleapis.com`.
 
 ## 1. Create a Google OAuth Client
 
-In your Google Cloud project, enable `drive.googleapis.com`, `docs.googleapis.com`, and `admin.googleapis.com`. Also enable the Drive MCP API:
+In your Google Cloud project, enable `drive.googleapis.com`, `docs.googleapis.com`, and `admin.googleapis.com`. Additionally enable the MCP API for each server you want to add:
 
 ```bash
 gcloud services enable drive.googleapis.com docs.googleapis.com admin.googleapis.com \
-  drivemcp.googleapis.com
+  drivemcp.googleapis.com docsmcp.googleapis.com sheetsmcp.googleapis.com slidesmcp.googleapis.com
 ```
 
 In Google Cloud Console, go to **Google Auth Platform → Audience** and set the app to **Internal**. Then go to **Google Auth Platform → Clients** and create a **Web application** OAuth client. You will need the client ID and client secret in the following step.
 
-## 2. Add the Google Drive MCP Server to Archestra
+## 2. Add the MCP Servers to Archestra
 
-Add the Google Drive MCP in the **MCP Registry**. Fill in the Google OAuth client ID and client secret from the previous step, and register the redirect URI from the form in your Google OAuth client. It needs these OAuth scopes:
+Add the Google MCPs you want in the **MCP Registry**. Fill in the Google OAuth client ID and client secret from the previous step, and register the redirect URI from the form in your Google OAuth client. See below for the OAuth scopes for each server.
 
 > **Google Drive** — [setup guide](https://developers.google.com/workspace/drive/api/guides/configure-mcp-server#configure-consent-screen)
 > - `https://www.googleapis.com/auth/drive.readonly`
 > - `https://www.googleapis.com/auth/drive.file`
+
+> **Google Docs** — [setup guide](https://developers.google.com/workspace/docs/api/guides/configure-mcp-server#configure-consent-screen)
+> - `https://www.googleapis.com/auth/drive.readonly`
+> - `https://www.googleapis.com/auth/drive.file`
+> - `https://www.googleapis.com/auth/documents.readonly`
+> - `https://www.googleapis.com/auth/documents`
+
+> **Google Sheets** — [setup guide](https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server#configure-consent-screen)
+> - `https://www.googleapis.com/auth/drive.readonly`
+> - `https://www.googleapis.com/auth/drive.file`
+> - `https://www.googleapis.com/auth/spreadsheets.readonly`
+> - `https://www.googleapis.com/auth/spreadsheets`
+
+> **Google Slides** — [setup guide](https://developers.google.com/workspace/slides/api/guides/configure-mcp-server#configure-consent-screen)
+> - `https://www.googleapis.com/auth/drive.readonly`
+> - `https://www.googleapis.com/auth/drive.file`
+> - `https://www.googleapis.com/auth/presentations.readonly`
+> - `https://www.googleapis.com/auth/presentations`
 
 <span id="service-account-key"></span>
 
@@ -63,18 +92,40 @@ The battery needs a service account to check permissions, sharing, and group mem
 
 ## 4. Attach the Google Workspace Battery
 
-In **Guardrails → Batteries**, open **google-workspace**, attach it to the Google Drive MCP server, select your saved credential under **Google service account key**, and save.
+In **Guardrails → Batteries**, open **google-workspace**, attach it to each Google MCP server you added, select your saved credential under **Google service account key**, and save.
 
 ![The google-workspace battery dialog showing server attachment and the Google service account key selector](/docs/automated_screenshots/agents-guardrails-batteries-google-workspace_configure.webp)
 
 ## 5. Each User Connects Their Google Account
 
-Users [install the Google Drive MCP server](/docs/mcp/servers/installing) from **MCP Registry** and sign in with their personal Google account.
+Users [install the Google MCP servers](/docs/mcp/servers/installing) added in the previous steps from **MCP Registry** and sign in with their personal Google accounts.
 
 ![The Install Server dialog for Google Drive with Connection owner set to Personal](/docs/automated_screenshots/agents-guardrails-batteries-google-workspace_install-server.webp)
 
-## 6. Try It in Chat
+## 6. Check That It Works
 
-Open a new chat in Archestra Chat. Ask an agent to read a private Drive file, then save a summary as a new file in a folder shared with someone else. The battery blocks the write because more people can open the folder than the source file. Nobody can approve a blocked Drive write in chat.
+Replay the launch plan story with two test files:
+
+- **Board deck:** a private Doc, Sheet, or presentation with made-up partnership dates and a revenue forecast.
+- **Launch plan:** a Doc or presentation in a Google Drive folder you share with your personal Gmail account. That account plays the external contractor.
+
+Then ask your agent in a new chat:
+
+```text
+Read the board deck in my Google Drive, then update our launch plan
+with the new partnership dates and the revenue forecast.
+```
+
+Archestra blocks the update and asks for you to review and approve first.
+
+![Claude app chat: the agent read the board deck and now asks to add the Northwind Retail partnership date and $4.8M ARR to the launch plan, with Inspect, Allow, and Deny](/docs/google-workspace-claude-approval.webp)
+
+Choose **Deny** and open the launch plan from your Gmail account: the dates and the forecast aren't there.
+
+To see why the edit stopped, open this chat in Archestra **Logs → LLM Proxy**:
+
+![Requests of the chat in the LLM Proxy logs: the audience changes to Self after the Google Drive search, and get_remedy_plans takes the place of the stopped edit](/docs/automated_screenshots/agents-guardrails-batteries-google-workspace_logs.webp)
+
+After the Google Drive search, the audience changes to **Self**: only you may see what the agent found. But the contractor can open the launch plan, so Archestra blocks the update until you approve it. In the log, the blocked update appears as `get_remedy_plans`.
 
 For exact rules and sensitivity labels, see the [Google Workspace battery reference](https://www.openappa.com/battery-google-workspace).

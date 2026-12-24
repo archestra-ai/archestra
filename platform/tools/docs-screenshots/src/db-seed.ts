@@ -12,6 +12,7 @@ import {
   KNOWLEDGE_CONNECTORS,
   KNOWLEDGE_DIRECTORIES,
   KNOWLEDGE_FILES,
+  LAUNCH_PLAN_SESSION,
   LOG_SESSION,
   USAGE,
   YELLS,
@@ -61,6 +62,7 @@ ON CONFLICT DO NOTHING;`);
   seedKnowledge(state);
   seedYells(state);
   seedLogSession(state);
+  seedLaunchPlanSession(state);
   seedDesktopDevice(state);
   seedConnections(state);
   seedAutoRoutingHistory(state);
@@ -89,27 +91,105 @@ WHERE name = 'Google Drive'
 /** Rebuild only reserved fixture records so session-head triggers and ownership stay current. */
 export function seedLogSession(state: SeedState): void {
   const agent = sql(state.agents[LOG_SESSION.agent]);
-  const user = sql(state.users.persona);
-  const session = sql(LOG_SESSION.id);
-  const at = (start: number, duration: number) =>
-    `${FIXTURE_TIME_SQL} - interval '10 minutes' + interval '${start + duration} milliseconds'`;
-  const json = (value: unknown) => `${sql(JSON.stringify(value))}::jsonb`;
-  const history: unknown[] = [{ role: "user", content: LOG_SESSION.prompt }];
-  const id = (kind: "20" | "21", index: number) =>
-    `6f1c2a${kind}-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+  const statements = logSessionStatements(state, LOG_SESSION, {
+    turnIds: "20",
+    toolIds: "21",
+    callIds: "toolu_docs_",
+    requestAgent: agent,
+    toolAgent: agent,
+    client: "NULL",
+    sessionSource: "header",
+    source: "chat",
+    authMethod: "internal",
+    toolSource: "chat",
+  });
+  runSql(`BEGIN;\n${statements.join("\n")}\nCOMMIT;`);
+}
+
+/**
+ * The launch plan session, with the checks Guardrails made and the one change
+ * of its label. Coding clients reach the model through the LLM Proxy and the
+ * tools through an MCP gateway, so the rows carry those.
+ */
+function seedLaunchPlanSession(state: SeedState): void {
+  const organizationId = sql(state.organization.id);
+  const { id, root, tools, checks, narrowedBy } = LAUNCH_PLAN_SESSION;
+  const caller = `user:${state.users.persona}`;
+  const session = sql(`${caller}|${id}`);
+  const agentOf = (type: string) =>
+    `(SELECT id FROM agents WHERE agent_type = ${sql(type)} AND organization_id = ${organizationId} ORDER BY created_at, id LIMIT 1)`;
+  const scope = `${organizationId}, ${sql(root)}, ${session}, ${sql(caller)}`;
+  const callId = (index: number) => sql(`call:toolu_launch_${index}`);
+  const narrowing = tools[narrowedBy];
   const statements = [
-    `DELETE FROM mcp_tool_calls WHERE session_id = ${session} AND id IN (${LOG_SESSION.tools.map((_, i) => sql(id("21", i))).join(", ")});`,
-    `DELETE FROM interactions WHERE session_id = ${session} AND id IN (${LOG_SESSION.turns.map((_, i) => sql(id("20", i))).join(", ")});`,
+    ...logSessionStatements(state, LAUNCH_PLAN_SESSION, {
+      turnIds: "22",
+      toolIds: "23",
+      callIds: "toolu_launch_",
+      requestAgent: agentOf("llm_proxy"),
+      toolAgent: agentOf("mcp_gateway"),
+      client: sql("anthropic_claude_desktop"),
+      sessionSource: "claude_metadata",
+      source: "api",
+      authMethod: "virtual_key",
+      toolSource: "api",
+    }),
+    `DELETE FROM openappa_external_consults WHERE root = ${sql(root)};`,
+    `DELETE FROM openappa_label_changes WHERE root = ${sql(root)};`,
+    `DELETE FROM openappa_sessions WHERE root = ${sql(root)};`,
+    `INSERT INTO openappa_sessions (organization_id, root, session_id, caller_id, actor, start_decision)
+      VALUES (${scope}, ${session}, '{}'::jsonb);`,
+    ...checks.map(
+      (
+        check,
+        index,
+      ) => `INSERT INTO openappa_external_consults (organization_id, root, session_id, caller_id, id, trajectory, started_at, created_at, duration_ms, role, external_name, backend, request, outcome, answer, call_id)
+      VALUES (${scope}, ${sql(fixtureRowId("24", index))}, ${sql(root)}, ${logTime(check.startMs, 0)}, ${logTime(check.startMs, check.durationMs)}, ${check.durationMs}, ${sql(check.role)}, ${sql(check.name)}, 'command',
+       ${jsonb({ kind: check.role, name: check.name })}, 'answered', ${jsonb(check.answer)}, ${callId(check.tool)});`,
+    ),
+    `INSERT INTO openappa_label_changes (organization_id, root, session_id, caller_id, created_at, event, call_id, tool, trust_before, audience_before, trust_after, audience_after)
+      VALUES (${scope}, ${logTime(0, 0)}, 'session_start', NULL, NULL, 'trusted', 'public', 'trusted', 'public'),
+             (${scope}, ${logTime(narrowing.startMs, narrowing.durationMs)}, 'tool_result', ${callId(narrowedBy)}, NULL, 'trusted', 'public', 'trusted', 'self');`,
   ];
-  for (const [index, turn] of LOG_SESSION.turns.entries()) {
+  runSql(`BEGIN;\n${statements.join("\n")}\nCOMMIT;`);
+}
+
+/** A session's requests and tool calls, replacing the ones seeded before. */
+function logSessionStatements(
+  state: SeedState,
+  data: LogSession,
+  as: {
+    turnIds: string;
+    toolIds: string;
+    callIds: string;
+    /** SQL for the ids of the agents the requests and the tool calls came through. */
+    requestAgent: string;
+    toolAgent: string;
+    client: string;
+    sessionSource: string;
+    source: string;
+    authMethod: string;
+    toolSource: string;
+  },
+): string[] {
+  const user = sql(state.users.persona);
+  const session = sql(data.id);
+  const fullName = (tool: LogSession["tools"][number]) =>
+    `${tool.prefix ?? tool.server}__${tool.name}`;
+  const history: unknown[] = [{ role: "user", content: data.prompt }];
+  const statements = [
+    `DELETE FROM mcp_tool_calls WHERE session_id = ${session} AND id IN (${data.tools.map((_, i) => sql(fixtureRowId(as.toolIds, i))).join(", ")});`,
+    `DELETE FROM interactions WHERE session_id = ${session} AND id IN (${data.turns.map((_, i) => sql(fixtureRowId(as.turnIds, i))).join(", ")});`,
+  ];
+  for (const [index, turn] of data.turns.entries()) {
     const content = [
       { type: "text", text: turn.text },
       ...turn.tools.map((toolIndex) => {
-        const tool = LOG_SESSION.tools[toolIndex];
+        const tool = data.tools[toolIndex];
         return {
           type: "tool_use",
-          id: `toolu_docs_${toolIndex}`,
-          name: `${tool.server}__${tool.name}`,
+          id: `${as.callIds}${toolIndex}`,
+          name: fullName(tool),
           input: tool.args,
         };
       }),
@@ -125,42 +205,81 @@ export function seedLogSession(state: SeedState): void {
       isPromptSuggestion: false,
       isOpenCodeSideTurn: false,
       contentNotStored: false,
-      lastUserMessagePreview: LOG_SESSION.prompt,
+      lastUserMessagePreview: data.prompt,
       claudeCodeTitle: null,
-      responseToolNames: turn.tools.map(
-        (i) =>
-          `mcp__${LOG_SESSION.tools[i].server}__${LOG_SESSION.tools[i].name}`,
-      ),
+      responseToolNames: turn.tools
+        .map((i) => `mcp__${fullName(data.tools[i])}`)
+        .concat(turn.clientTool ?? []),
       responseTextPreview: turn.text,
     };
     statements.push(`INSERT INTO interactions
-      (id, profile_id, user_id, session_id, session_source, source, auth_method, type, model,
+      (id, profile_id, user_id, external_agent_id, session_id, session_source, source, auth_method, type, model,
        request, response, session_preview, duration_ms, input_tokens, output_tokens, cache_read_tokens, cost, baseline_cost, created_at)
-      VALUES (${sql(id("20", index))}, ${agent}, ${user}, ${session}, 'header', 'chat', 'internal', 'anthropic:messages', ${sql(LOG_SESSION.model)},
-       ${json({ model: LOG_SESSION.model, max_tokens: 2048, messages: history })},
-       ${json({ id: `msg_docs_${index}`, type: "message", role: "assistant", model: LOG_SESSION.model, content, stop_reason: turn.tools.length ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: turn.inputTokens, output_tokens: turn.outputTokens, cache_read_input_tokens: turn.cacheReadTokens } })},
-       ${json(preview)}, ${turn.durationMs}, ${turn.inputTokens}, ${turn.outputTokens}, ${turn.cacheReadTokens}, ${cost}, ${cost}, ${at(turn.startMs, turn.durationMs)});`);
+      VALUES (${sql(fixtureRowId(as.turnIds, index))}, ${as.requestAgent}, ${user}, ${as.client}, ${session}, ${sql(as.sessionSource)}, ${sql(as.source)}, ${sql(as.authMethod)}, 'anthropic:messages', ${sql(data.model)},
+       ${jsonb({ model: data.model, max_tokens: 2048, messages: history })},
+       ${jsonb({ id: `msg_docs_${index}`, type: "message", role: "assistant", model: data.model, content, stop_reason: turn.tools.length ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: turn.inputTokens, output_tokens: turn.outputTokens, cache_read_input_tokens: turn.cacheReadTokens } })},
+       ${jsonb(preview)}, ${turn.durationMs}, ${turn.inputTokens}, ${turn.outputTokens}, ${turn.cacheReadTokens}, ${cost}, ${cost}, ${logTime(turn.startMs, turn.durationMs)});`);
     history.push({ role: "assistant", content });
     if (turn.tools.length)
       history.push({
         role: "user",
         content: turn.tools.map((i) => ({
           type: "tool_result",
-          tool_use_id: `toolu_docs_${i}`,
-          content: LOG_SESSION.tools[i].result,
+          tool_use_id: `${as.callIds}${i}`,
+          content: data.tools[i].result,
         })),
       });
   }
-  for (const [index, tool] of LOG_SESSION.tools.entries()) {
+  for (const [index, tool] of data.tools.entries()) {
     statements.push(`INSERT INTO mcp_tool_calls
       (id, agent_id, user_id, session_id, llm_tool_call_id, mcp_server_name, method,
        tool_name, is_error, tool_call, tool_result, auth_method, source, duration_ms, created_at)
-      VALUES (${sql(id("21", index))}, ${agent}, ${user}, ${session}, ${sql(`toolu_docs_${index}`)}, ${sql(tool.server)}, 'tools/call',
-       ${sql(tool.name)}, false, ${json({ id: `toolu_docs_${index}`, name: `${tool.server}__${tool.name}`, arguments: tool.args })},
-       ${json({ content: [{ type: "text", text: tool.result }], isError: false, _meta: { archestraExecutedAs: { kind: "personal", ownerUserId: state.users.persona, ownerName: "Jordan Ellis" } } })},
-       'session', 'chat', ${tool.durationMs}, ${at(tool.startMs, tool.durationMs)});`);
+      VALUES (${sql(fixtureRowId(as.toolIds, index))}, ${as.toolAgent}, ${user}, ${session}, ${sql(`${as.callIds}${index}`)}, ${sql(tool.server)}, 'tools/call',
+       ${sql(tool.name)}, false, ${jsonb({ id: `${as.callIds}${index}`, name: fullName(tool), arguments: tool.args })},
+       ${jsonb({ content: [{ type: "text", text: tool.result }], isError: false, _meta: { archestraExecutedAs: { kind: "personal", ownerUserId: state.users.persona, ownerName: "Jordan Ellis" } } })},
+       'session', ${sql(as.toolSource)}, ${tool.durationMs}, ${logTime(tool.startMs, tool.durationMs)});`);
   }
-  runSql(`BEGIN;\n${statements.join("\n")}\nCOMMIT;`);
+  return statements;
+}
+
+type LogSession = {
+  id: string;
+  prompt: string;
+  model: string;
+  turns: readonly {
+    startMs: number;
+    durationMs: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    text: string;
+    tools: readonly number[];
+    /** A tool the client runs itself, so no tool call is logged for it. */
+    clientTool?: string;
+  }[];
+  tools: readonly {
+    server: string;
+    /** The server's name inside tool names, when it differs. */
+    prefix?: string;
+    name: string;
+    startMs: number;
+    durationMs: number;
+    args: unknown;
+    result: string;
+  }[];
+};
+
+/** When something that began `start` ms into a logged session ended. */
+function logTime(start: number, duration: number): string {
+  return `${FIXTURE_TIME_SQL} - interval '10 minutes' + interval '${start + duration} milliseconds'`;
+}
+
+function fixtureRowId(kind: string, index: number): string {
+  return `6f1c2a${kind}-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+}
+
+function jsonb(value: unknown): string {
+  return `${sql(JSON.stringify(value))}::jsonb`;
 }
 
 /**

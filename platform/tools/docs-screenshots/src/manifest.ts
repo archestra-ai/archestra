@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { LOG_SESSION } from "./dataset";
+import { LAUNCH_PLAN_SESSION, LOG_SESSION } from "./dataset";
 import { USAGE_TIMEFRAME } from "./determinism";
 import type { Shot } from "./shot";
 
@@ -768,6 +768,32 @@ export const SHOTS: Shot[] = [
     target: (page) => page.getByRole("dialog"),
   },
   {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_logs",
+    route: () => `/llm/logs/${LAUNCH_PLAN_SESSION.id}`,
+    fixedTime: true,
+    // Below the wide layout the list is not cut to a fixed height.
+    viewport: { width: 860, height: 1500 },
+    prepare: async (page) => {
+      const { turns, tools, checks } = LAUNCH_PLAN_SESSION;
+      await expect(
+        page
+          .getByRole("list", { name: "Requests", exact: true })
+          .getByRole("listitem"),
+      ).toHaveCount(turns.length + tools.length + checks.length);
+      // The list alone: the details of the selected request fill a second page.
+      await requestsCard(page)
+        .locator("> div")
+        .first()
+        .evaluate((list) => {
+          for (const other of list.parentElement?.children ?? []) {
+            if (other !== list) (other as HTMLElement).style.display = "none";
+          }
+        });
+    },
+    target: requestsCard,
+  },
+  {
     asset: "automated_screenshots/platform-openappa_policy",
     // The file workspace, which the Policy tab does not open yet.
     route: () => "/openappa/policy/workspace",
@@ -1205,3 +1231,8 @@ const INCIDENT_COMMAND_CENTER_HTML = `<!DOCTYPE html>
   </div>
 </body>
 </html>`;
+
+/** The card of a logged session with its requests and the selected one's details. */
+function requestsCard(page: Page) {
+  return page.getByRole("region", { name: "Requests and request details" });
+}

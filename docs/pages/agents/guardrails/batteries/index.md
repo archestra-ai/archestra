@@ -23,7 +23,7 @@ Archestra ships with batteries included.
 
 ![The Batteries tab listing the batteries that ship with Archestra, with their status and servers](/docs/automated_screenshots/platform-openappa_batteries.webp)
 
-- **[Google Workspace](/docs/agents/guardrails/batteries/google-workspace):** Google Drive
+- **[Google Workspace](/docs/agents/guardrails/batteries/google-workspace):** Drive, Docs, Sheets, and Slides
 - **GitHub**
 - **Linear**
 - **Databricks**

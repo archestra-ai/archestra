@@ -20,6 +20,7 @@ vi.mock("@sentry/node", () => ({
 
 import {
   APICallError,
+  DownloadError,
   NoSuchToolError,
   UnsupportedFunctionalityError,
 } from "ai";
@@ -240,6 +241,42 @@ describe("mapProviderError - context window exceeded", () => {
 
     expect(result.code).toBe(ChatErrorCode.ContextTooLong);
     expect(result.isRetryable).toBe(false);
+  });
+});
+
+describe("mapProviderError - attached file that could not be downloaded", () => {
+  it("tells the user why a URL on a loopback address was refused, without reporting it", () => {
+    const result = mapProviderError(
+      new DownloadError({
+        url: "http://127.0.0.1:9000/health",
+        message: "URL with IP address 127.0.0.1 is not allowed",
+      }),
+      "deepseek",
+    );
+
+    expect(result).toEqual({
+      code: ChatErrorCode.InvalidRequest,
+      message:
+        "A file attached to the message could not be downloaded: URL with IP address 127.0.0.1 is not allowed",
+      isRetryable: false,
+    });
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("names the failing response of a URL that answered an error", () => {
+    const result = mapProviderError(
+      new DownloadError({
+        url: "https://files.example.com/report.pdf",
+        statusCode: 404,
+        statusText: "Not Found",
+      }),
+      "openai",
+    );
+
+    expect(result.code).toBe(ChatErrorCode.InvalidRequest);
+    expect(result.message).toContain("https://files.example.com/report.pdf");
+    expect(result.message).toContain("404");
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
   });
 });
 

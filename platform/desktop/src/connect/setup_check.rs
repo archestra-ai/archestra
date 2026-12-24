@@ -183,58 +183,60 @@ pub fn run(base_url: &str) -> Result<bool, String> {
 }
 
 /// The last answer of a process that looks about once a minute, so that it
-/// asks only when the answer is old ([`ASK_EVERY`]) or is about other
-/// setups. An ask with no answer keeps the last one: it says nothing of the
-/// setups.
+/// asks only when the last ask is old ([`ASK_EVERY`]) or was about other
+/// setups. An ask with no answer keeps the last answer, as it says nothing
+/// of the setups, and waits as long for the next one: it can have opened the
+/// prompt of a locked credential store, which must not come back each minute.
 #[derive(Debug, Default)]
-pub struct LastAnswer(Option<Answered>);
+pub struct LastAnswer {
+    asked: Option<Asked>,
+    /// The origin that answered, and what it said.
+    answer: Option<(String, Vec<EndedSetup>)>,
+}
 
 #[derive(Debug)]
-struct Answered {
+struct Asked {
     origin: String,
     setups: Vec<String>,
-    ended: Vec<EndedSetup>,
-    /// `None`: ask again at the next look.
-    at: Option<Instant>,
+    at: Instant,
 }
 
 impl LastAnswer {
-    /// The answer has to be asked for: there is none about these setups, or
-    /// it is old.
+    /// The answer has to be asked for: nothing asked about these setups, or
+    /// not for a while.
     pub fn is_due(&self, base_url: &str, setups: &[String]) -> bool {
         !setups.is_empty()
-            && !self.0.as_ref().is_some_and(|last| {
+            && !self.asked.as_ref().is_some_and(|last| {
                 last.origin == origin_of(base_url)
                     && last.setups == setups
-                    && last.at.is_some_and(|at| at.elapsed() < ASK_EVERY)
+                    && last.at.elapsed() < ASK_EVERY
             })
     }
 
-    /// The next look asks, however new the answer is.
+    /// The next look asks, however new the last ask is.
     pub fn ask_again(&mut self) {
-        if let Some(last) = &mut self.0 {
-            last.at = None;
-        }
+        self.asked = None;
     }
 
     /// Keeps the answer of [`ask`] about `setups`.
     pub fn keep(&mut self, base_url: &str, setups: Vec<String>, answer: Option<Vec<EndedSetup>>) {
+        let origin = origin_of(base_url);
         if let Some(ended) = answer {
-            self.0 = Some(Answered {
-                origin: origin_of(base_url),
-                setups,
-                ended,
-                at: Some(Instant::now()),
-            });
+            self.answer = Some((origin.clone(), ended));
         }
+        self.asked = Some(Asked {
+            origin,
+            setups,
+            at: Instant::now(),
+        });
     }
 
     /// The ended ones of `setups`, as the last answer has them.
     pub fn ended(&self, base_url: &str, setups: &[String]) -> Vec<EndedSetup> {
-        self.0
+        self.answer
             .iter()
-            .filter(|last| last.origin == origin_of(base_url))
-            .flat_map(|last| &last.ended)
+            .filter(|(origin, _)| *origin == origin_of(base_url))
+            .flat_map(|(_, ended)| ended)
             .filter(|ended| setups.contains(&ended.setup_id))
             .cloned()
             .collect()
@@ -308,12 +310,15 @@ mod tests {
         assert!(!last.is_due(&format!("{URL}/"), &one), "the same address");
         assert_eq!(last.ended(URL, &one), [ended("s1")]);
 
-        // No answer keeps what the last one said, and is tried again.
+        // No answer keeps what the last one said, and waits as long: the ask
+        // can have opened a prompt.
         last.ask_again();
         assert!(last.is_due(URL, &one));
         last.keep(URL, one.clone(), None);
         assert_eq!(last.ended(URL, &one), [ended("s1")]);
-        assert!(last.is_due(URL, &one));
+        assert!(!last.is_due(URL, &one));
+        last.ask_again();
+        assert!(last.is_due(URL, &one), "after a run of the program");
 
         // A new setup of the app, and another Archestra.
         assert!(last.is_due(URL, &ids(&["s2"])));

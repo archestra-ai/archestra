@@ -1123,7 +1123,8 @@ fn a_list_says_connected_unless_archestra_says_that_the_setup_ended() {
 }
 
 /// What the agent finds: it asks about the setups once, not at each look,
-/// and keeps the last answer when the next one does not come.
+/// also when no answer came, and keeps the last answer when the next one
+/// does not come.
 #[test]
 fn the_agent_finds_the_setups_that_no_longer_work() {
     use archestra_desktop::agent::watch::observe;
@@ -1153,7 +1154,10 @@ fn the_agent_finds_the_setups_that_no_longer_work() {
         .refuse_setup_checks(Some(StatusCode::BAD_GATEWAY));
     world.mock.check_says(&setup, key_deleted());
     assert!(look(&mut last).is_empty(), "no answer: not known");
+    assert!(look(&mut last).is_empty());
+    assert_eq!(world.mock.checked_setups().len(), 1, "it waits as long");
     world.mock.refuse_setup_checks(None);
+    last.ask_again();
     assert_eq!(look(&mut last), std::slice::from_ref(&setup));
     assert_eq!(look(&mut last), std::slice::from_ref(&setup));
     assert_eq!(
@@ -1172,6 +1176,7 @@ fn the_agent_finds_the_setups_that_no_longer_work() {
     // It works again.
     world.mock.refuse_setup_checks(None);
     world.mock.check_says(&setup, Value::Null);
+    last.ask_again();
     assert!(look(&mut last).is_empty());
 
     // An Archestra that does not answer: nothing is said of the setups.

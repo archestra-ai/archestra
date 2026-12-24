@@ -185,11 +185,12 @@ second body shape, and redeems a plan instead of a script.
    working too.
    The manifest says `setupRefresh: true` where this route exists.
    `POST /api/client-connections/setups/check` `{ token, setupIds }` answers
-   `{ setups: [{ setupId, ended }] }`: whether a refresh of each setup would be
-   refused because it ended, with a `reason` for the person and the `remedy`
-   (`connect` the app again, or ask an `admin`). It runs the refresh's
-   re-validation and changes nothing, so the program asks it for the status it
-   shows of each app. A setup that is not the grant's, or that could not be
+   `{ setups: [{ setupId, ended }] }`: whether the app of each setup gets
+   refused now, with a `reason` for the person and the `remedy` (`connect` the
+   app again, or ask an `admin`). It changes nothing, so the program asks it
+   for the status it shows of each app. What only a new plan needs (a skill, a
+   plugin, a switch of the Connect page) never ends a connected app, although
+   the refresh refuses for it. A setup that is not the grant's, or that could not be
    checked, is missing from the answer: not known, never ended. The manifest
    says `setupCheck: true` where this route exists.
 11. `POST /api/client-connections/result` with `outcome: "disconnected"` says

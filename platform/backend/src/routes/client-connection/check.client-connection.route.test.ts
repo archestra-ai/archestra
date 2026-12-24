@@ -10,6 +10,7 @@ import AgentModel from "@/models/agent";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OrganizationModel from "@/models/organization";
 import PluginModel from "@/models/plugin";
+import SkillModel from "@/models/skill";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import SkillShareLinkModel from "@/models/skill-share-link";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
@@ -24,6 +25,9 @@ import routes from "./client-connection.routes";
 vi.mock("@/auth");
 // The real cache: the rate limit lives in it.
 setupTestCacheManager();
+
+/** What a change in Archestra takes away from a setup. */
+type Seeded = { skillId: string; pluginId: string };
 
 /** The program's side, mocked: it holds the grant's token and its receipts. */
 describe("POST /api/client-connections/setups/check", () => {
@@ -125,43 +129,136 @@ describe("POST /api/client-connections/setups/check", () => {
     });
   });
 
-  test("Antigravity set up with every plugin ends when none is left", async () => {
-    const plugin = await PluginModel.create({
+  test("a person who lost the MCP gateway is refused there", async ({
+    makeAgent,
+  }) => {
+    const gateway = await makeAgent({
       organizationId,
-      userId: user.id,
-      input: {
-        displayName: "Only plugin",
-        description: "Connection test",
-        clientType: "antigravity",
-        supportedPlatforms: ["posix"],
-        files: [
-          {
-            path: "plugin.json",
-            content: "{}\n",
-            encoding: "utf8",
-            mode: "100644",
-          },
-        ],
-      },
+      agentType: "mcp_gateway",
     });
-    if (!plugin) throw new Error("failed to seed plugin");
-    const setup = await redeemed({
-      clientId: "antigravity",
-      pluginIds: [plugin.id],
-      pluginsDefault: true,
-    });
+    const setup = await redeemed({ mcpGatewayId: gateway.id });
     expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
       [setup.id]: null,
     });
-
-    await PluginModel.delete({ id: plugin.id, organizationId });
+    await AgentModel.delete(gateway.id);
     expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
       [setup.id]: {
-        reason: "The plugins it installs are no longer available to you.",
+        reason: "You no longer have access to its MCP gateway.",
         remedy: "connect",
       },
     });
   });
+
+  // The app goes on with its gateway, its key and what it installed. Only a
+  // new plan is refused.
+  test.for<{ change: string; make: (ids: Seeded) => Promise<unknown> }>([
+    {
+      change: "one of its skills is deleted",
+      make: ({ skillId }) => SkillModel.delete(skillId),
+    },
+    {
+      change: "one of its plugins is deleted",
+      make: ({ pluginId }) =>
+        PluginModel.delete({ id: pluginId, organizationId }),
+    },
+    {
+      change: "the Connect page offers no skills",
+      make: () =>
+        OrganizationModel.patch(organizationId, {
+          connectionSkillsEnabled: false,
+        }),
+    },
+    {
+      change: "the Connect page offers no plugins",
+      make: () =>
+        OrganizationModel.patch(organizationId, {
+          connectionPluginsEnabled: false,
+        }),
+    },
+    {
+      change: "the Connect page offers no LLM proxy",
+      make: () =>
+        OrganizationModel.patch(organizationId, {
+          connectionLlmProxyEnabled: false,
+        }),
+    },
+    {
+      change: "the person may not read the LLM proxy",
+      make: async () =>
+        vi
+          .mocked(userHasPermission)
+          .mockImplementation(
+            async (_user, _org, resource) => resource !== "llmProxy",
+          ),
+    },
+  ])(
+    "a connected app still works when $change",
+    async (
+      { make },
+      { makeAgent, makeSkill, makeSecret, makeLlmProviderApiKey },
+    ) => {
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+      });
+      const skills = [
+        await makeSkill(organizationId, { authorId: user.id }),
+        await makeSkill(organizationId, { authorId: user.id }),
+      ];
+      const plugin = await PluginModel.create({
+        organizationId,
+        userId: user.id,
+        input: {
+          displayName: "Connect test",
+          description: "Connection test",
+          clientType: "claude-code",
+          supportedPlatforms: ["posix"],
+          files: [
+            {
+              path: ".claude-plugin/plugin.json",
+              content: "{}\n",
+              encoding: "utf8",
+              mode: "100644",
+            },
+          ],
+        },
+      });
+      if (!plugin) throw new Error("failed to seed plugin");
+      const providerKey = await makeLlmProviderApiKey(
+        organizationId,
+        (await makeSecret({ secret: { apiKey: "test-key" } })).id,
+        { name: "Shared", provider: "anthropic" },
+      );
+      const { virtualKey } = await VirtualApiKeyModel.create({
+        organizationId,
+        name: "Claude Code",
+        scope: "personal",
+        authorId: user.id,
+        providerApiKeys: [
+          { provider: "anthropic", providerApiKeyId: providerKey.id },
+        ],
+      });
+      const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+      const setup = await redeemed({
+        mcpGatewayId: gateway.id,
+        llmProxyId: proxy?.id,
+        provider: "anthropic",
+        proxyAuth: "virtual-key",
+        virtualApiKeyId: virtualKey.id,
+        includeSkills: true,
+        skillIds: skills.map((skill) => skill.id),
+        pluginIds: [plugin.id],
+      });
+
+      const before = await refresh(setup);
+      expect(before.statusCode, before.body).toBe(200);
+      await make({ skillId: skills[0].id, pluginId: plugin.id });
+      expect((await refresh(setup)).statusCode).toBe(410);
+      expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+        [setup.id]: null,
+      });
+    },
+  );
 
   test("changes nothing: the skills credential and the share link of a working setup stay", async ({
     makeSkill,

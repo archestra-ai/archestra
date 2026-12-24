@@ -290,6 +290,14 @@ fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
 /// computer, for the checks of the tray icon itself ([`check`]).
 static SETUPS: Mutex<Option<LastAnswer>> = Mutex::new(None);
 
+/// The next [`check`] asks for the setups, however new the last ask is: a
+/// run ended, and it can have connected one of the apps again.
+pub fn ask_for_setups_again() {
+    if let Some(last) = &mut *SETUPS.lock().unwrap_or_else(PoisonError::into_inner) {
+        last.ask_again();
+    }
+}
+
 /// The setups of this computer that no longer work at `base_url`: none when
 /// this computer is not signed in there or no answer ever came. The ask
 /// carries a token of the sign-in, which is in the credential store of the

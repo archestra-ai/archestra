@@ -23,6 +23,7 @@ import { userHasPermission } from "@/auth";
 import config from "@/config";
 import { type Transaction, withDbTransaction } from "@/database";
 import {
+  AgentTeamModel,
   ConnectionSetupModel,
   MemberModel,
   OrganizationModel,
@@ -60,6 +61,7 @@ import {
   findAccessibleLlmProxy,
   pluginUseChecker,
 } from "@/services/connection-setup-access";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import { dropRevokedSkillShareLinkRepo } from "@/services/skill-share-link";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import {
@@ -203,39 +205,44 @@ export interface ConnectionSetupEnd {
 }
 
 /**
- * Whether {@link refreshConnectionSetup} would refuse the setup because it
- * ended, for the check route of `archestra`
- * (`POST /api/client-connections/setups/check`). It runs the re-validation of
- * the refresh itself, so the two cannot disagree, and changes nothing: the
- * setup keeps its skills credential, its share link and its keys. Null: the
- * setup still works. It throws when it cannot tell; the caller must not take
- * that for an end.
+ * Whether the app of a setup gets refused now, for the check route of
+ * `archestra` (`POST /api/client-connections/setups/check`). Null: it still
+ * works. It changes nothing, and throws when it cannot tell; the caller must
+ * not take that for an end.
+ *
+ * A refused {@link refreshConnectionSetup} is not enough for an end. The
+ * refresh decides whether a new plan may be issued, so it also refuses for a
+ * deleted skill or plugin and for a switch of the Connect page, and all of
+ * these leave a connected app as it is. So does the `llmProxy` permission: the
+ * organization's proxy serves every member.
  */
 export async function findConnectionSetupEnd(
   setup: ConnectionSetup,
 ): Promise<ConnectionSetupEnd | null> {
   if (setup.revokedAt) {
     return setup.revokedByUserId === setup.userId
-      ? {
-          reason: "It was disconnected.",
-          remedy: "connect",
-        }
+      ? { reason: "It was disconnected.", remedy: "connect" }
       : { reason: "An admin disconnected it.", remedy: "admin" };
   }
-  try {
-    await buildScriptContext(setup, { checkOnly: true });
-    return null;
-  } catch (error) {
-    if (error instanceof SetupGoneError) return error.end;
-    // The provider catalog's own refusal: 410, as the ones here.
-    if (error instanceof ApiError && error.statusCode === 410) {
-      return {
-        reason: "What it was set up with has changed.",
-        remedy: "connect",
-      };
-    }
-    throw error;
+  if (!(await MemberModel.getByUserId(setup.userId, setup.organizationId))) {
+    return {
+      reason: "You are no longer a member of the organization.",
+      remedy: "admin",
+    };
   }
+  if (setup.mcpGatewayId && !(await mayUseGateway(setup, setup.mcpGatewayId))) {
+    return {
+      reason: "You no longer have access to its MCP gateway.",
+      remedy: "connect",
+    };
+  }
+  if (setup.llmProxyId && setup.provider && !(await readProxyKeys(setup))) {
+    return {
+      reason: "The key it used for the LLM proxy was deleted.",
+      remedy: "connect",
+    };
+  }
+  return null;
 }
 
 // ===================================================================
@@ -375,32 +382,13 @@ async function renderConnectionSetup<T>(params: {
 /**
  * 410 (not 403/404) for every fetch-time re-validation failure: the claim is
  * compensated (un-claimed), the token is still alive until its 15-minute expiry, and
- * the unauthenticated caller learns nothing beyond "this link is dead". The
- * reason stays in `end`, which only {@link findConnectionSetupEnd} reads, for
- * a caller that proved to be the setup's person.
+ * the unauthenticated caller learns nothing beyond "this link is dead".
  */
-class SetupGoneError extends ApiError {
-  readonly end: ConnectionSetupEnd;
-
-  constructor(end: ConnectionSetupEnd) {
-    super(
-      410,
-      "This setup link is no longer valid. Generate a new command from the connection page.",
-    );
-    this.end = end;
-  }
-}
-
-const GONE = (
-  reason: string,
-  remedy: ConnectionSetupEnd["remedy"] = "connect",
-) => new SetupGoneError({ reason, remedy });
-
-const NO_LONGER_A_MEMBER = "You are no longer a member of the organization.";
-const LLM_PROXY_KEY_GONE = "The key it used for the LLM proxy was deleted.";
-const SKILLS_CHANGED = "The skills it installs are no longer available to you.";
-const PLUGINS_CHANGED =
-  "The plugins it installs are no longer available to you.";
+const GONE = () =>
+  new ApiError(
+    410,
+    "This setup link is no longer valid. Generate a new command from the connection page.",
+  );
 
 interface MarketplaceRenderContext {
   skillIds: string[];
@@ -419,26 +407,20 @@ interface MarketplaceRenderContext {
  * the creator still exists, still belongs to the org, and still has access to
  * every referenced resource. The skill share link itself is created later,
  * in the render transaction — this only resolves what it will need.
- *
- * `checkOnly`: for the validation alone. It then writes nothing, and leaves
- * out what cannot end a setup and only the render needs.
  */
-async function buildScriptContext(
-  setup: ConnectionSetup,
-  { checkOnly = false }: { checkOnly?: boolean } = {},
-): Promise<{
+async function buildScriptContext(setup: ConnectionSetup): Promise<{
   context: Omit<SetupScriptContext, "skills">;
   marketplaceRender: MarketplaceRenderContext | null;
 }> {
   const organization = await OrganizationModel.getById(setup.organizationId);
-  if (!organization) throw GONE(NO_LONGER_A_MEMBER, "admin");
+  if (!organization) throw GONE();
   if (setup.llmProxyId) assertConnectLlmProxyEnabledOrGone(organization);
   if (setup.includeSkills) assertConnectSkillsEnabledOrGone(organization);
   const membership = await MemberModel.getByUserId(
     setup.userId,
     setup.organizationId,
   );
-  if (!membership) throw GONE(NO_LONGER_A_MEMBER, "admin");
+  if (!membership) throw GONE();
 
   const appName = organization.appName ?? DEFAULT_APP_NAME;
 
@@ -449,9 +431,7 @@ async function buildScriptContext(
       organizationId: setup.organizationId,
       userId: setup.userId,
     });
-    if (!gateway) {
-      throw GONE("You no longer have access to its MCP gateway.");
-    }
+    if (!gateway) throw GONE();
     const gatewayNaming = {
       gatewayName: gateway.name,
       appName,
@@ -477,50 +457,16 @@ async function buildScriptContext(
       organizationId: setup.organizationId,
       userId: setup.userId,
     });
-    if (!proxyAgent) throw GONE("You no longer have access to the LLM proxy.");
+    if (!proxyAgent) throw GONE();
 
-    let virtualKeyValue: string | null = null;
-    let virtualKeyName: string | null = null;
-    let passthroughVirtualKey: string | null = null;
-    if (
-      setup.proxyAuth === "virtual-key" ||
+    const keys = await readProxyKeys(setup);
+    if (!keys) throw GONE();
+    const { virtualKeyValue, virtualKeyName } = keys;
+    const passthroughVirtualKey =
+      isOpenCodeFamilyClient(setup.clientId) &&
       setup.proxyAuth === "primary-providers"
-    ) {
-      if (!setup.virtualApiKeyId) throw GONE(LLM_PROXY_KEY_GONE);
-      const virtualKey = await VirtualApiKeyModel.findById(
-        setup.virtualApiKeyId,
-      );
-      virtualKeyValue = await readVirtualKeyValue(setup.virtualApiKeyId);
-      if (
-        !virtualKey ||
-        virtualKey.organizationId !== setup.organizationId ||
-        !virtualKeyValue
-      ) {
-        throw GONE(LLM_PROXY_KEY_GONE);
-      }
-      virtualKeyName = virtualKey.name;
-      // Creates the key where there is none, and never ends a setup.
-      if (
-        !checkOnly &&
-        isOpenCodeFamilyClient(setup.clientId) &&
-        setup.proxyAuth === "primary-providers"
-      ) {
-        passthroughVirtualKey = await openCodeFamilyPassthroughKey(setup);
-      }
-    } else if (
-      (setup.proxyAuth === "provider-key" ||
-        setup.proxyAuth === "native-session") &&
-      setup.virtualApiKeyId
-    ) {
-      // Passthrough attribution key (provider-key mode reuses virtualApiKeyId).
-      // Best-effort: a revoked key just drops the header — never throw GONE,
-      // since the subscription credential still passes through unattributed.
-      passthroughVirtualKey = await readVirtualKeyValue(setup.virtualApiKeyId);
-    }
-    if (setup.clientId === "pi" && !virtualKeyValue && !passthroughVirtualKey)
-      throw GONE(LLM_PROXY_KEY_GONE);
-    if (setup.proxyAuth === "native-session" && !passthroughVirtualKey)
-      throw GONE(LLM_PROXY_KEY_GONE);
+        ? await openCodeFamilyPassthroughKey(setup)
+        : keys.passthroughVirtualKey;
 
     // The approved installer can change settings in a running conversation.
     // Carry server-authorized setup scope on the URL, independent of client
@@ -546,10 +492,7 @@ async function buildScriptContext(
       : proxyApiPrefix;
     proxy = {
       cursorModels:
-        !checkOnly &&
-        setup.clientId === "cursor" &&
-        setup.virtualApiKeyId &&
-        virtualKeyValue
+        setup.clientId === "cursor" && setup.virtualApiKeyId && virtualKeyValue
           ? await getCursorModels({
               organizationId: setup.organizationId,
               virtualApiKeyId: setup.virtualApiKeyId,
@@ -629,7 +572,7 @@ async function buildScriptContext(
       "skill",
       "read",
     );
-    if (!canReadSkills) throw GONE(SKILLS_CHANGED);
+    if (!canReadSkills) throw GONE();
 
     skillIds = await ConnectionSetupModel.getSkillIds({
       connectionSetupId: setup.id,
@@ -641,7 +584,7 @@ async function buildScriptContext(
         skillIds,
       }))
     ) {
-      throw GONE(SKILLS_CHANGED);
+      throw GONE();
     }
   }
 
@@ -654,7 +597,7 @@ async function buildScriptContext(
       userId: setup.userId,
       organizationId: setup.organizationId,
     });
-    if (!pluginIds.every(canUse)) throw GONE(PLUGINS_CHANGED);
+    if (!pluginIds.every(canUse)) throw GONE();
     await assertPluginDeliveryBudget({
       ids: pluginIds,
       organizationId: setup.organizationId,
@@ -676,7 +619,7 @@ async function buildScriptContext(
           ),
       )
     ) {
-      throw GONE(PLUGINS_CHANGED);
+      throw GONE();
     }
     pluginNames = plugins.map((plugin) => resolvePluginName(plugin.pluginSlug));
   }
@@ -689,7 +632,7 @@ async function buildScriptContext(
     skillIds.length === 0 &&
     pluginIds.length === 0
   ) {
-    throw GONE(PLUGINS_CHANGED);
+    throw GONE();
   }
 
   let marketplaceRender: MarketplaceRenderContext | null = null;
@@ -708,9 +651,7 @@ async function buildScriptContext(
             ? "skills"
             : "extensions",
     );
-    if (isReservedMarketplaceName(marketplaceName)) {
-      throw GONE("What it was set up with has changed.");
-    }
+    if (isReservedMarketplaceName(marketplaceName)) throw GONE();
     marketplaceRender = {
       skillIds,
       pluginIds,
@@ -814,6 +755,74 @@ async function setupPluginIds(params: {
   return ConnectionSetupModel.getPluginIds({ connectionSetupId: setup.id });
 }
 
+/** Whether the MCP gateway lets the setup's person in, by its own rule. */
+async function mayUseGateway(
+  setup: ConnectionSetup,
+  gatewayId: string,
+): Promise<boolean> {
+  const { userId, organizationId } = setup;
+  return AgentTeamModel.userHasAgentAccess({
+    userId,
+    agentId: gatewayId,
+    action: "use",
+    isAgentAdmin: await ResourcePermissions.allows({
+      userId,
+      organizationId,
+      resource: "mcpGateway",
+      scope: "*",
+      action: "update",
+    }),
+  });
+}
+
+/**
+ * The keys that a setup's app sends to the LLM proxy. Null: one that the app
+ * cannot do without is gone.
+ */
+async function readProxyKeys(setup: ConnectionSetup): Promise<{
+  virtualKeyValue: string | null;
+  virtualKeyName: string | null;
+  passthroughVirtualKey: string | null;
+} | null> {
+  if (
+    setup.proxyAuth === "virtual-key" ||
+    setup.proxyAuth === "primary-providers"
+  ) {
+    if (!setup.virtualApiKeyId) return null;
+    const virtualKey = await VirtualApiKeyModel.findById(setup.virtualApiKeyId);
+    const virtualKeyValue = await readVirtualKeyValue(setup.virtualApiKeyId);
+    if (
+      !virtualKey ||
+      virtualKey.organizationId !== setup.organizationId ||
+      !virtualKeyValue
+    ) {
+      return null;
+    }
+    return {
+      virtualKeyValue,
+      virtualKeyName: virtualKey.name,
+      passthroughVirtualKey: null,
+    };
+  }
+  // Passthrough attribution key (provider-key mode reuses virtualApiKeyId).
+  // Best-effort: a revoked key just drops the header, since the subscription
+  // credential still passes through unattributed. Pi and a native session
+  // do not work without it.
+  const passthroughVirtualKey =
+    (setup.proxyAuth === "provider-key" ||
+      setup.proxyAuth === "native-session") &&
+    setup.virtualApiKeyId
+      ? await readVirtualKeyValue(setup.virtualApiKeyId)
+      : null;
+  if (
+    !passthroughVirtualKey &&
+    (setup.clientId === "pi" || setup.proxyAuth === "native-session")
+  ) {
+    return null;
+  }
+  return { virtualKeyValue: null, virtualKeyName: null, passthroughVirtualKey };
+}
+
 /** Proxy name → TOML-safe provider id, e.g. "Default Proxy" → "default_proxy". */
 function toProxyName(name: string): string {
   const slug = name
@@ -824,21 +833,15 @@ function toProxyName(name: string): string {
 }
 
 function assertConnectLlmProxyEnabledOrGone(organization: Organization): void {
-  if (!organization.connectionLlmProxyEnabled) {
-    throw GONE("The LLM proxy is turned off for connected apps.");
-  }
+  if (!organization.connectionLlmProxyEnabled) throw GONE();
 }
 
 function assertConnectSkillsEnabledOrGone(organization: Organization): void {
-  if (!organization.connectionSkillsEnabled) {
-    throw GONE("Skills are turned off for connected apps.");
-  }
+  if (!organization.connectionSkillsEnabled) throw GONE();
 }
 
 function assertConnectPluginsEnabledOrGone(organization: Organization): void {
-  if (!organization.connectionPluginsEnabled) {
-    throw GONE("Plugins are turned off for connected apps.");
-  }
+  if (!organization.connectionPluginsEnabled) throw GONE();
 }
 
 /**

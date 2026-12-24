@@ -5267,7 +5267,7 @@ export const prepareClientConnectionSetups = <ThrowOnError extends boolean = fal
 });
 
 /**
- * Says which setups of the connect token's CLI grant still work, for the status that `archestra` shows of each app. Read-only: it validates a setup as `POST /api/client-connections/refresh` does and replaces nothing. A setup that is missing from the answer is not known: it is not of this grant, or could not be checked now.
+ * Says which setups of the connect token's CLI grant still work, for the status that `archestra` shows of each app. Read-only. A setup ended when Archestra refuses its app: it was revoked, its person left the organization or lost the MCP gateway, or its LLM proxy key is gone. A setup that is missing from the answer is not known: it is not of this grant, or could not be checked now.
  *
  * Authentication:
  *

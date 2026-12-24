@@ -279,6 +279,7 @@ export async function handleSkillDelegation(
       runId: context.runId,
       abortSignal: context.abortSignal,
       subagentToolStream: context.subagentToolStream,
+      savedFiles: context.savedFiles,
       delegationToolCallId: context.currentToolCallId,
     });
 

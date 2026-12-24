@@ -647,6 +647,8 @@ export async function handleDelegation(
       // run so deeper descendants surface too.
       subagentToolStream: context.subagentToolStream,
       delegationToolCallId: context.currentToolCallId,
+      // Files the child saves reach the root run, which delivers them.
+      savedFiles: context.savedFiles,
     };
     const task =
       promptWithContract(

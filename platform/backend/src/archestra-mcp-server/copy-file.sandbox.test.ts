@@ -8,6 +8,7 @@ import {
   TOOL_SEARCH_FILES_SHORT_NAME,
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
+import { SavedFileSink } from "@/agents/saved-files";
 import config from "@/config";
 import db, { schema } from "@/database";
 import {
@@ -95,6 +96,53 @@ describe("copy_file", () => {
       .from(schema.filesTable)
       .where(eq(schema.filesTable.filename, filename));
   }
+
+  test("hands every file the run saves to its sink, once, but not a copy into the app", async () => {
+    const sink = new SavedFileSink();
+    // A ChatOps run: no chat conversation, the sink shared with the reply.
+    const headless: ArchestraContext = {
+      agent: context.agent,
+      organizationId,
+      userId,
+      savedFiles: sink,
+    };
+    const saved = await executeArchestraTool(
+      SAVE_FILE,
+      { filename: "report.html", content: "<h1>Report</h1>" },
+      headless,
+    );
+    expect(saved.isError, JSON.stringify(saved.content)).toBe(false);
+    const fileId = (saved.structuredContent as { fileId: string }).fileId;
+    // An overwrite is the same file, posted once.
+    const overwritten = await executeArchestraTool(
+      SAVE_FILE,
+      {
+        filename: "report.html",
+        content: "<h1>Report v2</h1>",
+        overwrite: true,
+      },
+      headless,
+    );
+    expect(overwritten.isError, JSON.stringify(overwritten.content)).toBe(
+      false,
+    );
+
+    // A copy into the open app belongs to the app, not to the reply.
+    const chatSink = new SavedFileSink();
+    await saveInto({ ...context, savedFiles: chatSink }, "in.stl", "x");
+    const copied = await executeArchestraTool(
+      COPY_FILE,
+      {
+        from: { type: "chat_file", filename: "in.stl" },
+        to: { scope: "app" },
+      },
+      { ...context, savedFiles: chatSink },
+    );
+    expect(copied.isError, JSON.stringify(copied.content)).toBe(false);
+
+    expect(sink.list()).toEqual([{ fileId, organizationId, userId }]);
+    expect(chatSink.list()).toHaveLength(1);
+  });
 
   test("copies a chat file into the open app's per-viewer store, without moving the source", async () => {
     await saveInto(context, "input.stl", "solid gear");

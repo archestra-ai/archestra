@@ -50,6 +50,7 @@ import {
 } from "@/models";
 import { RouteCategory } from "@/observability/tracing";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
+import { fileStore } from "@/skills-sandbox/file-store";
 import { taskQueueService } from "@/task-queue";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
@@ -72,6 +73,7 @@ import { chatOpsRunRegistry } from "./chatops-run-registry";
 import {
   CHATOPS_ATTACHMENT_LIMITS,
   CHATOPS_CHAT_SESSION_IDLE_ROLLOVER_MS,
+  CHATOPS_MAX_RUN_FILE_BYTES,
   CHATOPS_NO_REPLY_SENTINEL,
   CHATOPS_SESSION_RESET_REPLY,
   CHATOPS_SESSION_ROLLOVER_HINT,
@@ -5660,6 +5662,257 @@ describe("ChatOpsManager Slack conversation context", () => {
       ...overrides,
     };
   }
+
+  /**
+   * A Slack turn whose agent saves `report.html` with `save_file`: the
+   * executor stands in for the run and records the file on the run's sink, as
+   * the tool dispatcher does.
+   */
+  async function runTurnThatSavesAFile(params: {
+    makeUser: (o?: {
+      email?: string;
+    }) => Promise<{ id: string; email: string }>;
+    makeOrganization: () => Promise<{ id: string }>;
+    makeTeam: (orgId: string, userId: string) => Promise<{ id: string }>;
+    makeTeamMember: (teamId: string, userId: string) => Promise<unknown>;
+    makeInternalAgent: (o: { organizationId: string }) => Promise<{
+      id: string;
+      name: string;
+    }>;
+    postRunFiles: NonNullable<ChatOpsProvider["postRunFiles"]>;
+    email: string;
+    /** Each turn its own message: a processed message id is not run again. */
+    messageId: string;
+  }) {
+    const user = await params.makeUser({ email: params.email });
+    const org = await params.makeOrganization();
+    const team = await params.makeTeam(org.id, user.id);
+    await params.makeTeamMember(team.id, user.id);
+    const agent = await params.makeInternalAgent({ organizationId: org.id });
+    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+    await ChatOpsChannelBindingModel.create({
+      organizationId: org.id,
+      provider: "slack",
+      channelId: "C_CTX",
+      workspaceId: "T_CTX",
+      agentId: agent.id,
+    });
+    const html = Buffer.from("<h1>Report</h1>");
+    const saved = await fileStore.put({
+      organizationId: org.id,
+      userId: user.id,
+      projectId: null,
+      conversationId: null,
+      filename: "report.html",
+      mimeType: "text/html",
+      sizeBytes: html.byteLength,
+      data: html,
+    });
+    vi.spyOn(a2aExecutor, "executeA2AMessage").mockImplementation(
+      async (executeParams) => {
+        executeParams.savedFiles?.add({
+          fileId: saved.id,
+          organizationId: org.id,
+          userId: user.id,
+        });
+        const text = "I saved report.html with the full report.";
+        return {
+          text,
+          messageId: "msg-saved-file",
+          finishReason: "stop",
+          responseUiMessage: {
+            id: "msg-saved-file",
+            role: "assistant",
+            parts: [{ type: "text", text }],
+          },
+        };
+      },
+    );
+    const provider = {
+      ...createSlackProvider({ getUserEmail: async () => params.email }),
+      postRunFiles: params.postRunFiles,
+    };
+    const sendReply = vi.spyOn(provider, "sendReply");
+    await new ChatOpsManager().processMessage({
+      message: slackMessage({ messageId: params.messageId }),
+      provider,
+    });
+    return { sendReply, html };
+  }
+
+  test("posts a file the agent saved into the thread under its reply", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeInternalAgent,
+  }) => {
+    const postRunFiles = vi.fn(async () => {});
+    const { sendReply, html } = await runTurnThatSavesAFile({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+      postRunFiles,
+      email: "slack-saved-file@example.com",
+      messageId: "1786399123.910001",
+    });
+
+    expect(postRunFiles).toHaveBeenCalledOnce();
+    expect(postRunFiles).toHaveBeenCalledWith({
+      originalMessage: expect.objectContaining({
+        messageId: "1786399123.910001",
+      }),
+      files: [{ filename: "report.html", mimeType: "text/html", data: html }],
+    });
+    // The reply, and no note about a file that could not be attached.
+    expect(sendReply).toHaveBeenCalledOnce();
+    expect(sendReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "I saved report.html with the full report.",
+      }),
+    );
+  });
+
+  test("says in the thread when a saved file could not be attached", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeInternalAgent,
+  }) => {
+    const { sendReply } = await runTurnThatSavesAFile({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+      postRunFiles: async () => {
+        throw new Error("not_allowed_token_type");
+      },
+      email: "slack-saved-file-refused@example.com",
+      messageId: "1786399123.910002",
+    });
+
+    expect(sendReply).toHaveBeenCalledTimes(2);
+    expect(sendReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "`report.html` could not be attached here. It is saved in Archestra.",
+      }),
+    );
+  });
+
+  test("names a saved file too large to attach instead of posting it", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeInternalAgent,
+  }) => {
+    const realGet = fileStore.get.bind(fileStore);
+    // The file store is shared by every test: restore it below.
+    const getSpy = vi
+      .spyOn(fileStore, "get")
+      .mockImplementation(async (params) => {
+        const file = await realGet(params);
+        return (
+          file && {
+            ...file,
+            filename: "dump.zip",
+            data: Buffer.alloc(CHATOPS_MAX_RUN_FILE_BYTES + 1),
+          }
+        );
+      });
+    const postRunFiles = vi.fn(async () => {});
+    const { sendReply } = await runTurnThatSavesAFile({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+      postRunFiles,
+      email: "slack-saved-file-large@example.com",
+      messageId: "1786399123.910003",
+    }).finally(() => getSpy.mockRestore());
+
+    expect(postRunFiles).not.toHaveBeenCalled();
+    expect(sendReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "`dump.zip` is too large to attach here (over 20 MB). It is saved in Archestra.",
+      }),
+    );
+  });
+
+  test.for([true, false])(
+    "keeps a Slack rich-reply envelope whole instead of compacting it (valid blocks: %s)",
+    async (
+      validBlocks,
+      {
+        makeUser,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      },
+    ) => {
+      const text = `\`\`\`slack-blocks\n${JSON.stringify({
+        text: "Run 11111111-1111-4111-8111-111111111111 started",
+        blocks: [
+          {
+            type: validBlocks ? "section" : "unsupported",
+            text: {
+              type: "plain_text",
+              text: "Your report is being prepared.",
+            },
+          },
+        ],
+      })}\n\`\`\``;
+      const executorSpy = vi
+        .spyOn(a2aExecutor, "executeA2AMessage")
+        .mockResolvedValue({
+          text,
+          messageId: "rich-reply",
+          finishReason: "stop",
+          responseUiMessage: {
+            id: "rich-reply",
+            role: "assistant",
+            parts: [{ type: "text", text }],
+          },
+        });
+      const email = `rich-reply-${validBlocks}@example.com`;
+      const user = await makeUser({ email });
+      const org = await makeOrganization();
+      const team = await makeTeam(org.id, user.id);
+      await makeTeamMember(team.id, user.id);
+      const agent = await makeInternalAgent({ organizationId: org.id });
+      await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+      await ChatOpsChannelBindingModel.create({
+        organizationId: org.id,
+        provider: "slack",
+        channelId: "C_CTX",
+        workspaceId: "T_CTX",
+        agentId: agent.id,
+      });
+      const provider = createSlackProvider({ getUserEmail: async () => email });
+      const sendReply = vi.spyOn(provider, "sendReply");
+      await new ChatOpsManager().processMessage({
+        message: slackMessage({
+          messageId: validBlocks ? "1786399123.910004" : "1786399123.910005",
+        }),
+        provider,
+      });
+      expect(executorSpy).toHaveBeenCalledOnce();
+      // The agent is told how to write one.
+      expect(executorSpy.mock.calls[0][0].message).toContain("slack-blocks");
+      expect(sendReply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text,
+          footer: expect.stringContaining(agent.name),
+        }),
+      );
+    },
+  );
 
   test("names the channel, so an instruction scoped to one can be checked", async ({
     makeUser,

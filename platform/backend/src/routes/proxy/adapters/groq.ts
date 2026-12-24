@@ -28,6 +28,7 @@ import type {
   LLMStreamAdapter,
   StreamAccumulatorState,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import {
   OpenAIRequestAdapter,
   OpenAIResponseAdapter,
@@ -230,9 +231,7 @@ export const groqAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
-    if (!apiKey) {
-      throw new Error("API key required for Groq");
-    }
+    assertProviderApiKey(apiKey, "groq");
 
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch("groq", options.agent, options.source)

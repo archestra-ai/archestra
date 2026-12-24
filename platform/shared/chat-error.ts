@@ -79,7 +79,8 @@ export const OpenAIErrorTypes = {
   INVALID_REQUEST: "invalid_request_error",
   AUTHENTICATION: "authentication_error",
   INVALID_API_KEY: "invalid_api_key",
-  PERMISSION_DENIED: "insufficient_quota", // OpenAI uses this for permission issues
+  /** The account has no credit left or reached its spend limit, not a permission. */
+  INSUFFICIENT_QUOTA: "insufficient_quota",
   NOT_FOUND: "not_found_error",
   CONFLICT: "conflict_error",
   UNPROCESSABLE_ENTITY: "unprocessable_entity_error",
@@ -273,7 +274,6 @@ export const MinimaxErrorTypes = {
   INVALID_REQUEST: "invalid_request_error",
   AUTHENTICATION: "authentication_error",
   INVALID_API_KEY: "invalid_api_key",
-  PERMISSION_DENIED: "insufficient_quota",
   INSUFFICIENT_BALANCE: "insufficient_balance_error", // MiniMax error 1008
   NOT_FOUND: "not_found_error",
   RATE_LIMIT: "rate_limit_exceeded",

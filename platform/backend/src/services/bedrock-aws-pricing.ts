@@ -1,5 +1,6 @@
 import type { SupportedProvider } from "@archestra/shared";
 import awsPricesJson from "./bedrock-aws-prices.json";
+import awsRegionalPricesJson from "./bedrock-aws-regional-prices.json";
 
 /**
  * Per-million token prices transcribed from the AWS Price List, read by identity
@@ -30,12 +31,38 @@ const AWS_PRICES: Record<string, { in?: number; out?: number } | undefined> =
   awsPricesJson;
 
 /**
+ * The same transcription for every other region AWS publishes, by region and
+ * then by identity, limited to the identities `AWS_PRICE_IDENTITY` names and
+ * with the prompt cache rates (five-minute writes) where AWS lists them.
+ *
+ * Two more rules apply here: a model that serves tokens both ways is listed only
+ * when AWS publishes both its rates in the region, since a missing output rate
+ * would otherwise read as free; and the `mantle` endpoint's standard rate stands
+ * in only where the runtime endpoint has no SKU of its own.
+ */
+const AWS_REGIONAL_PRICES: Record<
+  string,
+  | Record<
+      string,
+      | { in: number; out?: number; cacheRead?: number; cacheWrite?: number }
+      | undefined
+    >
+  | undefined
+> = awsRegionalPricesJson;
+
+/**
  * Per-token prices for a Bedrock model, taken from the AWS Price List.
  * Strings for precision, matching how prices are stored.
  */
 export interface BedrockAwsPrices {
   promptPricePerToken: string;
   completionPricePerToken: string;
+}
+
+/** The rates of one region, with the prompt cache rates AWS lists there. */
+export interface BedrockAwsRegionalPrices extends BedrockAwsPrices {
+  cacheReadPricePerToken: string | null;
+  cacheWritePricePerToken: string | null;
 }
 
 /**
@@ -136,7 +163,7 @@ export const AWS_PRICE_IDENTITY: Record<string, string> = {
 
 /** Trailing Bedrock revision (`:0`), which never forms part of a price identity. */
 const REVISION_SUFFIX = /:\d+$/;
-const REGION_PREFIX = /^(us-gov|us|eu|apac|ap|sa|ca|global)\./;
+const REGION_PREFIX = /^(us-gov|us|eu|apac|ap|jp|au|in|sa|ca|global)\./;
 /** Bedrock routes `global.`-prefixed profiles to global endpoints, priced below regional ones. */
 const GLOBAL_PREFIX = "global.";
 
@@ -153,27 +180,15 @@ export function resolveBedrockAwsPrices(params: {
   modelId: string;
   underlyingModelName?: string | null;
 }): BedrockAwsPrices | null {
-  const { provider, modelId, underlyingModelName } = params;
-  if (provider !== "bedrock") {
+  const match =
+    params.provider === "bedrock" ? matchAwsPriceIdentity(params) : null;
+  if (!match) {
     return null;
   }
-
-  // The foundation-model id from the profile's ARN is authoritative; an
-  // application inference profile's own id encodes nothing.
-  const source = underlyingModelName ?? modelId;
-  const identity =
-    AWS_PRICE_IDENTITY[normalizeBedrockModelId(source)] ??
-    (source === modelId
-      ? undefined
-      : AWS_PRICE_IDENTITY[normalizeBedrockModelId(modelId)]);
-  if (!identity) {
-    return null;
-  }
+  const { identity, wantsGlobal } = match;
 
   // A regional profile falls back to the global price when AWS publishes only
   // one tier for the model.
-  const wantsGlobal =
-    stripRegion(source).isGlobal || stripRegion(modelId).isGlobal;
   const entry = wantsGlobal
     ? (AWS_PRICES[`${identity}|global`] ?? AWS_PRICES[identity])
     : (AWS_PRICES[identity] ?? AWS_PRICES[`${identity}|global`]);
@@ -186,6 +201,86 @@ export function resolveBedrockAwsPrices(params: {
   return {
     promptPricePerToken: perToken(entry.in),
     completionPricePerToken: perToken(output),
+  };
+}
+
+/**
+ * Resolve a Bedrock model's per-token prices in the region its requests are sent
+ * to, for a region other than us-east-1.
+ *
+ * AWS bills a profile at the rate of the calling region, so an id alone does not
+ * say its price: `global.` ids and ids without a prefix can cost more in
+ * Frankfurt than in us-east-1. Unlike the us-east-1 snapshot, one tier never
+ * stands in for the other: the caller prefers this rate over the registry, so it
+ * has to be the one AWS charges. Returns null when AWS lists no such rate in the
+ * region.
+ */
+export function resolveBedrockAwsRegionalPrices(params: {
+  modelId: string;
+  underlyingModelName?: string | null;
+  region: string;
+}): BedrockAwsRegionalPrices | null {
+  const match = matchAwsPriceIdentity(params);
+  if (!match) {
+    return null;
+  }
+  const entry =
+    AWS_REGIONAL_PRICES[params.region]?.[
+      match.wantsGlobal ? `${match.identity}|global` : match.identity
+    ];
+  if (!entry) {
+    return null;
+  }
+  return {
+    promptPricePerToken: perToken(entry.in),
+    completionPricePerToken: perToken(entry.out ?? 0),
+    cacheReadPricePerToken:
+      entry.cacheRead === undefined ? null : perToken(entry.cacheRead),
+    cacheWritePricePerToken:
+      entry.cacheWrite === undefined ? null : perToken(entry.cacheWrite),
+  };
+}
+
+/**
+ * Every rate AWS publishes for a Bedrock model, across regions. A stored price
+ * does not record its region, so this is what tells an AWS price from a registry
+ * one.
+ */
+export function listBedrockAwsPrices(params: {
+  provider: SupportedProvider;
+  modelId: string;
+}): BedrockAwsPrices[] {
+  if (params.provider !== "bedrock") {
+    return [];
+  }
+  return [
+    resolveBedrockAwsPrices(params),
+    ...Object.keys(AWS_REGIONAL_PRICES).map((region) =>
+      resolveBedrockAwsRegionalPrices({ modelId: params.modelId, region }),
+    ),
+  ].filter((prices) => prices !== null);
+}
+
+function matchAwsPriceIdentity(params: {
+  modelId: string;
+  underlyingModelName?: string | null;
+}): { identity: string; wantsGlobal: boolean } | null {
+  const { modelId, underlyingModelName } = params;
+
+  // The foundation-model id from the profile's ARN is authoritative; an
+  // application inference profile's own id encodes nothing.
+  const source = underlyingModelName ?? modelId;
+  const identity =
+    AWS_PRICE_IDENTITY[normalizeBedrockModelId(source)] ??
+    (source === modelId
+      ? undefined
+      : AWS_PRICE_IDENTITY[normalizeBedrockModelId(modelId)]);
+  if (!identity) {
+    return null;
+  }
+  return {
+    identity,
+    wantsGlobal: stripRegion(source).isGlobal || stripRegion(modelId).isGlobal,
   };
 }
 

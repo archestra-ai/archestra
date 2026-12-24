@@ -6,6 +6,7 @@ import {
 } from "@archestra/shared";
 import { HttpResponse, http } from "msw";
 import { modelsDevClient } from "@/clients/models-dev-client";
+import config from "@/config";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
 import OrganizationModel from "@/models/organization";
@@ -2230,5 +2231,103 @@ describe("withDistinctDisplayNames", () => {
       "GPT-4o",
       "GPT-4o",
     ]);
+  });
+});
+
+describe("Bedrock prices follow the configured region", () => {
+  // The registry carries one rate per id, which is the us-east-1 one for an id
+  // without a geography prefix and for a `global.` id.
+  const modelsDevData = {
+    "amazon-bedrock": {
+      id: "amazon-bedrock",
+      name: "Amazon Bedrock",
+      models: Object.fromEntries(
+        [
+          { id: "openai.gpt-oss-120b-1:0", cost: { input: 0.15, output: 0.6 } },
+          {
+            id: "global.amazon.nova-2-lite-v1:0",
+            cost: { input: 0.3, output: 2.5, cache_read: 0.075 },
+          },
+          {
+            id: "eu.amazon.nova-2-lite-v1:0",
+            cost: { input: 0.374, output: 3.157, cache_read: 0.0935 },
+          },
+          {
+            id: "us.amazon.nova-2-lite-v1:0",
+            cost: { input: 0.33, output: 2.75, cache_read: 0.0825 },
+          },
+          {
+            id: "eu.anthropic.claude-opus-5",
+            cost: { input: 5.5, output: 27.5, cache_read: 0.55 },
+          },
+        ].map((model) => [model.id, { ...model, name: model.id }]),
+      ),
+    },
+  };
+
+  function syncedPrices(modelIds: string[], baseUrl?: string) {
+    return Object.fromEntries(
+      buildModelsToUpsert({
+        provider: "bedrock",
+        models: modelIds.map((id) => ({ id })),
+        modelsDevData,
+        baseUrl,
+      }).map((model) => [
+        model.modelId,
+        [
+          model.promptPricePerToken,
+          model.completionPricePerToken,
+          model.cacheReadPricePerToken,
+        ].map((price) =>
+          price == null ? null : Number((Number(price) * 1e6).toFixed(6)),
+        ),
+      ]),
+    );
+  }
+
+  test("uses the AWS rate of ARCHESTRA_BEDROCK_REGION, keeping the geographic and global rates apart", () => {
+    config.llm.bedrock.region = "eu-central-1";
+
+    expect(
+      syncedPrices([
+        "openai.gpt-oss-120b-1:0",
+        "global.amazon.nova-2-lite-v1:0",
+        "eu.amazon.nova-2-lite-v1:0",
+      ]),
+    ).toEqual({
+      "openai.gpt-oss-120b-1:0": [0.2, 0.79, null],
+      "global.amazon.nova-2-lite-v1:0": [0.39, 3.27, 0.0975],
+      "eu.amazon.nova-2-lite-v1:0": [0.429, 3.597, 0.10725],
+    });
+  });
+
+  test("keeps the registry price for a model AWS does not price in that region", () => {
+    config.llm.bedrock.region = "eu-central-1";
+
+    expect(syncedPrices(["eu.anthropic.claude-opus-5"])).toEqual({
+      "eu.anthropic.claude-opus-5": [5.5, 27.5, 0.55],
+    });
+  });
+
+  test("keeps the registry price in us-east-1", () => {
+    config.llm.bedrock.region = "us-east-1";
+
+    expect(
+      syncedPrices(["openai.gpt-oss-120b-1:0", "us.amazon.nova-2-lite-v1:0"]),
+    ).toEqual({
+      "openai.gpt-oss-120b-1:0": [0.15, 0.6, null],
+      "us.amazon.nova-2-lite-v1:0": [0.33, 2.75, 0.0825],
+    });
+  });
+
+  test("reads the region from the key's own endpoint when none is configured", () => {
+    config.llm.bedrock.region = "";
+
+    expect(
+      syncedPrices(
+        ["openai.gpt-oss-120b-1:0"],
+        "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      ),
+    ).toEqual({ "openai.gpt-oss-120b-1:0": [0.2, 0.79, null] });
   });
 });

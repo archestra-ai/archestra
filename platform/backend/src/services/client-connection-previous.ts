@@ -9,6 +9,15 @@ import type {
   ConnectionSetupClientId,
 } from "@/types/connection-setup";
 
+/** `revokedByAnother` is for the server's own decisions: the review leaves it out. */
+type ReviewedConnectClient = ConnectionRequestClient & {
+  /**
+   * The setup a `current` app names was revoked, and not by its own person:
+   * by an admin, whose account may be gone since.
+   */
+  revokedByAnother: boolean;
+};
+
 /**
  * The earlier choices each app of a batch request starts from on the approval
  * page, for the signed-in user only:
@@ -31,7 +40,7 @@ export async function reviewConnectClients(params: {
   deviceName: string | null;
   userId: string;
   organizationId: string;
-}): Promise<ConnectionRequestClient[]> {
+}): Promise<ReviewedConnectClient[]> {
   const known = params.clients.filter((client) => client.mode !== "new");
   const owned = new Map(
     (
@@ -104,14 +113,17 @@ export async function reviewConnectClients(params: {
           pluginIds: pluginIds.get(picked.setup.id) ?? null,
         }
       : null;
+    const revokedInArchestra =
+      client.mode === "current" &&
+      picked?.source === "receipt" &&
+      picked.setup.revokedAt !== null;
     return {
       clientId: client.clientId,
       mode: client.mode,
       previous,
-      revokedInArchestra:
-        client.mode === "current" &&
-        picked?.source === "receipt" &&
-        picked.setup.revokedAt !== null,
+      revokedInArchestra,
+      revokedByAnother:
+        revokedInArchestra && picked?.setup.revokedByUserId !== params.userId,
     };
   });
 }

@@ -606,19 +606,19 @@ fn run(
         };
         let (given, approved) = match &prepared {
             Some(prepared) => {
-                for refused in &prepared.refused {
-                    if let Some((row, _)) = first
-                        .iter()
-                        .find(|(row, _)| row.app.id == refused.client_id)
-                    {
-                        let (state, end) = refusal(&row.app.id, refused.reason.clone());
-                        progress.event(&Event::ended(
-                            &row.app.id,
-                            state,
-                            Some(refused.reason.clone()),
-                        ));
-                        ended.push((*row, end));
+                for (row, _) in &first {
+                    let id = &row.app.id;
+                    if prepared.setups.iter().any(|setup| setup.client_id == *id) {
+                        continue;
                     }
+                    let reason = prepared
+                        .refused
+                        .iter()
+                        .find(|refused| refused.client_id == *id)
+                        .map_or_else(|| made_no_setup(id), |refused| refused.reason.clone());
+                    let (state, end) = refusal(id, reason.clone());
+                    progress.event(&Event::ended(id, state, Some(reason)));
+                    ended.push((*row, end));
                 }
                 let approved: Vec<String> = prepared
                     .setups
@@ -2370,6 +2370,16 @@ enum Given<'g> {
 /// A setup built for the grant that the deployment no longer gives.
 pub(super) const SETUP_GONE: &str =
     "Archestra no longer has the setup. Run archestra connect again";
+
+/// Why an app of a signed-in computer was not connected, where the
+/// deployment gave no setup and no reason: one of before does so for an app
+/// whose setup ended and was not revoked. It makes one for an app that this
+/// computer keeps nothing of.
+fn made_no_setup(id: &str) -> String {
+    format!(
+        "its setup in Archestra has ended. Run `archestra disconnect {id} --forget`, then `archestra connect {id}`"
+    )
+}
 
 /// The parts that the deployment leaves out of a first setup of the app.
 /// `None`: none, because this program takes a part that is `off` out of the

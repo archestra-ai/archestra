@@ -167,6 +167,12 @@ second body shape, and redeems a plan instead of a script.
    setup does not belong to the grant. 410: the setup is revoked, what it gives
    can no longer be given to its person.
    409: the app has no plan builder.
+   After a 404 or 410, a signed-in program asks
+   `POST /api/client-connections/setups` for a new setup, with `mode:
+   "current"` and the old setup's id. The server builds it from the old choices,
+   for example when the provider key of the old setup was deleted. An app it
+   does not set up is in `refused`, with the reason; so is one whose setup
+   someone else than its person revoked, which only an approval makes again.
    `POST /api/auth/oauth2/token` with `grant_type=refresh_token`, the CLI's
    client id and the grant's refresh token rotates the grant. Its new `connect`
    access token also lasts 15 minutes. A refresh, a token exchange, a later

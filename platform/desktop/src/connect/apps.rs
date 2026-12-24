@@ -394,11 +394,12 @@ pub fn has_part(receipt: &super::receipt::Receipt, part: Part) -> bool {
 }
 
 /// The parts of the setup of `receipt` that connect the app to Archestra,
-/// and are on.
-pub fn parts_on(receipt: &super::receipt::Receipt) -> Vec<Part> {
+/// also those that are off on this computer.
+pub fn parts_of(receipt: &super::receipt::Receipt) -> Vec<Part> {
     Part::ALL
         .into_iter()
-        .filter(|part| part.is_resource() && has_part(receipt, *part))
+        .filter(|part| part.is_resource())
+        .filter(|part| receipt.off.contains(part) || has_part(receipt, *part))
         .collect()
 }
 

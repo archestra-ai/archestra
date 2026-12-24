@@ -583,11 +583,11 @@ fn run(
                             if stale.is_some() {
                                 let id = &row.app.id;
                                 let had = match &row.receipt {
-                                    Some(receipt) => Some(apps::parts_on(receipt)),
+                                    Some(receipt) => Some(apps::parts_of(receipt)),
                                     None => context
                                         .as_ref()
                                         .and_then(|context| remembered::load(&home, context, id))
-                                        .and_then(|kept| kept.on),
+                                        .and_then(|kept| kept.parts),
                                 };
                                 return starts_again_without(id, had.as_deref(), off, &args.parts);
                             }
@@ -2418,7 +2418,7 @@ fn starts_without(
 /// of one that ended there. `None`: none, as for [`starts_without`]. With the
 /// shared skills of ChatGPT off, all that is not on: the deployment gives a
 /// part that is not named here, also one that the ended setup did not have.
-/// `had`: the parts that were on in the ended one. `None`: not known (a
+/// `had`: the parts of the ended one, on or off. `None`: not known (a
 /// program of before disconnected the app), so only the parts that are off
 /// stay out.
 fn starts_again_without(

@@ -8,12 +8,14 @@ import type { GeneratedImage } from "@/types/generated-image";
 export type { GeneratedImage };
 
 /**
- * Collects the images drawn anywhere in one run: the root agent's and every
+ * Collects what one run hands the person besides its text: the images drawn
+ * anywhere in it and the files its tools saved, the root agent's and every
  * delegated subagent's, since one sink is shared down the delegation chain. A
- * ChatOps run reads it at the end to post the images into the thread.
+ * ChatOps run reads it at the end to post both into the thread.
  */
 export class GeneratedImageSink {
   private readonly images: GeneratedImage[] = [];
+  private readonly savedFiles = new Map<string, SavedFileRef>();
 
   add(image: GeneratedImage): void {
     this.images.push(image);
@@ -22,7 +24,26 @@ export class GeneratedImageSink {
   list(): GeneratedImage[] {
     return [...this.images];
   }
+
+  /** A file a tool saved for the person (`save_file`, `download_file`, …). */
+  addSavedFile(file: SavedFileRef): void {
+    if (!this.savedFiles.has(file.fileId)) {
+      this.savedFiles.set(file.fileId, file);
+    }
+  }
+
+  /** The saved files, each once, in the order they were first saved. */
+  listSavedFiles(): SavedFileRef[] {
+    return [...this.savedFiles.values()];
+  }
 }
+
+/** A file a run's tool saved, and whose files it is. */
+export type SavedFileRef = {
+  fileId: string;
+  organizationId: string;
+  userId: string;
+};
 
 /**
  * Applies `keepGeneratedImages`' rules to a run's live stream, so a live view

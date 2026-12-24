@@ -12,6 +12,8 @@ import { SocketModeClient } from "@slack/socket-mode";
 import {
   type Button,
   type ColorScheme,
+  ErrorCode,
+  type WebAPIPlatformError,
   WebClient,
   type WebClientOptions,
 } from "@slack/web-api";
@@ -43,6 +45,7 @@ import {
   type ChatOpsProvider,
   type ChatOpsProviderType,
   type ChatOpsReplyStream,
+  type ChatOpsRunFile,
   type ChatReplyOptions,
   type ChatThreadMessage,
   type ChatThreadMessageFile,
@@ -97,6 +100,7 @@ import {
   recordSlackMessageDeleted,
   SlackReplyTarget,
 } from "./slack-reply-target";
+import { resolveSlackRichReply, type SlackRichBlock } from "./slack-rich-reply";
 import {
   EventDedupMap,
   errorMessage,
@@ -833,15 +837,32 @@ class SlackProvider implements ChatOpsProvider {
     });
     if (!(await target.isAvailable(true))) return "";
 
+    const footer = this.visibleFooter(options.footer);
+
+    // A rich reply posts its blocks as one message. When Slack refuses their
+    // format, or the envelope cannot be shown as blocks, its summary is posted
+    // as an ordinary reply below.
+    const rich = resolveSlackRichReply(options.text, options.footer);
+    if (rich?.kind === "blocks") {
+      const posted = await this.postRichReply({
+        client,
+        target,
+        options,
+        footer,
+        rich,
+        replaceTs,
+      });
+      if (posted !== null) return posted;
+    }
+    const replyText = rich ? rich.text : options.text;
+
     // The model sometimes signs off with the branding footer itself, having
     // seen it on earlier bot replies replayed as thread history. Drop that echo
     // before anything else so the reply renders exactly one footer — and before
     // chunking, so an echo can't survive inside a chunk's markdown block.
     const body = options.footer
-      ? stripDuplicateAgentFooter(options.text, options.footer)
-      : options.text;
-
-    const footer = this.visibleFooter(options.footer);
+      ? stripDuplicateAgentFooter(replyText, options.footer)
+      : replyText;
 
     // Slack expands `markdown` blocks server-side into Block Kit primitives
     // (one per heading, table, list, code block, paragraph) and rejects any
@@ -975,6 +996,73 @@ class SlackProvider implements ChatOpsProvider {
   }
 
   /**
+   * Post a rich reply's blocks as one message, replacing `replaceTs` (a
+   * streamed preview) when given. Null when Slack refuses the blocks' format,
+   * so the caller posts the summary instead: only that definitive rejection
+   * falls back, since a network failure may come after Slack took the message.
+   */
+  private async postRichReply(params: {
+    client: WebClient;
+    target: SlackReplyTarget;
+    options: ChatReplyOptions;
+    footer: string | undefined;
+    rich: { text: string; blocks: SlackRichBlock[] };
+    replaceTs?: string;
+  }): Promise<string | null> {
+    const { client, target, options, footer, rich, replaceTs } = params;
+    const channel = options.originalMessage.channelId;
+    const blocks = [
+      ...rich.blocks,
+      ...buildTrailingContextBlocks({ ...options, footer }),
+    ];
+    const text = truncateFallbackText(
+      [rich.text, footer].filter((part) => part?.trim()).join("\n\n"),
+    );
+    let ts: string;
+    try {
+      if (replaceTs) {
+        await client.chat.update({ channel, ts: replaceTs, text, blocks });
+        ts = replaceTs;
+      } else {
+        const result = await client.chat.postMessage({
+          channel,
+          text,
+          blocks,
+          thread_ts: target.threadTs,
+        });
+        ts = (result.ts as string) || "";
+      }
+    } catch (error) {
+      if (isSlackMessageMissing(error)) return "";
+      const slackError = error as Partial<WebAPIPlatformError> | null;
+      if (
+        slackError?.code === ErrorCode.PlatformError &&
+        SLACK_BLOCK_REJECTIONS.has(slackError.data?.error ?? "")
+      ) {
+        logger.warn(
+          { error: slackError.data?.error, channelId: channel },
+          "[SlackProvider] Slack refused a rich reply's blocks; posting its summary",
+        );
+        return null;
+      }
+      throw error;
+    }
+    // The message it answers was deleted meanwhile: take the reply back.
+    if (ts && !(await target.isAvailable(true))) {
+      await client.chat.delete({ channel, ts }).catch((error) => {
+        if (!isSlackMessageMissing(error)) {
+          logger.warn(
+            { error: errorMessage(error), channelId: channel },
+            "[SlackProvider] Could not remove a reply to a deleted message",
+          );
+        }
+      });
+      return "";
+    }
+    return ts;
+  }
+
+  /**
    * Show the images a reply links with Markdown image syntax, in one message
    * under it: Slack's markdown block shows that syntax only as a link. Slack
    * fetches each image itself and refuses a message whose image it cannot
@@ -1051,6 +1139,29 @@ class SlackProvider implements ChatOpsProvider {
       file_uploads: options.images.map((image) => ({
         file: image.data,
         filename: image.filename,
+      })),
+    });
+  }
+
+  async postRunFiles(options: {
+    originalMessage: IncomingChatMessage;
+    files: ChatOpsRunFile[];
+  }): Promise<void> {
+    const client = this.client;
+    if (!client || options.files.length === 0) return;
+    const target = new SlackReplyTarget({
+      client,
+      message: options.originalMessage,
+      workspaceId: options.originalMessage.workspaceId ?? this.teamId,
+    });
+    if (!(await target.isAvailable())) return;
+    // One upload shares them all in a single message under the reply.
+    await client.files.uploadV2({
+      channel_id: options.originalMessage.channelId,
+      ...(target.threadTs && { thread_ts: target.threadTs }),
+      file_uploads: options.files.map((file) => ({
+        file: file.data,
+        filename: file.filename,
       })),
     });
   }
@@ -3641,6 +3752,13 @@ function truncateSlackOptionText(text: string): string {
 }
 
 const SLACK_FALLBACK_TEXT_LIMIT = 3_000;
+
+/** Slack's refusals of a message's blocks, after which its summary is posted. */
+const SLACK_BLOCK_REJECTIONS = new Set([
+  "invalid_blocks",
+  "invalid_blocks_format",
+  "msg_blocks_too_long",
+]);
 
 function truncateFallbackText(text: string): string {
   if (text.length <= SLACK_FALLBACK_TEXT_LIMIT) return text;

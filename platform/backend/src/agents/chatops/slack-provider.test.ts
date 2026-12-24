@@ -1876,6 +1876,51 @@ describe("SlackProvider.postGeneratedImages", () => {
   });
 });
 
+describe("SlackProvider.postRunFiles", () => {
+  test("uploads the files a run saved into the sender's thread, in one message", async () => {
+    const provider = createProvider();
+    const uploadV2 = vi.fn().mockResolvedValue({ ok: true });
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
+    (provider as any).client = { files: { uploadV2 } };
+
+    await provider.postRunFiles({
+      originalMessage: {
+        messageId: "1234567890.123456",
+        channelId: "C12345",
+        workspaceId: "T12345",
+        threadId: "1111111111.000000",
+        senderId: "U_SENDER",
+        senderName: "Test User",
+        text: "build an HTML report and send it here",
+        rawText: "build an HTML report and send it here",
+        timestamp: new Date(),
+        isThreadReply: false,
+      },
+      files: [
+        {
+          filename: "report.html",
+          mimeType: "text/html",
+          data: Buffer.from("<h1>Report</h1>"),
+        },
+        {
+          filename: "data.csv",
+          mimeType: "text/csv",
+          data: Buffer.from("a,b"),
+        },
+      ],
+    });
+
+    expect(uploadV2).toHaveBeenCalledExactlyOnceWith({
+      channel_id: "C12345",
+      thread_ts: "1111111111.000000",
+      file_uploads: [
+        { file: Buffer.from("<h1>Report</h1>"), filename: "report.html" },
+        { file: Buffer.from("a,b"), filename: "data.csv" },
+      ],
+    });
+  });
+});
+
 describe("SlackProvider.postReplyImages", () => {
   const originalMessage = {
     messageId: "1234567890.123456",

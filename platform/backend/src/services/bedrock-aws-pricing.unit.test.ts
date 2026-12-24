@@ -3,8 +3,11 @@ import { BEDROCK_EMBEDDING_MODELS } from "@/knowledge-base/embedding-clients/bed
 import awsPricesJson from "./bedrock-aws-prices.json";
 import {
   AWS_PRICE_IDENTITY,
+  listBedrockAwsPrices,
   resolveBedrockAwsPrices,
+  resolveBedrockAwsRegionalPrices,
 } from "./bedrock-aws-pricing";
+import awsRegionalPricesJson from "./bedrock-aws-regional-prices.json";
 
 const AWS_PRICES: Record<string, { in?: number; out?: number } | undefined> =
   awsPricesJson;
@@ -185,5 +188,94 @@ describe("resolveBedrockAwsPrices", () => {
       // model onto the fabricated estimate without failing anything else.
       expect(resolve(modelId)).not.toBeNull();
     }
+  });
+});
+
+describe("resolveBedrockAwsRegionalPrices", () => {
+  function resolveIn(region: string, modelId: string, underlying?: string) {
+    return resolveBedrockAwsRegionalPrices({
+      modelId,
+      underlyingModelName: underlying,
+      region,
+    });
+  }
+
+  test("prices one id differently per region, with its cache rates", () => {
+    expect(resolveIn("eu-central-1", "eu.amazon.nova-2-lite-v1:0")).toEqual({
+      promptPricePerToken: "4.29e-7",
+      completionPricePerToken: "0.000003597",
+      cacheReadPricePerToken: "1.0725e-7",
+      cacheWritePricePerToken: "0",
+    });
+    expect(resolveIn("eu-north-1", "eu.amazon.nova-2-lite-v1:0")).toMatchObject(
+      {
+        promptPricePerToken: "3.63e-7",
+        completionPricePerToken: "0.000002992",
+      },
+    );
+  });
+
+  test("resolves the profiles of a single-country geography", () => {
+    expect(
+      resolveIn(
+        "ap-northeast-1",
+        "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      )?.promptPricePerToken,
+    ).toBe("0.0000033");
+  });
+
+  test("resolves an application inference profile through its foundation model", () => {
+    expect(
+      resolveIn("eu-central-1", "hq8s2mfl9k1r", "openai.gpt-oss-120b-1:0"),
+    ).toMatchObject({
+      promptPricePerToken: "2e-7",
+      completionPricePerToken: "7.9e-7",
+    });
+  });
+
+  test("never answers for a tier or a region AWS does not price", () => {
+    // Nova Lite has no global endpoint, so its regional rate is not the answer.
+    expect(
+      resolveIn("eu-central-1", "eu.amazon.nova-lite-v1:0"),
+    ).not.toBeNull();
+    expect(
+      resolveIn("eu-central-1", "global.amazon.nova-lite-v1:0"),
+    ).toBeNull();
+    // us-east-1 keeps its own snapshot, which ranks below the registry.
+    expect(resolveIn("us-east-1", "amazon.nova-lite-v1:0")).toBeNull();
+    expect(resolveIn("xx-made-up-1", "amazon.nova-lite-v1:0")).toBeNull();
+  });
+
+  test("the snapshot names known models, both token rates, and no inverted tier", () => {
+    const identities = new Set(Object.values(AWS_PRICE_IDENTITY));
+    const regions: Record<
+      string,
+      Record<string, { in: number; out?: number } | undefined>
+    > = awsRegionalPricesJson;
+    for (const [region, prices] of Object.entries(regions)) {
+      for (const [key, entry] of Object.entries(prices)) {
+        const label = `${region} ${key}`;
+        const identity = key.replace(/\|global$/, "");
+        expect(identities.has(identity), label).toBe(true);
+        // Only an embedding model bills no output; anywhere else a missing rate
+        // would price completions as free.
+        if (!/embed/i.test(identity)) {
+          expect(entry?.out, label).toBeGreaterThan(0);
+        }
+        const regional = prices[identity];
+        if (key.endsWith("|global") && regional) {
+          expect(entry?.in, label).toBeLessThanOrEqual(regional.in);
+          expect(entry?.out ?? 0, label).toBeLessThanOrEqual(regional.out ?? 0);
+        }
+      }
+    }
+  });
+
+  test("lists the rates of every region, so a stored regional price is attributable", () => {
+    const prompts = listBedrockAwsPrices({
+      provider: "bedrock",
+      modelId: "openai.gpt-oss-120b-1:0",
+    }).map((prices) => prices.promptPricePerToken);
+    expect(prompts).toEqual(expect.arrayContaining(["1.5e-7", "2e-7"]));
   });
 });

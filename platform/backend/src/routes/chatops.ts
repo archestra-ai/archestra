@@ -814,7 +814,7 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
       } catch (error) {
         logger.error({ error }, "[ChatOps] Error processing MS Teams webhook");
         if (reply.sent) return;
-        throw new ApiError(500, "Internal server error");
+        throw msTeamsWebhookError(error);
       }
 
       if (sdk.failure) {
@@ -4391,4 +4391,38 @@ async function requireAgentSlackBot(params: {
     throw new ApiError(404, "This agent has no connected Slack bot");
   }
   return provider;
+}
+
+/**
+ * The webhook's answer for a failure inside the Agents SDK. Microsoft Entra
+ * refusing the bot's own app credentials (an expired or wrong client secret)
+ * fails every activity until an administrator replaces the secret, so it gets
+ * its own message and is marked as the identity provider's answer rather than
+ * a fault of ours. Anything else stays a 500 that keeps the real error as its
+ * cause, so error reporting shows what failed instead of the generic text.
+ */
+function msTeamsWebhookError(error: unknown): ApiError {
+  const apiError = isRejectedBotCredential(error)
+    ? Object.assign(
+        new ApiError(
+          502,
+          "Microsoft Entra refused the MS Teams bot's app credentials. Check that its client secret is correct and has not expired.",
+        ),
+        { upstream: true },
+      )
+    : new ApiError(500, "Internal server error");
+  apiError.cause = error;
+  return apiError;
+}
+
+/** MSAL's error codes for a token request whose client credentials were refused. */
+const REJECTED_CLIENT_CREDENTIAL_CODES = new Set([
+  "invalid_client",
+  "unauthorized_client",
+]);
+
+function isRejectedBotCredential(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = (error as { errorCode?: unknown }).errorCode;
+  return typeof code === "string" && REJECTED_CLIENT_CREDENTIAL_CODES.has(code);
 }

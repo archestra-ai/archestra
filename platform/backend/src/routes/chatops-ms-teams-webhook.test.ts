@@ -122,4 +122,62 @@ describe("MS Teams webhook Bot Framework rejections", () => {
     expect(response.json().error.type).toBe("api_authentication_error");
     expect(response.json().error.message).toMatch(/unauthorized/i);
   });
+
+  describe("an error inside the Agents SDK", () => {
+    const activity = {
+      type: "message",
+      text: "ping",
+      from: { id: "test" },
+      conversation: { id: "test" },
+      recipient: { id: "app-id-123" },
+      channelId: "msteams",
+      serviceUrl: "https://smba.trafficmanager.net/amer/",
+    };
+
+    async function postWith(failure: unknown) {
+      const provider = new MSTeamsProvider({
+        enabled: true,
+        appId: "app-id-123",
+        appSecret: "test-secret",
+        tenantId: "tenant-1",
+        graphTenantId: "",
+        graphClientId: "",
+        graphClientSecret: "",
+      });
+      await provider.initialize();
+      vi.spyOn(provider, "processActivity").mockRejectedValue(failure);
+      vi.spyOn(chatOpsManager, "getMSTeamsProvider").mockReturnValue(provider);
+      const app = createFastifyInstance();
+      await app.register(msTeamsWebhookRoutes);
+      return app.inject({
+        method: "POST",
+        url: "/api/webhooks/chatops/ms-teams",
+        payload: activity,
+      });
+    }
+
+    test("names refused bot credentials, such as an expired client secret", async () => {
+      // The shape of MSAL's ServerError for AADSTS7000222.
+      const expired = Object.assign(
+        new Error(
+          "invalid_client: AADSTS7000222: The provided client secret keys for app 'app-id-123' are expired.",
+        ),
+        { name: "ServerError", errorCode: "invalid_client" },
+      );
+
+      const response = await postWith(expired);
+
+      expect(response.statusCode).toBe(502);
+      expect(response.json().error.message).toBe(
+        "Microsoft Entra refused the MS Teams bot's app credentials. Check that its client secret is correct and has not expired.",
+      );
+    });
+
+    test("answers any other failure with a 500", async () => {
+      const response = await postWith(new Error("socket hang up"));
+
+      expect(response.statusCode).toBe(500);
+      expect(response.json().error.message).toBe("Internal server error");
+    });
+  });
 });

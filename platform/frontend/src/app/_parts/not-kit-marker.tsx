@@ -36,6 +36,7 @@ export function NotKitMarker() {
   if (!shown || (!oldPage && !hasOldParts)) return null;
   return (
     <div
+      data-testid="not-kit-marker"
       className={cn(
         "fixed right-4 z-50",
         feedbackOn ? "bottom-14" : "bottom-4",

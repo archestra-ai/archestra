@@ -1,6 +1,7 @@
 import {
   type ResourcePermissionGrant,
   TOOL_DELETE_APP_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_EDIT_APP_SHORT_NAME,
   TOOL_GET_APP_DIAGNOSTICS_SHORT_NAME,
   TOOL_LIST_APP_VERSIONS_SHORT_NAME,
@@ -11,7 +12,9 @@ import {
   TOOL_REFINE_APP_SHORT_NAME,
   TOOL_RENDER_APP_SHORT_NAME,
   TOOL_RESTORE_APP_VERSION_SHORT_NAME,
+  TOOL_SAVE_FILE_SHORT_NAME,
   TOOL_SCAFFOLD_APP_SHORT_NAME,
+  TOOL_SEARCH_FILES_SHORT_NAME,
   TOOL_SET_APP_LABELS_SHORT_NAME,
   TOOL_SET_APP_LOCK_SHORT_NAME,
   TOOL_SET_APP_TOOLS_SHORT_NAME,
@@ -2173,7 +2176,7 @@ async function resolveHtmlSource(params: {
 }): Promise<{ html: string; filename: string } | { error: CallToolResult }> {
   const notFound = () => ({
     error: errorResult(
-      `No file ${params.fileId} that you can read. Check the id from download_file, save_file, or search_files.`,
+      `No file ${params.fileId} that you can read. Check the id from ${archestraMcpBranding.getToolName(TOOL_DOWNLOAD_FILE_SHORT_NAME)}, ${archestraMcpBranding.getToolName(TOOL_SAVE_FILE_SHORT_NAME)}, or ${archestraMcpBranding.getToolName(TOOL_SEARCH_FILES_SHORT_NAME)}.`,
     ),
   });
 

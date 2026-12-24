@@ -38,6 +38,7 @@ const DELEGATION = {
       timezone: "Atlantic/Reykjavik",
     },
   ],
+  webhookTriggers: [],
 };
 
 test.beforeEach(async ({ mswControl }) => {

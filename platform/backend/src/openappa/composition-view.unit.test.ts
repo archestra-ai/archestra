@@ -185,10 +185,12 @@ describe("servedHelperSource", () => {
           },
         }),
         "install-a",
-      )?.catalogId;
+      )?.catalogIds;
     };
-    expect(governing(["catalog-a"])).toBe("catalog-a");
-    expect(governing(["catalog-a", "catalog-b"])).toBeNull();
+    expect(governing(["catalog-a", "catalog-b"])).toEqual([
+      "catalog-a",
+      "catalog-b",
+    ]);
     expect(
       servedHelperSource(row({ served: composition({}) }), "install-a"),
     ).toBeNull();

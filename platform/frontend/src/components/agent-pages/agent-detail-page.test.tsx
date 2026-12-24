@@ -121,6 +121,11 @@ vi.mock("@/components/scheduled-tasks/agent-schedules-section", () => ({
     </section>
   ),
 }));
+vi.mock("@/components/webhook-triggers/agent-webhook-triggers-section", () => ({
+  AgentWebhookTriggersSection: ({ agentId }: { agentId: string }) => (
+    <section aria-label="Webhook triggers" data-agent-id={agentId} />
+  ),
+}));
 vi.mock("./agent-work-sources", () => ({
   AgentWorkSources: ({
     hasRuntime,

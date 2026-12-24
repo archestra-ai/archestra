@@ -65,6 +65,7 @@ export const CONNECT_PLUGIN_CLIENT_IDS = [
   "copilot-cli",
   "codex",
   "cursor",
+  "antigravity",
 ] as const;
 
 export type ConnectPluginClientId = (typeof CONNECT_PLUGIN_CLIENT_IDS)[number];

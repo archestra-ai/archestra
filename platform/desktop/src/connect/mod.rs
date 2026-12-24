@@ -41,6 +41,7 @@
 //! runs commands through [`CommandRunner`], so that a test can stand in for
 //! both.
 
+pub mod antigravity;
 pub mod approval;
 pub mod apps;
 pub(crate) mod base64;

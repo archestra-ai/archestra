@@ -101,6 +101,8 @@ pub fn read(account: &str) -> Result<Option<String>, SecretError> {
         return Ok(None);
     }
     #[cfg(test)]
+    memory::answers()?;
+    #[cfg(test)]
     return Ok(memory::items().get(account).cloned());
     #[cfg(not(test))]
     os::read(account)
@@ -116,6 +118,7 @@ pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
     }
     #[cfg(test)]
     {
+        memory::answers()?;
         memory::items().insert(account.to_owned(), secret.to_owned());
         Ok(())
     }
@@ -131,6 +134,7 @@ pub fn delete(account: &str) -> Result<(), SecretError> {
     }
     #[cfg(test)]
     {
+        memory::answers()?;
         memory::items().remove(account);
         Ok(())
     }
@@ -171,6 +175,23 @@ pub(crate) mod memory {
 
     pub(super) fn dev_build_in_this_thread() -> bool {
         DEV_BUILD.with(std::cell::Cell::get)
+    }
+
+    thread_local! {
+        static ABSENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The computer of this thread's test has no system store, as a Linux
+    /// with no Secret Service: each call of the store fails.
+    pub(crate) fn have_no_system_store_in_this_thread() {
+        ABSENT.with(|absent| absent.set(true));
+    }
+
+    pub(super) fn answers() -> Result<(), super::SecretError> {
+        if ABSENT.with(std::cell::Cell::get) {
+            return Err(super::SecretError("there is none".to_owned()));
+        }
+        Ok(())
     }
 
     pub(crate) fn items() -> MutexGuard<'static, HashMap<String, String>> {

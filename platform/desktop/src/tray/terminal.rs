@@ -50,18 +50,7 @@ fn open_app_on_this_system(
     // that macOS knows starts.
     let mut last = None;
     for bundle_id in app.bundle_ids {
-        // `open` hands the app its own environment on top of the one of
-        // the login session, so it runs with none: the app starts as the
-        // Dock starts it. With the `HOME` of a run that has a home folder
-        // of its own, an app does not find the login keychain and signs
-        // the person out.
-        let status = std::process::Command::new("/usr/bin/open")
-            .args(["-b", bundle_id])
-            .env_clear()
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()?;
+        let status = open_bundle(bundle_id)?;
         if status.success() {
             return Ok(());
         }
@@ -72,12 +61,26 @@ fn open_app_on_this_system(
     })))
 }
 
+/// `open` hands the app its own environment on top of the one of the login
+/// session, so it runs with none: the app starts as the Dock starts it.
+/// With the `HOME` of a run that has a home folder of its own, an app does
+/// not find the login keychain and signs the person out.
+#[cfg(target_os = "macos")]
+fn open_bundle(bundle_id: &str) -> io::Result<std::process::ExitStatus> {
+    std::process::Command::new("/usr/bin/open")
+        .args(["-b", bundle_id])
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+}
+
 #[cfg(windows)]
 fn open_app_on_this_system(
     app: &crate::connect::apps::DesktopApp,
     env: &crate::connect::paths::Environment,
 ) -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
     let local = env
         .var("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -85,7 +88,14 @@ fn open_app_on_this_system(
     let program = local
         .join(r"Microsoft\WindowsApps")
         .join(app.windows_program);
-    // A process of its own: the app stays when the tray icon ends.
+    start_detached(&program)
+}
+
+/// Starts a program as a process of its own: it stays when the tray icon
+/// ends.
+#[cfg(windows)]
+fn start_detached(program: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     std::process::Command::new(program)
         .stdin(std::process::Stdio::null())
@@ -105,6 +115,80 @@ fn open_app_on_this_system(
         io::ErrorKind::Unsupported,
         format!("{} has no app on this system", app.windows_program),
     ))
+}
+
+/// Starts the first window of the app that this computer has. `false`: it
+/// has none that starts, so the app is its command in a terminal.
+pub fn open_window(
+    windows: &crate::connect::apps::Windows,
+    env: &crate::connect::paths::Environment,
+) -> bool {
+    open_window_on_this_system(windows, env)
+}
+
+#[cfg(target_os = "macos")]
+fn open_window_on_this_system(
+    windows: &crate::connect::apps::Windows,
+    _: &crate::connect::paths::Environment,
+) -> bool {
+    windows
+        .bundle_ids
+        .iter()
+        .any(|bundle_id| open_bundle(bundle_id).is_ok_and(|status| status.success()))
+}
+
+#[cfg(windows)]
+fn open_window_on_this_system(
+    windows: &crate::connect::apps::Windows,
+    env: &crate::connect::paths::Environment,
+) -> bool {
+    windows
+        .windows_programs
+        .iter()
+        .map(|rel| env.home().join(rel.replace('/', r"\")))
+        .filter(|program| program.is_file())
+        .any(|program| start_detached(&program).is_ok())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn open_window_on_this_system(
+    windows: &crate::connect::apps::Windows,
+    env: &crate::connect::paths::Environment,
+) -> bool {
+    use std::os::unix::process::CommandExt;
+    let command_env = crate::connect::command::CommandEnv {
+        path: env.var("PATH").map(ToOwned::to_owned),
+        ..Default::default()
+    };
+    let on_path = windows
+        .linux_commands
+        .iter()
+        .filter_map(|name| crate::connect::command::find_program(name, &command_env));
+    let in_home = windows
+        .linux_programs
+        .iter()
+        .map(|rel| env.home().join(rel))
+        .filter(|program| program.is_file());
+    on_path.chain(in_home).any(|program| {
+        let started = std::process::Command::new(program)
+            .current_dir(env.home())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            // A group of its own: the app stays when the tray icon ends.
+            .process_group(0)
+            .spawn();
+        match started {
+            Ok(mut child) => {
+                // So that it leaves no zombie when it ends.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                true
+            }
+            Err(_) => false,
+        }
+    })
 }
 
 /// Opens a terminal window that runs `command` in `folder`: the name of a

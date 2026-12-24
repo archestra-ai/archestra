@@ -55,6 +55,7 @@ import {
 } from "@/services/connection-setup";
 import {
   assertPluginDeliveryBudget,
+  defaultPluginIds,
   findAccessibleGateway,
   findAccessibleLlmProxy,
   pluginUseChecker,
@@ -82,6 +83,7 @@ import {
   CONNECTION_INSTRUCTIONS_PATH,
   CONNECTION_RUNTIME_PATH,
   SKILL_MARKETPLACE_PREFIX,
+  SKILL_MARKETPLACE_SETUP_PATH,
   SKILL_MARKETPLACE_STATIC_PATH,
 } from "../route-paths";
 
@@ -276,6 +278,10 @@ async function renderConnectionSetup<T>(params: {
         pluginNames: [],
       };
     } else if (marketplaceRender) {
+      // The program fetches from this address each day, for as long as the
+      // setup is there: the link ends with the setup, and its token stays
+      // out of the address.
+      const endsWithSetup = setup.clientId === "antigravity";
       const { link, rawToken: linkToken } = await SkillShareLinkModel.create({
         organizationId: setup.organizationId,
         createdByUserId: setup.userId,
@@ -290,7 +296,7 @@ async function renderConnectionSetup<T>(params: {
         name: `Connection setup (${setup.clientId})`,
         expiresAt: setup.skillLinkTtlDays
           ? new Date(Date.now() + setup.skillLinkTtlDays * 24 * 60 * 60 * 1000)
-          : marketplaceRender.pluginIds.length > 0
+          : marketplaceRender.pluginIds.length > 0 && !endsWithSetup
             ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
             : null,
         tx,
@@ -300,8 +306,16 @@ async function renderConnectionSetup<T>(params: {
         skillShareLinkId: link.id,
         tx,
       });
+      const origin = proxyBaseUrlToOrigin(setup.baseUrl);
+      let cloneUrl = `${origin}${SKILL_MARKETPLACE_PREFIX}/${linkToken}/repo.git`;
+      if (endsWithSetup) {
+        const url = new URL(`${origin}${SKILL_MARKETPLACE_SETUP_PATH}`);
+        url.username = "token";
+        url.password = encodeURIComponent(linkToken);
+        cloneUrl = url.toString();
+      }
       skills = {
-        cloneUrl: `${proxyBaseUrlToOrigin(setup.baseUrl)}${SKILL_MARKETPLACE_PREFIX}/${linkToken}/repo.git`,
+        cloneUrl,
         organizationId: setup.organizationId,
         marketplaceName: marketplaceRender.marketplaceName,
         hasSkills: marketplaceRender.skillIds.length > 0,
@@ -555,12 +569,7 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     }
   }
 
-  const pluginIds =
-    setup.clientId === "grok-build"
-      ? []
-      : await ConnectionSetupModel.getPluginIds({
-          connectionSetupId: setup.id,
-        });
+  const pluginIds = await setupPluginIds({ setup, organization });
   let pluginNames: string[] = [];
   if (pluginIds.length > 0) {
     assertConnectPluginsEnabledOrGone(organization);
@@ -594,6 +603,17 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
       throw GONE();
     }
     pluginNames = plugins.map((plugin) => resolvePluginName(plugin.pluginSlug));
+  }
+
+  // Its plugins were all it had, and none is left to give.
+  if (
+    takesCurrentPlugins(setup) &&
+    !mcp &&
+    !proxy &&
+    skillIds.length === 0 &&
+    pluginIds.length === 0
+  ) {
+    throw GONE();
   }
 
   let marketplaceRender: MarketplaceRenderContext | null = null;
@@ -685,6 +705,35 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     },
     marketplaceRender,
   };
+}
+
+/**
+ * Antigravity has no command that installs one plugin, so connecting again is
+ * how a person gets a new one: a setup that took every plugin takes every
+ * plugin there is now, and one deleted since does not withdraw it. Any other
+ * setup keeps the plugins it was made with.
+ */
+function takesCurrentPlugins(setup: ConnectionSetup): boolean {
+  return setup.clientId === "antigravity" && setup.pluginsDefault;
+}
+
+/** The ids of the plugins a setup gives. */
+async function setupPluginIds(params: {
+  setup: ConnectionSetup;
+  organization: Organization;
+}): Promise<string[]> {
+  const { setup, organization } = params;
+  if (setup.clientId === "grok-build") return [];
+  if (takesCurrentPlugins(setup)) {
+    if (!organization.connectionPluginsEnabled) return [];
+    return defaultPluginIds({
+      userId: setup.userId,
+      organizationId: setup.organizationId,
+      clientType: "antigravity",
+      platform: connectPluginPlatform(setup.platform),
+    });
+  }
+  return ConnectionSetupModel.getPluginIds({ connectionSetupId: setup.id });
 }
 
 /** Proxy name → TOML-safe provider id, e.g. "Default Proxy" → "default_proxy". */

@@ -732,6 +732,7 @@ const layerTable = [
       "src/services/active-chat-run.ts",
       "src/services/agent-connection-setup/plans/index.ts",
       "src/services/agent-connection-setup/plans/claude-code.ts",
+      "src/services/agent-connection-setup/plans/antigravity.ts",
       "src/services/agent-connection-setup/plans/chatgpt.ts",
       "src/services/agent-connection-setup/plans/claude-desktop.ts",
       "src/services/agent-connection-setup/plans/codex.ts",

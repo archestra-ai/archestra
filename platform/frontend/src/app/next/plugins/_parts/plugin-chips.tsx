@@ -137,4 +137,5 @@ const CLIENT_CHOICES: { value: PluginClientType; note?: string }[] = [
   { value: "copilot-cli" },
   { value: "codex" },
   { value: "cursor", note: "Advertised only" },
+  { value: "antigravity" },
 ];

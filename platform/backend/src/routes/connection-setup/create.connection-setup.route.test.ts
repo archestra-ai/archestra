@@ -901,6 +901,44 @@ describe("POST /api/connection-setups", () => {
     expect(response.json().error.message).toContain("llmProxy:read");
   });
 
+  test("Antigravity takes skills but no provider, and has no setup script", async ({
+    makeSkill,
+    makeAgent,
+  }) => {
+    const skill = await makeSkill(organizationId, {
+      authorId: user.id,
+      access: "org",
+    });
+    const proxy = await makeAgent({ organizationId, agentType: "llm_proxy" });
+    const create = (sections: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: "/api/connection-setups",
+        payload: {
+          clientId: "antigravity",
+          baseUrl: "http://localhost:9000/v1",
+          skills: { skillIds: [skill.id], ttlDays: null },
+          ...sections,
+        },
+      });
+
+    const routed = await create({ llmProxyId: proxy.id, provider: "gemini" });
+    expect(routed.statusCode, routed.body).toBe(400);
+    expect(routed.json().error.message).toContain("not supported");
+
+    const created = await create({});
+    expect(created.statusCode, created.body).toBe(200);
+    const token = created
+      .json()
+      .command.match(/script\/([^']+)'/)?.[1] as string;
+    const script = await app.inject({
+      method: "GET",
+      url: `/api/connection-setups/script/${token}`,
+    });
+    expect(script.statusCode).toBe(400);
+    expect(script.body).toContain("archestra connect antigravity");
+  });
+
   test("rejects a provider the client cannot speak to", async ({
     makeAgent,
   }) => {

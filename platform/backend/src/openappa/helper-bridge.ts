@@ -314,6 +314,20 @@ class OpenAppaHelperBridge {
       }
       const diagnostics = helperDiagnostics(executed.stderr);
       if (executed.timedOut) return { kind: "timed_out", diagnostics };
+      // The shared key alone was not enough, so the person's own connection,
+      // which is known to be broken, is what they can repair.
+      if (executed.exitCode !== 0 && person.ownKeyFailure) {
+        logger.warn(
+          {
+            installId: install.id,
+            externalName: external.name,
+            exitStatus: executed.exitCode,
+            diagnostics,
+          },
+          "OpenAPPA battery helper failed on the shared key alone",
+        );
+        return { ...person.ownKeyFailure, diagnostics };
+      }
       if (executed.exitCode !== 0)
         return {
           kind: "failed",
@@ -378,9 +392,12 @@ class OpenAppaHelperBridge {
 
   /**
    * Who a helper acts for and their own key, when its binding asks for either.
-   * A person the host does not know, or who has not connected the battery's
-   * server, is told so by the runtime and the helper does not run, unless the
-   * binding names a shared key that serves such people and it has a value.
+   * A person the host does not know is told so by the runtime and the helper
+   * does not run. The same goes for a person whose own key is missing, expired
+   * or unreadable, unless the binding names a shared key that serves such
+   * people and it has a value. `ownKeyFailure` then says what is wrong with
+   * their connection, in case the shared key is not enough for the helper. A
+   * person without a connection has none to repair.
    */
   private async resolvePerson(input: {
     params: HelperRequest;
@@ -396,6 +413,7 @@ class OpenAppaHelperBridge {
     | {
         principal: string | null;
         secretEnv: Array<{ name: string; value: string }>;
+        ownKeyFailure?: OwnKeyFailure;
       }
     | { outcome: HelperConsultOutcome }
   > {
@@ -441,52 +459,85 @@ class OpenAppaHelperBridge {
         "credential_unresolvable",
         `credential ${fallback} ${CREDENTIAL_FAILURES.unresolvable}`,
       );
-    if (server.kind === "any") {
+    /** The shared key alone, or what stops the helper where it cannot serve. */
+    const sharedKeyOr = async (
+      otherwise: () => { outcome: HelperConsultOutcome },
+    ) => {
       const key = await shared?.();
       if (key && !("failure" in key)) return { principal, secretEnv: [] };
-      return key?.failure === "unresolvable"
-        ? unresolvable()
-        : failed(
-            "credential",
-            `the battery is attached to several MCP servers, and only a shared key${fallback ? ` (${fallback})` : ""} can answer a question that names no tool`,
-          );
-    }
+      return key?.failure === "unresolvable" ? unresolvable() : otherwise();
+    };
+    if (server.kind === "any")
+      return sharedKeyOr(() =>
+        failed(
+          "credential",
+          `the battery is attached to several MCP servers, and only a shared key${fallback ? ` (${fallback})` : ""} can answer a question that names no tool`,
+        ),
+      );
+    /** The shared key alone, for a person whose own connection is broken. */
+    const sharedKeyFor = async (ownKeyFailure: { outcome: OwnKeyFailure }) => {
+      const served = await sharedKeyOr(() => ownKeyFailure);
+      return "outcome" in served
+        ? served
+        : { ...served, ownKeyFailure: ownKeyFailure.outcome };
+    };
+    const reading = personalCredential({
+      organizationId,
+      catalogId: server.catalogId,
+      userId: member.id,
+      refreshGrant: params.refreshGrant,
+    });
+    /**
+     * Their own key, awaited only for a while where the shared key has a value.
+     * A renewal that outlasts the wait goes on, so that the new grant is stored.
+     */
+    const ownKey = async () => {
+      if (!shared) return reading;
+      try {
+        return await withDeadline(
+          reading,
+          OWN_KEY_WAIT_MS,
+          () => new HelperDeadlineError("the wait for the person's key ended"),
+        );
+      } catch (error) {
+        if (
+          error instanceof HelperDeadlineError &&
+          "failure" in (await shared())
+        )
+          return reading;
+        throw error;
+      }
+    };
     let own: PersonalCredential;
     try {
-      own = await personalCredential({
-        organizationId,
-        catalogId: server.catalogId,
-        userId: member.id,
-        refreshGrant: params.refreshGrant,
-      });
+      own = await ownKey();
     } catch (error) {
       logger.warn(
         { err: error, installId: install.id, variable },
         "OpenAPPA battery could not read a member's own credential",
       );
-      return failed(
-        "credential_unresolvable",
-        `the person's own ${variable} could not be read`,
+      return sharedKeyOr(() =>
+        failed(
+          "credential_unresolvable",
+          `the person's own ${variable} could not be read`,
+        ),
       );
     }
     switch (own.kind) {
       case "key":
         return { principal, secretEnv: [{ name: variable, value: own.key }] };
-      case "not_connected": {
-        const key = await shared?.();
-        if (key && !("failure" in key)) return { principal, secretEnv: [] };
-        return key?.failure === "unresolvable"
-          ? unresolvable()
-          : refuse({ credential_missing: variable });
-      }
+      case "not_connected":
+        return sharedKeyOr(() => refuse({ credential_missing: variable }));
       case "expired":
-        return refuse({ credential_missing: variable });
-      case "unusable":
+        return sharedKeyFor(refuse({ credential_missing: variable }));
+      case "unusable": {
+        const { reason } = own;
         logger.warn(
-          { installId: install.id, variable, reason: own.reason },
+          { installId: install.id, variable, reason },
           "OpenAPPA battery cannot use a member's own connection",
         );
-        return failed("credential", own.reason);
+        return sharedKeyFor(failed("credential", reason));
+      }
     }
   }
 
@@ -587,6 +638,11 @@ class OpenAppaHelperBridge {
 
 export const openappaHelperBridge = new OpenAppaHelperBridge();
 
+type OwnKeyFailure = Extract<
+  HelperConsultOutcome,
+  { kind: "answered" | "failed" }
+>;
+
 type ConsultedServer =
   | { kind: "server"; catalogId: string }
   | { kind: "any" }
@@ -610,6 +666,11 @@ const CONSUMER_ID = "openappa-helper-bridge";
  * provider several things, one after another.
  */
 const HELPER_EXEC_TIMEOUT_SECONDS = 10;
+/**
+ * How long a consult that a shared key can answer waits for the person's own
+ * key. Renewing their grant can take longer than the whole consult may.
+ */
+const OWN_KEY_WAIT_MS = 3000;
 /** Names the person to a helper, as the runtime names them to a command external. */
 const PRINCIPAL_VARIABLE = "APPA_PRINCIPAL";
 /** Where an OpenAPPA command external reads the milliseconds it has to answer. */

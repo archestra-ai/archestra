@@ -4,6 +4,7 @@ import type {
   ConnectionSetupClientId,
 } from "@/types/connection-setup";
 import type { SetupScriptContext } from "../types";
+import { buildAntigravityPlan } from "./antigravity";
 import { buildChatGptPlan } from "./chatgpt";
 import { buildClaudeCodePlan } from "./claude-code";
 import { buildClaudeDesktopPlan } from "./claude-desktop";
@@ -54,4 +55,5 @@ export const CONNECT_PLAN_BUILDERS: Partial<
   codex: buildCodexPlan,
   chatgpt: buildChatGptPlan,
   "claude-desktop": buildClaudeDesktopPlan,
+  antigravity: buildAntigravityPlan,
 };

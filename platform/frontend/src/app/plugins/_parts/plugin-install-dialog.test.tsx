@@ -69,6 +69,28 @@ describe("PluginInstallDialog", () => {
     expect(createSetup).not.toHaveBeenCalled();
   });
 
+  it("gives the program's command for Antigravity, which has no setup script", async () => {
+    render(
+      <PluginInstallDialog
+        plugins={[
+          {
+            id: "plugin-1",
+            displayName: "Session guard",
+            clientType: "antigravity",
+            supportedPlatforms: ["posix"],
+          },
+        ]}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+
+    expect(
+      await screen.findByText("archestra connect antigravity"),
+    ).toBeVisible();
+    expect(createSetup).not.toHaveBeenCalled();
+  });
+
   it("generates a plugin-only install command without the connection page", async () => {
     render(
       <PluginInstallDialog

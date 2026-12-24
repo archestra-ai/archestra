@@ -72,7 +72,7 @@ export function skillsPart(
 
 /** `<app>.plugin.<slug>`, unique in the plan and valid as a step id. */
 export function pluginStepId(params: {
-  appId: "claude-code" | "codex";
+  appId: "claude-code" | "codex" | "antigravity";
   pluginName: string;
   used: Set<string>;
 }): string {

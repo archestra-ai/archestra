@@ -428,6 +428,15 @@ describe("discoverGithubMarketplace", () => {
           "tools/broken/plugin.json": "not json",
           "tools/broken/agents/a.md": "A\n",
           ".github/plugin/plugin.json": "{}",
+          // Antigravity's own manifests: by the folder, and by the schema.
+          "tools/guard/plugin.json": "{}",
+          "tools/guard/.antigravity-plugin/plugin.json": JSON.stringify({
+            name: "guard",
+          }),
+          "tools/kit/plugin.json": JSON.stringify({
+            $schema: "https://antigravity.google/schemas/v1/plugin.json",
+            name: "kit",
+          }),
         },
       },
     ]);
@@ -455,9 +464,20 @@ describe("discoverGithubMarketplace", () => {
         marketplacePath: "tools/broken/plugin.json",
         name: "broken",
         description: "",
+        clientType: "claude-code",
         sourceSubdir: "tools/broken",
         fileCount: 2,
         supported: true,
+      }),
+      expect.objectContaining({
+        name: "guard",
+        clientType: "antigravity",
+        sourceSubdir: "tools/guard",
+      }),
+      expect.objectContaining({
+        name: "kit",
+        clientType: "antigravity",
+        sourceSubdir: "tools/kit",
       }),
     ]);
   });

@@ -285,6 +285,11 @@ pub(super) fn reconnect(
         }
     };
     keep_token(&plan.revoke_token);
+    if let Kept::Receipt(receipt) = &kept
+        && let Err(error) = crate::connect::antigravity::keep_address(&home, receipt, &plan)
+    {
+        tracing::warn!(%error, "the new address of Antigravity's skills could not be kept");
+    }
     // The parts the person keeps off on this computer stay off, unless this
     // run turns them on again. A Connect page click chose the parts: the
     // plan gives what it asked for, the parts turned off here included.

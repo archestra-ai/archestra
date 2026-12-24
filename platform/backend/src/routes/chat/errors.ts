@@ -27,6 +27,7 @@ import {
 } from "@opentelemetry/api";
 import {
   APICallError,
+  DownloadError,
   NoOutputGeneratedError,
   NoSuchToolError,
   RetryError,
@@ -1775,6 +1776,19 @@ export function mapProviderError(
     return {
       code: ChatErrorCode.InvalidRequest,
       message: error.message,
+      isRetryable: false,
+    };
+  }
+
+  // A file attached by URL that the AI SDK would not or could not download
+  // before calling the model: a URL naming a loopback or private address,
+  // which it refuses so a message cannot reach internal services, or one that
+  // answered an error. The message's own input, not a provider failure, so
+  // the user is told why and nothing is reported.
+  if (DownloadError.isInstance(error)) {
+    return {
+      code: ChatErrorCode.InvalidRequest,
+      message: `A file attached to the message could not be downloaded: ${error.message}`,
       isRetryable: false,
     };
   }

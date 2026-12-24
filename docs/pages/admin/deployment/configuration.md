@@ -832,7 +832,7 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - With this set, the document has no `client_uri`. Its redirect URI stays `<ARCHESTRA_FRONTEND_URL>/oauth-callback`, which only the user's browser must reach.
 
 - **`ARCHESTRA_MCP_OAUTH_CLIENT_NAME`** - The name in this instance's OAuth client metadata document. MCP sign-in pages show it to the user.
-  - Default: unset. The name is `Archestra Platform`, or the app name with full white-labeling.
+  - Default: unset. The name is `Archestra Platform`. With [`ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING`](/docs/admin/deployment/configuration#ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING) on, it is the **App Name** set in **Settings > Appearance**.
 
 - **`ARCHESTRA_MCP_SERVER_TOOLS_REFRESH_INTERVAL_MINUTES`** - Re-syncs every installed MCP server's tools and Skills from the live server at this interval, in minutes.
   - Default: unset (no periodic refresh)

@@ -2045,11 +2045,11 @@ class AgentRuntimeManager {
   }
 
   /**
-   * Take a turn's credentials back from its egress sidecar. The Secret is
-   * emptied first, so a replacement Pod starts with none, but only while it
-   * still holds this turn: a later turn's credentials stay. A retained
-   * terminal keeps the sidecar's copy, written before the Secret is emptied;
-   * otherwise the sidecar is told to stop forwarding this turn. A sidecar
+   * Take a turn's credentials back from its egress sidecar. The sidecar is
+   * told to stop forwarding this turn, or for a retained terminal keeps its
+   * copy; then the Secret is emptied, so a replacement Pod starts with none,
+   * but only while it still holds this turn: a later turn's credentials
+   * stay. A sidecar
    * that cannot be reached does not stop the release: a user's or service
    * account's credentials are already revoked, while an organization's
    * gateway token, which outlives the run, stays usable from that Pod until
@@ -2079,20 +2079,26 @@ class AgentRuntimeManager {
       pod?.status?.phase === "Running" && podSpecHasEgressSidecar(pod.spec)
         ? pod.metadata?.name
         : undefined;
-    if (options.retain && podName && stored && holdsThisTurn)
-      await this.tryDeliverEgressBundle({ session, podName, bundle: stored });
-    if (holdsThisTurn)
-      await this.emptyEgressSecret(session, secret.metadata?.resourceVersion);
-    if (!options.retain && podName)
+    // The sidecar first, so a Secret that cannot be emptied still leaves it
+    // released.
+    if (podName && (!options.retain || (stored && holdsThisTurn)))
       await this.tryDeliverEgressBundle({
         session,
         podName,
-        bundle: Buffer.from(
-          JSON.stringify(
-            emptyEgressBundle(session.taskId, resolveAgentRunEgress().upstream),
-          ),
-        ),
+        bundle:
+          options.retain && stored
+            ? stored
+            : Buffer.from(
+                JSON.stringify(
+                  emptyEgressBundle(
+                    session.taskId,
+                    resolveAgentRunEgress().upstream,
+                  ),
+                ),
+              ),
       });
+    if (holdsThisTurn)
+      await this.emptyEgressSecret(session, secret.metadata?.resourceVersion);
   }
 
   /**

@@ -21,6 +21,12 @@
 //
 // A placeholder sent anywhere else, by any process, is worthless.
 //
+// The agent container shares this Pod's /etc/hosts and /etc/resolv.conf, and
+// one running as root could edit them to point the platform's name at a
+// listener of its own. So the sidecar copies both when it first starts,
+// before any agent container does, keeps the copy in its own volume across
+// restarts, and resolves the platform only from that copy.
+//
 // The bundle `{taskId, upstream, replacements: [[placeholder, value, paths]]}`
 // arrives two ways:
 // - a Secret volume, present when a Pod is created for a run (its first turn);
@@ -41,8 +47,10 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
+import { Resolver } from "node:dns/promises";
 import { Agent as HttpAgent, createServer, get, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -51,6 +59,7 @@ const LIVE_DIR = process.env.ARCHESTRA_EGRESS_LIVE_DIR ?? "/var/run/archestra-eg
 const SECRET_DIR =
   process.env.ARCHESTRA_EGRESS_SECRET_DIR ?? "/var/run/archestra-egress/secret";
 const BUNDLE_FILE = "bundle.json";
+const RESOLVER_FILE = "resolver.json";
 const HEALTH_PATH = "/.archestra-egress/healthz";
 const MAX_BUNDLE_BYTES = 64 * 1024;
 
@@ -247,7 +256,90 @@ function logError(message, error) {
   );
 }
 
-export function createEgressServer({ liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) {
+/**
+ * The Pod's name resolution as it was when this sidecar first started: read
+ * from the live directory when an earlier start left it, else from the files
+ * and saved there.
+ */
+export function resolverSnapshot({
+  liveDir = LIVE_DIR,
+  hostsFile = "/etc/hosts",
+  resolvFile = "/etc/resolv.conf",
+} = {}) {
+  const saved = join(liveDir, RESOLVER_FILE);
+  if (existsSync(saved)) return JSON.parse(readFileSync(saved, "utf8"));
+  const hosts = {};
+  for (const line of readFileSync(hostsFile, "utf8").split("\n")) {
+    const [address, ...names] = line.replace(/#.*/, "").trim().split(/\s+/);
+    if (!address || !isIP(address)) continue;
+    for (const name of names) hosts[name.toLowerCase()] ??= address;
+  }
+  const nameservers = [];
+  let search = [];
+  let ndots = 1;
+  for (const line of readFileSync(resolvFile, "utf8").split("\n")) {
+    const [keyword, ...values] = line.replace(/[#;].*/, "").trim().split(/\s+/);
+    if (keyword === "nameserver" && values[0]) nameservers.push(values[0]);
+    else if (keyword === "search" || keyword === "domain") search = values;
+    else if (keyword === "options")
+      for (const option of values)
+        if (option.startsWith("ndots:")) ndots = Number(option.slice(6)) || 0;
+  }
+  const snapshot = { hosts, nameservers, search, ndots };
+  mkdirSync(liveDir, { recursive: true, mode: 0o700 });
+  writeFileSync(saved, JSON.stringify(snapshot), { mode: 0o600 });
+  return snapshot;
+}
+
+/** The names to ask DNS for, in the order the C library would. */
+export function candidateNames(hostname, { search, ndots }) {
+  if (hostname.endsWith(".")) return [hostname.slice(0, -1)];
+  const searched = search.map((domain) => `${hostname}.${domain}`);
+  const dots = hostname.split(".").length - 1;
+  return dots >= ndots ? [hostname, ...searched] : [...searched, hostname];
+}
+
+/** A `dns.lookup` replacement that answers only from the snapshot. */
+function snapshotLookup(snapshot) {
+  const resolver = new Resolver();
+  if (snapshot.nameservers.length > 0) resolver.setServers(snapshot.nameservers);
+  const resolve = async (hostname) => {
+    const family = isIP(hostname);
+    if (family) return [{ address: hostname, family }];
+    const fromHosts = snapshot.hosts[hostname.toLowerCase()];
+    if (fromHosts) return [{ address: fromHosts, family: isIP(fromHosts) }];
+    for (const name of candidateNames(hostname, snapshot)) {
+      for (const [method, family] of [
+        ["resolve4", 4],
+        ["resolve6", 6],
+      ]) {
+        const addresses = await resolver[method](name).catch((error) => {
+          if (error.code === "ENOTFOUND" || error.code === "ENODATA") return [];
+          throw error;
+        });
+        if (addresses.length > 0) return addresses.map((address) => ({ address, family }));
+      }
+    }
+    throw Object.assign(new Error(`${hostname} does not resolve`), { code: "ENOTFOUND" });
+  };
+  return (hostname, options, callback) => {
+    resolve(hostname).then(
+      (addresses) =>
+        options.all
+          ? callback(null, addresses)
+          : callback(null, addresses[0].address, addresses[0].family),
+      (error) => callback(error),
+    );
+  };
+}
+
+export function createEgressServer({
+  liveDir = LIVE_DIR,
+  secretDir = SECRET_DIR,
+  hostsFile,
+  resolvFile,
+} = {}) {
+  const lookup = snapshotLookup(resolverSnapshot({ liveDir, hostsFile, resolvFile }));
   const agents = {
     "http:": new HttpAgent({ keepAlive: true }),
     "https:": new HttpsAgent({ keepAlive: true }),
@@ -304,6 +396,7 @@ export function createEgressServer({ liveDir = LIVE_DIR, secretDir = SECRET_DIR 
       method: request.method,
       headers,
       agent: agents[upstream.protocol],
+      lookup,
     });
     upstreamRequest.on("response", (upstreamResponse) => {
       response.writeHead(

@@ -355,3 +355,48 @@ test("a release that races a rewrite of its own turn still empties the Secret", 
     "bundle.json": "",
   });
 });
+
+test("a conflict with the next turn's bundle keeps that bundle", async ({
+  run,
+}) => {
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor(run.taskId)),
+  });
+  // The next turn stores its bundle between the release's read and write.
+  server.use(
+    http.patch(
+      `${secretsUrl}/egress-test-egress-credentials`,
+      () => {
+        secrets.set("egress-test-egress-credentials", {
+          "bundle.json": base64(bundleFor("next-turn")),
+        });
+        secretVersions.set("egress-test-egress-credentials", 2);
+        return HttpResponse.json(
+          { kind: "Status", code: 409, reason: "Conflict" },
+          { status: 409 },
+        );
+      },
+      { once: true },
+    ),
+  );
+
+  await manager.releaseRun(run);
+
+  expect(secrets.get("egress-test-egress-credentials")).toEqual({
+    "bundle.json": base64(bundleFor("next-turn")),
+  });
+});
+
+test("a warm sidecar that cannot be reached does not stop credential renewal", async ({
+  run,
+}) => {
+  podLabels["archestra.io/warm-pool"] = "pool";
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor(run.taskId)),
+  });
+  vi.mocked(Exec.prototype.exec).mockRejectedValue(
+    new Error("container not found"),
+  );
+
+  await expect(manager.refreshCredentials(run)).resolves.toEqual([]);
+});

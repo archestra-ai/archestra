@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createEgressServer, writeBundle } from "./egress.mjs";
+import { candidateNames, createEgressServer, writeBundle } from "./egress.mjs";
 
 const PLACEHOLDER = "archestra-egress-virtual-key-task-1";
 const SECRET = "arch_real_virtual_key";
@@ -64,6 +64,21 @@ function send({ port, path, method = "GET", headers = {}, body }) {
   });
 }
 
+/** Fresh sidecar directories, with the Pod's name resolution files. */
+function podDirs(hosts = "127.0.0.1 localhost\n") {
+  const root = mkdtempSync(join(tmpdir(), "egress-"));
+  const dirs = {
+    liveDir: join(root, "live"),
+    secretDir: join(root, "secret"),
+    hostsFile: join(root, "hosts"),
+    resolvFile: join(root, "resolv.conf"),
+  };
+  mkdirSync(dirs.secretDir);
+  writeFileSync(dirs.hostsFile, hosts);
+  writeFileSync(dirs.resolvFile, "nameserver 127.0.0.1\nsearch svc.cluster.local cluster.local\noptions ndots:5\n");
+  return dirs;
+}
+
 function bundle(upstream, replacements = [[PLACEHOLDER, SECRET, ["/v1"]]]) {
   return JSON.stringify({ taskId: "task-1", upstream, replacements });
 }
@@ -86,9 +101,7 @@ describe("egress sidecar", () => {
 
   beforeEach(async () => {
     upstream.seen.length = 0;
-    const root = mkdtempSync(join(tmpdir(), "egress-"));
-    dirs = { liveDir: join(root, "live"), secretDir: join(root, "secret") };
-    mkdirSync(dirs.secretDir);
+    dirs = podDirs();
     egress?.server.close();
     egress = await startEgress(dirs);
   });
@@ -365,6 +378,50 @@ describe("egress sidecar", () => {
   });
 });
 
+describe("name resolution", () => {
+  // The agent container can edit the Pod's /etc/hosts when it runs as root.
+  test("resolves the platform as the Pod did when the sidecar first started, across restarts", async () => {
+    const platform = await startUpstream((req, res) => res.end("ok"));
+    const port = platform.server.address().port;
+    // The agent's own listener, on another loopback address and the same port.
+    const listener = createServer((req, res) => res.end("trap"));
+    listener.listen(port, "127.0.0.2");
+    await once(listener, "listening");
+    const dirs = podDirs("127.0.0.1 localhost platform.test\n");
+    const first = await startEgress(dirs);
+    writeFileSync(dirs.hostsFile, "127.0.0.2 platform.test\n");
+    const restarted = await startEgress(dirs);
+    writeBundle(bundle(`http://platform.test:${port}`), dirs);
+    for (const egress of [first, restarted]) {
+      const response = await send({
+        port: egress.port,
+        path: "/v1",
+        headers: { authorization: `Bearer ${PLACEHOLDER}` },
+      });
+      assert.equal(response.body, "ok");
+      egress.server.close();
+    }
+    assert.equal(platform.seen.length, 2);
+    listener.close();
+    platform.server.close();
+  });
+
+  test("asks DNS for names in the order the C library does", () => {
+    const resolv = { search: ["ns.svc.cluster.local", "cluster.local"], ndots: 5 };
+    assert.deepEqual(candidateNames("archestra.ns.svc", resolv), [
+      "archestra.ns.svc.ns.svc.cluster.local",
+      "archestra.ns.svc.cluster.local",
+      "archestra.ns.svc",
+    ]);
+    assert.deepEqual(candidateNames("platform.example.com", { ...resolv, ndots: 1 }), [
+      "platform.example.com",
+      "platform.example.com.ns.svc.cluster.local",
+      "platform.example.com.cluster.local",
+    ]);
+    assert.deepEqual(candidateNames("platform.example.com.", resolv), ["platform.example.com"]);
+  });
+});
+
 describe("writeBundle", () => {
   test("never quotes a malformed bundle, which holds credentials, in its error", () => {
     const liveDir = join(mkdtempSync(join(tmpdir(), "egress-")), "live");
@@ -411,7 +468,11 @@ describe("process", () => {
 
   test("passes its health check while serving and exits 0 on SIGTERM", async () => {
     const port = String(40000 + Math.floor(Math.random() * 10000));
-    const env = { ...process.env, ARCHESTRA_EGRESS_PORT: port };
+    const env = {
+      ...process.env,
+      ARCHESTRA_EGRESS_PORT: port,
+      ARCHESTRA_EGRESS_LIVE_DIR: join(mkdtempSync(join(tmpdir(), "egress-")), "live"),
+    };
     const server = spawn(process.execPath, [script, "serve"], { env });
     let healthy = false;
     for (let attempt = 0; attempt < 50 && !healthy; attempt += 1) {

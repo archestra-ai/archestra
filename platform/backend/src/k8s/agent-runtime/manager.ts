@@ -2082,7 +2082,10 @@ class AgentRuntimeManager {
     if (pod && podName && options.retain && stored && holdsThisTurn)
       await this.tryDeliverEgressBundle({ session, podName, bundle: stored });
     if (pod && podName && !options.retain)
-      await this.releaseSidecarOrPod(session, pod);
+      await this.releaseSidecarOrPod(session, pod, {
+        // Once a later turn is stored, the Pod is that turn's.
+        deleteOnFailure: holdsThisTurn,
+      });
     if (holdsThisTurn)
       await this.emptyEgressSecret(session, secret.metadata?.resourceVersion);
   }
@@ -2136,12 +2139,14 @@ class AgentRuntimeManager {
 
   /**
    * Tell the sidecar to stop forwarding this turn; delete its Pod when it
-   * cannot be told. The UID precondition keeps a newer Pod under the same
-   * name, and a delete that fails fails the release, so it is retried.
+   * cannot be told and still holds this turn. The UID precondition keeps a
+   * newer Pod under the same name, and a delete that fails fails the
+   * release, so it is retried.
    */
   private async releaseSidecarOrPod(
     session: AgentRunRecord,
     pod: k8s.V1Pod,
+    options: { deleteOnFailure: boolean },
   ): Promise<void> {
     const podName = pod.metadata?.name as string;
     try {
@@ -2158,8 +2163,11 @@ class AgentRuntimeManager {
     } catch (error) {
       logger.warn(
         { error, sessionId: session.id, taskId: session.taskId },
-        "Could not release an Agent Runtime egress sidecar; deleting its Pod",
+        options.deleteOnFailure
+          ? "Could not release an Agent Runtime egress sidecar; deleting its Pod"
+          : "Could not release an Agent Runtime egress sidecar that a later turn holds",
       );
+      if (!options.deleteOnFailure) return;
     }
     await this.requireClients()
       .coreApi.deleteNamespacedPod({

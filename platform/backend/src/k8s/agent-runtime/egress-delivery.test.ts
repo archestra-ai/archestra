@@ -414,3 +414,20 @@ test("a warm sidecar that cannot be reached does not stop credential renewal", a
 
   await expect(manager.refreshCredentials(run)).resolves.toEqual([]);
 });
+
+test("a late release that cannot reach the sidecar leaves the next turn's Pod", async ({
+  run,
+}) => {
+  secrets.set("egress-test-egress-credentials", {
+    "bundle.json": base64(bundleFor("next-turn")),
+  });
+  const exec = vi.mocked(Exec.prototype.exec).getMockImplementation();
+  vi.mocked(Exec.prototype.exec).mockImplementation(async (...args) => {
+    if (args[2] === "runtime-egress") throw new Error("container not found");
+    return (exec as NonNullable<typeof exec>)(...args);
+  });
+
+  await manager.releaseRun(run);
+
+  expect(deletedPods).toEqual([]);
+});

@@ -2049,11 +2049,9 @@ class AgentRuntimeManager {
    * told to stop forwarding this turn, or for a retained terminal keeps its
    * copy; then the Secret is emptied, so a replacement Pod starts with none,
    * but only while it still holds this turn: a later turn's credentials
-   * stay. A sidecar
-   * that cannot be reached does not stop the release: a user's or service
-   * account's credentials are already revoked, while an organization's
-   * gateway token, which outlives the run, stays usable from that Pod until
-   * it stops, as it did when the agent container held it.
+   * stay. A Pod whose sidecar cannot be told is deleted: an organization's
+   * gateway token outlives the run, and a warm Pod's sidecar mounts no
+   * Secret that emptying would take it from.
    */
   private async releaseEgressBundle(
     session: AgentRunRecord,
@@ -2081,22 +2079,10 @@ class AgentRuntimeManager {
         : undefined;
     // The sidecar first, so a Secret that cannot be emptied still leaves it
     // released.
-    if (podName && (!options.retain || (stored && holdsThisTurn)))
-      await this.tryDeliverEgressBundle({
-        session,
-        podName,
-        bundle:
-          options.retain && stored
-            ? stored
-            : Buffer.from(
-                JSON.stringify(
-                  emptyEgressBundle(
-                    session.taskId,
-                    resolveAgentRunEgress().upstream,
-                  ),
-                ),
-              ),
-      });
+    if (pod && podName && options.retain && stored && holdsThisTurn)
+      await this.tryDeliverEgressBundle({ session, podName, bundle: stored });
+    if (pod && podName && !options.retain)
+      await this.releaseSidecarOrPod(session, pod);
     if (holdsThisTurn)
       await this.emptyEgressSecret(session, secret.metadata?.resourceVersion);
   }
@@ -2148,6 +2134,45 @@ class AgentRuntimeManager {
     throw new Error("The run's egress Secret kept changing during its release");
   }
 
+  /**
+   * Tell the sidecar to stop forwarding this turn; delete its Pod when it
+   * cannot be told. The UID precondition keeps a newer Pod under the same
+   * name, and a delete that fails fails the release, so it is retried.
+   */
+  private async releaseSidecarOrPod(
+    session: AgentRunRecord,
+    pod: k8s.V1Pod,
+  ): Promise<void> {
+    const podName = pod.metadata?.name as string;
+    try {
+      await this.deliverEgressBundle({
+        session,
+        podName,
+        bundle: Buffer.from(
+          JSON.stringify(
+            emptyEgressBundle(session.taskId, resolveAgentRunEgress().upstream),
+          ),
+        ),
+      });
+      return;
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        "Could not release an Agent Runtime egress sidecar; deleting its Pod",
+      );
+    }
+    await this.requireClients()
+      .coreApi.deleteNamespacedPod({
+        name: podName,
+        namespace: session.runtimeScope,
+        body: { preconditions: { uid: pod.metadata?.uid } },
+      })
+      .catch((error) => {
+        if (!isK8sNotFoundError(error) && !isK8sConflictError(error))
+          throw error;
+      });
+  }
+
   private async tryDeliverEgressBundle(params: {
     session: AgentRunRecord;
     podName: string;
@@ -2158,7 +2183,7 @@ class AgentRuntimeManager {
     } catch (error) {
       logger.warn(
         { error, sessionId: params.session.id, taskId: params.session.taskId },
-        "Could not update the Agent Runtime egress sidecar while releasing a run",
+        "Could not hand a retained Agent Runtime terminal's sidecar its credentials",
       );
     }
   }

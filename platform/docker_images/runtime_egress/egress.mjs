@@ -27,7 +27,7 @@
 // before any agent container does, keeps the copy in its own volume across
 // restarts, and resolves the platform only from that copy.
 //
-// The bundle `{taskId, upstream, replacements: [[placeholder, value, paths]]}`
+// The bundle `{taskId, upstream, replacements: [[placeholder, value, paths, headers]]}`
 // arrives two ways:
 // - a Secret volume, present when a Pod is created for a run (its first turn);
 // - `write-bundle`, run by the platform over exec for every later turn and for
@@ -77,7 +77,8 @@ const HOP_BY_HOP = new Set([
   "host",
 ]);
 
-// The only headers a credential is put into.
+// The only headers a credential is ever put into; each credential names which
+// of them it takes.
 const CREDENTIAL_HEADERS = new Set([
   "authorization",
   "x-api-key",
@@ -121,15 +122,17 @@ export function parseBundle(text) {
   for (const entry of bundle.replacements) {
     if (
       !Array.isArray(entry) ||
-      entry.length !== 3 ||
+      entry.length !== 4 ||
       !entry
         .slice(0, 2)
         .every((part) => typeof part === "string" && /^[\x21-\x7e]+$/.test(part)) ||
       !Array.isArray(entry[2]) ||
-      !entry[2].every((path) => typeof path === "string" && /^\/[\x21-\x7e]*$/.test(path))
+      !entry[2].every((path) => typeof path === "string" && /^\/[\x21-\x7e]*$/.test(path)) ||
+      !Array.isArray(entry[3]) ||
+      !entry[3].every((header) => CREDENTIAL_HEADERS.has(header))
     )
       throw new Error(
-        "bundle.replacements must hold [placeholder, value, paths] entries of visible ASCII, paths starting with /",
+        "bundle.replacements must hold [placeholder, value, paths, headers] entries of visible ASCII, paths starting with /, headers among the authentication headers",
       );
   }
   return { taskId: bundle.taskId, upstream, replacements: bundle.replacements };
@@ -190,14 +193,15 @@ function withinPaths(pathname, paths) {
 }
 
 /**
- * A header value with its credential in place: only an authentication header
- * that is exactly a placeholder, or `Bearer <placeholder>`, sent to a path
- * that credential may reach. A placeholder anywhere else is refused.
+ * A header value with its credential in place: only a header the credential
+ * names, holding exactly its placeholder or `Bearer <placeholder>`, sent to a
+ * path the credential names. A placeholder anywhere else is refused: the
+ * platform passes some headers on to MCP servers when an Agent allows it.
  */
 function headerValue(lower, value, replacements, pathname) {
   const found = replacements.filter(([placeholder]) => value.includes(placeholder));
   if (found.length === 0) return value;
-  if (CREDENTIAL_HEADERS.has(lower) && found.length === 1) {
+  if (found.length === 1 && found[0][3].includes(lower)) {
     const [placeholder, real, paths] = found[0];
     const bearer = /^Bearer /i.exec(value)?.[0] ?? "";
     if (value === `${bearer}${placeholder}`) {
@@ -206,7 +210,7 @@ function headerValue(lower, value, replacements, pathname) {
       return `${bearer}${real}`;
     }
   }
-  throw new Refusal(400, "Run credentials are only added to authentication headers.");
+  throw new Refusal(400, "This run credential is not added to this header.");
 }
 
 /**

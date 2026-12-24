@@ -14,6 +14,9 @@ const PLACEHOLDER = "archestra-egress-virtual-key-task-1";
 const SECRET = "arch_real_virtual_key";
 const GATEWAY_PLACEHOLDER = "archestra-egress-gateway-token-task-1";
 const GATEWAY_SECRET = "arch_real_gateway_token";
+// The headers each credential is sent in, as the platform names them.
+const VIRTUAL_KEY_HEADERS = ["authorization", "x-api-key", "x-archestra-virtual-key"];
+const GATEWAY_HEADERS = ["authorization"];
 
 /** A stand-in for the platform API that records what reaches it. */
 async function startUpstream(handler) {
@@ -79,7 +82,7 @@ function podDirs(hosts = "127.0.0.1 localhost\n") {
   return dirs;
 }
 
-function bundle(upstream, replacements = [[PLACEHOLDER, SECRET, ["/v1"]]]) {
+function bundle(upstream, replacements = [[PLACEHOLDER, SECRET, ["/v1"], VIRTUAL_KEY_HEADERS]]) {
   return JSON.stringify({ taskId: "task-1", upstream, replacements });
 }
 
@@ -108,7 +111,7 @@ describe("egress sidecar", () => {
   after(() => egress.server.close());
 
   test("swaps placeholders in header values only, under the upstream path", async () => {
-    writeBundle(bundle(`${upstream.url}/base/`, [[PLACEHOLDER, SECRET, ["/base/v1/mcp"]]]), dirs);
+    writeBundle(bundle(`${upstream.url}/base/`, [[PLACEHOLDER, SECRET, ["/base/v1/mcp"], VIRTUAL_KEY_HEADERS]]), dirs);
     const response = await send({
       port: egress.port,
       path: "/v1/mcp/agent?x=1",
@@ -150,7 +153,7 @@ describe("egress sidecar", () => {
   test("the exec-written bundle wins over the Secret volume", async () => {
     writeFileSync(
       join(dirs.secretDir, "bundle.json"),
-      bundle(upstream.url, [[PLACEHOLDER, "stale", ["/v1"]]]),
+      bundle(upstream.url, [[PLACEHOLDER, "stale", ["/v1"], VIRTUAL_KEY_HEADERS]]),
     );
     writeBundle(bundle(upstream.url), dirs);
     await send({
@@ -194,7 +197,7 @@ describe("egress sidecar", () => {
     assert.equal(upstream.seen.length, 0);
 
     writeBundle(
-      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"]]] }),
+      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"], VIRTUAL_KEY_HEADERS]] }),
       dirs,
     );
     const next = await send({
@@ -223,7 +226,7 @@ describe("egress sidecar", () => {
 
   test("a late release of an earlier turn leaves the current turn's credentials", async () => {
     writeBundle(
-      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"]]] }),
+      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET, ["/v1"], VIRTUAL_KEY_HEADERS]] }),
       dirs,
     );
     writeBundle(bundle(upstream.url, []), dirs);
@@ -241,12 +244,15 @@ describe("egress sidecar", () => {
     ["another header", { "anthropic-beta": PLACEHOLDER, authorization: `Bearer ${PLACEHOLDER}` }],
     ["an authentication header that holds more than the placeholder", { authorization: `Bearer x${PLACEHOLDER}` }],
     ["two placeholders in one header", { authorization: `Bearer ${PLACEHOLDER} ${GATEWAY_PLACEHOLDER}` }],
+    // An Agent may pass x-api-key on to its MCP servers; the gateway token
+    // only ever goes in Authorization.
+    ["an authentication header the credential does not name", { "x-api-key": GATEWAY_PLACEHOLDER }],
   ])
     test(`refuses a placeholder in ${name}`, async () => {
       writeBundle(
         bundle(upstream.url, [
-          [PLACEHOLDER, SECRET, ["/v1"]],
-          [GATEWAY_PLACEHOLDER, GATEWAY_SECRET, ["/v1"]],
+          [PLACEHOLDER, SECRET, ["/v1"], VIRTUAL_KEY_HEADERS],
+          [GATEWAY_PLACEHOLDER, GATEWAY_SECRET, ["/v1"], GATEWAY_HEADERS],
         ]),
         dirs,
       );
@@ -258,8 +264,8 @@ describe("egress sidecar", () => {
   test("sends each credential only to the paths it names, and no other path at all", async () => {
     writeBundle(
       bundle(upstream.url, [
-        [PLACEHOLDER, SECRET, ["/v1/anthropic/agent"]],
-        [GATEWAY_PLACEHOLDER, GATEWAY_SECRET, ["/v1/mcp/agent"]],
+        [PLACEHOLDER, SECRET, ["/v1/anthropic/agent"], VIRTUAL_KEY_HEADERS],
+        [GATEWAY_PLACEHOLDER, GATEWAY_SECRET, ["/v1/mcp/agent"], GATEWAY_HEADERS],
       ]),
       dirs,
     );
@@ -446,14 +452,18 @@ describe("writeBundle", () => {
     ],
     [
       "a path that is not absolute",
-      JSON.stringify({ taskId: "t", upstream: "http://p", replacements: [["a", "b", ["v1"]]] }),
+      JSON.stringify({ taskId: "t", upstream: "http://p", replacements: [["a", "b", ["v1"], ["authorization"]]] }),
+    ],
+    [
+      "a header that is not an authentication header",
+      JSON.stringify({ taskId: "t", upstream: "http://p", replacements: [["a", "b", ["/v1"], ["anthropic-beta"]]] }),
     ],
     [
       "a value with a line break",
       JSON.stringify({
         taskId: "t",
         upstream: "http://p",
-        replacements: [["a", "b\r\nX-Injected: 1", ["/v1"]]],
+        replacements: [["a", "b\r\nX-Injected: 1", ["/v1"], ["authorization"]]],
       }),
     ],
   ])

@@ -54,6 +54,7 @@ const bundleFor = (taskId: string) =>
         `archestra-egress-virtual-key-${taskId}`,
         "arch_real",
         ["/v1/anthropic/agent"],
+        ["authorization"],
       ],
     ],
   });
@@ -65,6 +66,7 @@ let secrets: Map<string, Record<string, string>>;
 // Bumped on every write, so a stale resourceVersion conflicts as it would.
 let secretVersions: Map<string, number>;
 let podLabels: Record<string, string>;
+let deletedPods: Array<{ name: string; uid?: string }>;
 
 const test = base.extend<{ run: AgentRunRecord }>({
   run: async ({ makeOrganization, makeUser, makeAgent }, use) => {
@@ -101,6 +103,7 @@ beforeEach(() => {
   secrets = new Map();
   secretVersions = new Map();
   podLabels = {};
+  deletedPods = [];
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
   vi.spyOn(KubeConfig.prototype, "loadFromDefault").mockImplementation(
     function (this: KubeConfig) {
@@ -181,7 +184,7 @@ beforeEach(() => {
       HttpResponse.json({
         items: [
           {
-            metadata: { name: "worker", labels: podLabels },
+            metadata: { name: "worker", uid: "worker-uid", labels: podLabels },
             spec: { containers: [], initContainers: [sidecar] },
             status: { phase: "Running" },
           },
@@ -189,6 +192,16 @@ beforeEach(() => {
       }),
     ),
     http.patch(`${podsUrl}/:name`, () => HttpResponse.json({})),
+    http.delete(`${podsUrl}/:name`, async ({ params, request }) => {
+      const body = (await request.json()) as {
+        preconditions?: { uid?: string };
+      };
+      deletedPods.push({
+        name: String(params.name),
+        uid: body.preconditions?.uid,
+      });
+      return HttpResponse.json({});
+    }),
   );
 });
 afterEach(() => {
@@ -289,9 +302,7 @@ test("a late release of an earlier turn leaves the next turn's credentials store
   });
 });
 
-test("a sidecar that cannot be reached does not stop a release", async ({
-  run,
-}) => {
+test("a Pod whose sidecar cannot be released is deleted", async ({ run }) => {
   secrets.set("egress-test-egress-credentials", {
     "bundle.json": base64(bundleFor(run.taskId)),
   });
@@ -303,6 +314,9 @@ test("a sidecar that cannot be reached does not stop a release", async ({
 
   await manager.releaseRun(run);
 
+  // A warm Pod's sidecar mounts no Secret, and an organization's gateway
+  // token outlives the run.
+  expect(deletedPods).toEqual([{ name: "worker", uid: "worker-uid" }]);
   expect(secrets.get("egress-test-egress-credentials")).toEqual({
     "bundle.json": "",
   });

@@ -65,16 +65,24 @@ describe("applyEgressSidecar", () => {
       upstream: egress.upstream,
       // Each credential goes only to the endpoints that take it.
       replacements: [
-        ["archestra-egress-virtual-key-task-1", virtualKey, llmPaths],
+        [
+          "archestra-egress-virtual-key-task-1",
+          virtualKey,
+          llmPaths,
+          ["authorization", "x-api-key", "x-archestra-virtual-key"],
+        ],
+        // The gateway may pass other headers on to MCP servers.
         [
           "archestra-egress-gateway-token-task-1",
           gatewayToken,
           ["/v1/mcp/agent-1"],
+          ["authorization"],
         ],
         [
           "archestra-egress-runtime-binding-task-1",
           binding,
           [...llmPaths, "/v1/mcp/agent-1"],
+          ["x-archestra-runtime-binding"],
         ],
       ],
     });
@@ -103,7 +111,12 @@ describe("applyEgressSidecar", () => {
       ANTHROPIC_CUSTOM_HEADERS: `X-Archestra-Run-Id: ${taskId}\nX-Archestra-Virtual-Key: archestra-egress-virtual-key-task-1`,
     });
     expect(result.bundle.replacements).toEqual([
-      ["archestra-egress-virtual-key-task-1", virtualKey, []],
+      [
+        "archestra-egress-virtual-key-task-1",
+        virtualKey,
+        [],
+        ["authorization", "x-api-key", "x-archestra-virtual-key"],
+      ],
     ]);
   });
 

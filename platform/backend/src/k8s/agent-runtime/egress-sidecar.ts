@@ -61,10 +61,24 @@ const CREDENTIAL_ENDPOINTS: Record<CredentialKind, PlatformEndpoint[]> = {
   "runtime-binding": ["llm-proxy", "mcp-gateway"],
 };
 
+/**
+ * The headers each credential is sent in. The gateway passes headers an
+ * Agent allows on to its MCP servers, so the gateway token goes only in
+ * Authorization, and the runtime binding only in its own header, which the
+ * gateway never passes on.
+ */
+const CREDENTIAL_HEADERS: Record<CredentialKind, string[]> = {
+  "virtual-key": ["authorization", "x-api-key", "x-archestra-virtual-key"],
+  "gateway-token": ["authorization"],
+  "runtime-binding": ["x-archestra-runtime-binding"],
+};
+
 export type AgentRuntimeEgressBundle = {
   taskId: string;
   upstream: string;
-  replacements: Array<[placeholder: string, value: string, paths: string[]]>;
+  replacements: Array<
+    [placeholder: string, value: string, paths: string[], headers: string[]]
+  >;
 };
 
 /**
@@ -154,7 +168,7 @@ export function applyEgressSidecar(
         const paths = CREDENTIAL_ENDPOINTS[kind].flatMap((endpoint) => [
           ...endpointPaths[endpoint],
         ]);
-        return [placeholder, value, paths];
+        return [placeholder, value, paths, CREDENTIAL_HEADERS[kind]];
       }),
     },
   };

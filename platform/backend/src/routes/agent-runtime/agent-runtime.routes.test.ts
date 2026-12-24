@@ -11,6 +11,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { agentRuntimeManager } from "@/k8s/agent-runtime";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
+import logger from "@/logging";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import {
   A2AContextModel,
@@ -1949,6 +1950,7 @@ describe("Agent Runtime routes", () => {
     });
     await AgentRunModel.close({ id: run.id });
     await createWorkspace({ run, state: "suspended" });
+    const warn = vi.spyOn(logger, "warn");
 
     const failed = await app.inject({
       method: "DELETE",
@@ -1957,6 +1959,13 @@ describe("Agent Runtime routes", () => {
     expect(failed.statusCode).toBe(500);
     expect(failed.json().error.message).toBe(
       "Couldn't finish deleting this run's saved files. Try deleting it again.",
+    );
+    // The failure behind the 500 is logged, not discarded.
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: expect.objectContaining({ message: "volume API unavailable" }),
+      }),
+      "Workspace deletion incomplete; reconciliation will retry cleanup",
     );
     expect(await A2ATaskModel.findById(run.taskId)).not.toBeNull();
     expect(

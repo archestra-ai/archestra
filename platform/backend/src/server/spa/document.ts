@@ -47,6 +47,18 @@ export function parseFavicon(
 }
 
 /**
+ * Whether an `index.html` has the root tag and head placeholder that
+ * `renderDocument` fills, as the Archestra frontend's build and dev server
+ * write it. Another site's page, or a hand-edited file, lacks them.
+ */
+export function isFillableTemplate(template: string): boolean {
+  return (
+    template.includes(DOCUMENT_HTML_OPEN_TAG) &&
+    template.includes(DOCUMENT_HEAD_PLACEHOLDER)
+  );
+}
+
+/**
  * Fills the built `index.html` for one request: the theme's class on the
  * root element, so the first paint is in the organization's theme; the
  * favicon; a preload of the theme's font; and the boot data the app starts
@@ -93,10 +105,7 @@ export function renderDocument(params: {
     .filter(Boolean)
     .join("\n    ");
 
-  if (
-    !template.includes(DOCUMENT_HTML_OPEN_TAG) ||
-    !template.includes(DOCUMENT_HEAD_PLACEHOLDER)
-  ) {
+  if (!isFillableTemplate(template)) {
     throw new Error(
       "The frontend's index.html lacks the root tag or head placeholder the backend fills",
     );

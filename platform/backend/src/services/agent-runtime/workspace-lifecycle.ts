@@ -38,11 +38,14 @@ export async function deleteFinishedRunWorkspace(params: {
   } catch (error) {
     // The run is kept, so a retry, and the reconciler, still find its
     // credentials to revoke.
-    if (error instanceof ApiError && error.statusCode >= 500)
-      throw new ApiError(
+    if (error instanceof ApiError && error.statusCode >= 500) {
+      const apiError = new ApiError(
         error.statusCode,
         "Couldn't finish deleting this run's saved files. Try deleting it again.",
       );
+      apiError.cause = error;
+      throw apiError;
+    }
     throw error;
   }
 }
@@ -102,17 +105,20 @@ export async function deleteAgentWorkspace(params: {
       from: "deleting",
       to: "deleted",
     });
-  } catch {
+  } catch (error) {
     // All cleanup operations tolerate already-absent resources. Keep the
     // durable intent even when only part of the infrastructure was removed.
     logger.warn(
-      { workspaceId: workspace.id },
+      { workspaceId: workspace.id, error },
       "Workspace deletion incomplete; reconciliation will retry cleanup",
     );
-    throw new ApiError(
+    const apiError = new ApiError(
       500,
       "Saved file deletion will retry automatically; you can also retry this request",
     );
+    // Error reporting shows the failure behind the 500, not only its wording.
+    apiError.cause = error;
+    throw apiError;
   }
   return { previousState: workspace.state, state: "deleted" as const };
 }

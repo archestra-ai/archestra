@@ -172,8 +172,8 @@ export function backdateKnowledgeFiles(state: SeedState): void {
     [
       `UPDATE kb_directories SET created_at = now() - interval '45 days' WHERE organization_id = ${sql(state.organization.id)} AND name IN (${KNOWLEDGE_DIRECTORIES.map(sql).join(", ")});`,
       ...KNOWLEDGE_FILES.map(
-      (file, index) =>
-        `UPDATE kb_files SET created_at = now() - make_interval(hours => ${3 + index * 29}) WHERE organization_id = ${sql(state.organization.id)} AND filename = ${sql(file.filename)};`,
+        (file, index) =>
+          `UPDATE kb_files SET created_at = now() - make_interval(hours => ${3 + index * 29}) WHERE organization_id = ${sql(state.organization.id)} AND filename = ${sql(file.filename)};`,
       ),
     ].join("\n"),
   );
@@ -235,7 +235,9 @@ function seedYells(state: SeedState): void {
   const organizationId = state.organization.id;
   runSql(
     YELLS.map(
-      (yell) => `INSERT INTO openappa_yells (id, organization_id, caller_id, session_id, tool_call_id, message, with_trajectory, superyell, created_at)
+      (
+        yell,
+      ) => `INSERT INTO openappa_yells (id, organization_id, caller_id, session_id, tool_call_id, message, with_trajectory, superyell, created_at)
 VALUES (${sql(yell.id)}, ${sql(organizationId)}, ${sql(`user:${state.users[yell.user]}`)}, ${sql(`docs-yell-session-${yell.id}`)}, ${sql(`docs-yell-call-${yell.id}`)}, ${sql(yell.message)}, false, ${yell.superyell}, now() - make_interval(mins => ${yell.minutesAgo}))
 ON CONFLICT (id) DO UPDATE SET caller_id = EXCLUDED.caller_id, message = EXCLUDED.message, created_at = EXCLUDED.created_at;`,
     ).join("\n"),
@@ -256,7 +258,11 @@ function seedUsage(state: SeedState): void {
       stream.agent
         ? sql(state.agents[stream.agent])
         : `(SELECT id::text FROM agents WHERE agent_type = 'llm_proxy' AND organization_id = ${sql(state.organization.id)} LIMIT 1)`,
-      stream.client ? sql(stream.client) : stream.agent ? sql(state.agents[stream.agent]) : "NULL",
+      stream.client
+        ? sql(stream.client)
+        : stream.agent
+          ? sql(state.agents[stream.agent])
+          : "NULL",
       sql(stream.type),
       sql(stream.model),
       sql(stream.billingMode),
@@ -401,12 +407,18 @@ function seedAutoRoutingHistory(state: SeedState): void {
   let lower = 0;
   const kinds = history.kinds
     .map((kind) => {
-      const row = [lower, lower + kind.share, ...kind.tierNeeded, ...kind.requests];
+      const row = [
+        lower,
+        lower + kind.share,
+        ...kind.tierNeeded,
+        ...kind.requests,
+      ];
       lower += kind.share;
       return `(${row.join(", ")})`;
     })
     .join(",\n    ");
-  const between = ([min, max]: readonly [number, number]) => `(${min} + random() * ${max - min})::int`;
+  const between = ([min, max]: readonly [number, number]) =>
+    `(${min} + random() * ${max - min})::int`;
   const { request } = history;
   const total = "(k.p0 * s.a + k.p1 * s.b + k.p2 * s.c)";
   runSql(`BEGIN;
@@ -457,13 +469,17 @@ const ROUTING_SESSION_PREFIX = "docs-routing-";
  * and local Tilt's PostgreSQL pod when it does not.
  */
 function psqlCommand(): string {
-  if (process.env.DOCS_SCREENSHOTS_PSQL) return process.env.DOCS_SCREENSHOTS_PSQL;
+  if (process.env.DOCS_SCREENSHOTS_PSQL)
+    return process.env.DOCS_SCREENSHOTS_PSQL;
   const liteRunning = (() => {
     try {
       return (
-        execSync("docker ps --filter name=^archestra-lite$ --format '{{.Names}}'", {
-          stdio: ["ignore", "pipe", "ignore"],
-        })
+        execSync(
+          "docker ps --filter name=^archestra-lite$ --format '{{.Names}}'",
+          {
+            stdio: ["ignore", "pipe", "ignore"],
+          },
+        )
           .toString()
           .trim() === "archestra-lite"
       );
@@ -477,7 +493,10 @@ function psqlCommand(): string {
 }
 
 function runSql(statement: string): void {
-  execSync(psqlCommand(), { input: statement, stdio: ["pipe", "inherit", "inherit"] });
+  execSync(psqlCommand(), {
+    input: statement,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
 }
 
 function sql(value: string | null): string {

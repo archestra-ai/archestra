@@ -1140,7 +1140,7 @@ describe("battery helper bridge", () => {
       await expectSharedKeyAlone(async () => ({ ok: true }));
     });
 
-    test("says what is wrong with the person's own key when the shared key alone is not enough", async ({
+    test("says what is wrong with the person's own connection when the shared key alone is not enough", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
     }) => {
@@ -1166,10 +1166,15 @@ describe("battery helper bridge", () => {
           version: 1,
           refusal: { principal: { credential_missing: OWN } },
         },
+        diagnostics: "no key",
       };
 
-      // They have no connection.
-      expect(await ask()).toMatchObject(connect);
+      // They have no connection to repair, so the helper's failure stands.
+      expect(await ask()).toMatchObject({
+        kind: "failed",
+        cause: "helper_exited",
+        diagnostics: "no key",
+      });
       // Theirs no longer signs in.
       const connection = await makeMcpServer({
         catalogId,
@@ -1190,6 +1195,7 @@ describe("battery helper bridge", () => {
         kind: "failed",
         cause: "credential",
         reason: "the person has more than one connection to this server",
+        diagnostics: "no key",
       });
     });
 

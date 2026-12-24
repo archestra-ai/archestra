@@ -314,8 +314,8 @@ class OpenAppaHelperBridge {
       }
       const diagnostics = helperDiagnostics(executed.stderr);
       if (executed.timedOut) return { kind: "timed_out", diagnostics };
-      // The shared key alone was not enough, so what is wrong with the person's
-      // own key is what they can repair.
+      // The shared key alone was not enough, so the person's own connection,
+      // which is known to be broken, is what they can repair.
       if (executed.exitCode !== 0 && person.ownKeyFailure) {
         logger.warn(
           {
@@ -326,7 +326,7 @@ class OpenAppaHelperBridge {
           },
           "OpenAPPA battery helper failed on the shared key alone",
         );
-        return person.ownKeyFailure;
+        return { ...person.ownKeyFailure, diagnostics };
       }
       if (executed.exitCode !== 0)
         return {
@@ -396,7 +396,8 @@ class OpenAppaHelperBridge {
    * does not run. The same goes for a person whose own key is missing, expired
    * or unreadable, unless the binding names a shared key that serves such
    * people and it has a value. `ownKeyFailure` then says what is wrong with
-   * their own key, in case the shared one is not enough for the helper.
+   * their connection, in case the shared key is not enough for the helper. A
+   * person without a connection has none to repair.
    */
   private async resolvePerson(input: {
     params: HelperRequest;
@@ -412,7 +413,7 @@ class OpenAppaHelperBridge {
     | {
         principal: string | null;
         secretEnv: Array<{ name: string; value: string }>;
-        ownKeyFailure?: HelperConsultOutcome;
+        ownKeyFailure?: OwnKeyFailure;
       }
     | { outcome: HelperConsultOutcome }
   > {
@@ -473,10 +474,8 @@ class OpenAppaHelperBridge {
           `the battery is attached to several MCP servers, and only a shared key${fallback ? ` (${fallback})` : ""} can answer a question that names no tool`,
         ),
       );
-    /** The shared key alone, for a person whose own key they can repair. */
-    const sharedKeyFor = async (ownKeyFailure: {
-      outcome: HelperConsultOutcome;
-    }) => {
+    /** The shared key alone, for a person whose own connection is broken. */
+    const sharedKeyFor = async (ownKeyFailure: { outcome: OwnKeyFailure }) => {
       const served = await sharedKeyOr(() => ownKeyFailure);
       return "outcome" in served
         ? served
@@ -528,6 +527,7 @@ class OpenAppaHelperBridge {
       case "key":
         return { principal, secretEnv: [{ name: variable, value: own.key }] };
       case "not_connected":
+        return sharedKeyOr(() => refuse({ credential_missing: variable }));
       case "expired":
         return sharedKeyFor(refuse({ credential_missing: variable }));
       case "unusable": {
@@ -637,6 +637,11 @@ class OpenAppaHelperBridge {
 }
 
 export const openappaHelperBridge = new OpenAppaHelperBridge();
+
+type OwnKeyFailure = Extract<
+  HelperConsultOutcome,
+  { kind: "answered" | "failed" }
+>;
 
 type ConsultedServer =
   | { kind: "server"; catalogId: string }

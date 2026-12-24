@@ -418,7 +418,7 @@ describe("built files", () => {
     );
 
     expect(() => builtFrontend(dist)).toThrow(
-      /is not the Archestra frontend's build/,
+      /is not a frontend build this server can serve/,
     );
   });
 });

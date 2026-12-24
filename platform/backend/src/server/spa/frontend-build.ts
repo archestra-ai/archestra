@@ -51,7 +51,7 @@ export function builtFrontend(distDir: string): FrontendSource {
   const template = readFileSync(path.join(distDir, "index.html"), "utf8");
   if (!isFillableTemplate(template)) {
     throw new Error(
-      `${path.join(distDir, "index.html")} is not the Archestra frontend's build: it lacks the root tag or head placeholder the backend fills. Point ARCHESTRA_FRONTEND_DIST_DIR at the frontend's build output, or rebuild it (pnpm --dir frontend build).`,
+      `${path.join(distDir, "index.html")} is not a frontend build this server can serve: it lacks the root tag or head placeholder the backend fills. Point ARCHESTRA_FRONTEND_DIST_DIR at the frontend's build output, or rebuild it (pnpm --dir frontend build).`,
     );
   }
   const manifest = JSON.parse(
@@ -111,7 +111,7 @@ export function devServerFrontend(params: {
         throw Object.assign(
           new ApiError(
             502,
-            `The server at ${params.devServerUrl} (ARCHESTRA_FRONTEND_DEV_SERVER_URL) answered an index.html that is not the Archestra frontend's. Point the setting at the frontend dev server, or unset it to serve the built frontend.`,
+            `The server at ${params.devServerUrl} (ARCHESTRA_FRONTEND_DEV_SERVER_URL) answered an index.html that is not this app's frontend. Point the setting at the frontend dev server, or unset it to serve the built frontend.`,
           ),
           { upstream: true },
         );

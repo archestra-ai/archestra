@@ -48,7 +48,7 @@ export function parseFavicon(
 
 /**
  * Whether an `index.html` has the root tag and head placeholder that
- * `renderDocument` fills, as the Archestra frontend's build and dev server
+ * `renderDocument` fills, as the frontend's build and dev server
  * write it. Another site's page, or a hand-edited file, lacks them.
  */
 export function isFillableTemplate(template: string): boolean {

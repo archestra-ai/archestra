@@ -549,11 +549,9 @@ export async function buildAgentRunLaunchSpec(params: {
     ],
   });
   const secretEnv: Record<string, string> = {
-    ARCHESTRA_MCP_GATEWAY_TOKEN: gatewayToken,
     ...(usesClaudeCodeSubscription
       ? { CLAUDE_CODE_OAUTH_TOKEN: virtualKeyValue }
       : {}),
-    ...(virtualKey ? { ARCHESTRA_VIRTUAL_KEY: virtualKeyValue } : {}),
     ...(!isClaudeCodeBedrock && !usesClaudeCodeSubscription
       ? {
           // Maintained and bring-your-own CLIs read the provider variables,
@@ -570,6 +568,10 @@ export async function buildAgentRunLaunchSpec(params: {
     ),
     ...(task ? { ARCHESTRA_AGENT_RUNTIME_TASK: task } : {}),
     ...credentialEnv,
+    // Archestra's own credentials come after the Agent's: a credential the
+    // Agent declares under one of these names cannot stand in for them.
+    ARCHESTRA_MCP_GATEWAY_TOKEN: gatewayToken,
+    ...(virtualKey ? { ARCHESTRA_VIRTUAL_KEY: virtualKeyValue } : {}),
     ...(isClaudeCodeBedrock
       ? { AWS_BEARER_TOKEN_BEDROCK: virtualKeyValue }
       : {}),

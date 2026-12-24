@@ -20,6 +20,8 @@
 // - `write-bundle`, run by the platform over exec for every later turn and for
 //   warm Pods. That file wins whenever it exists, so no clock decides between
 //   them.
+// A bundle with no replacements releases its turn: from then on this Pod
+// refuses that turn's credentials, whichever write arrives last.
 //
 // Subcommands: `serve` (default), `healthcheck` (startup probe),
 // `write-bundle` (reads a bundle on stdin and writes it atomically).
@@ -66,8 +68,8 @@ export function parseBundle(text) {
   const bundle = JSON.parse(text);
   if (!bundle || typeof bundle !== "object" || Array.isArray(bundle))
     throw new Error("bundle must be an object");
-  if (typeof bundle.taskId !== "string" || bundle.taskId === "")
-    throw new Error("bundle.taskId must be a non-empty string");
+  if (typeof bundle.taskId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(bundle.taskId))
+    throw new Error("bundle.taskId must be 1-128 letters, digits, dots, dashes or underscores");
   if (typeof bundle.upstream !== "string")
     throw new Error("bundle.upstream must be a string");
   const upstream = new URL(bundle.upstream);
@@ -101,12 +103,29 @@ export function readBundle({ liveDir = LIVE_DIR, secretDir = SECRET_DIR } = {}) 
   return text === "" ? null : parseBundle(text);
 }
 
+/**
+ * Write the bundle in force. An empty bundle releases its turn: it leaves a
+ * marker first, and a bundle with credentials for a released turn is replaced
+ * by an empty one and refused. The marker is checked after the rename, so a
+ * release and a late delivery end with no credentials in either order.
+ */
 export function writeBundle(text, { liveDir = LIVE_DIR } = {}) {
-  parseBundle(text);
+  const bundle = parseBundle(text);
   mkdirSync(liveDir, { recursive: true, mode: 0o700 });
+  const released = join(liveDir, `released-${bundle.taskId}`);
+  const release = bundle.replacements.length === 0;
+  if (release) writeFileSync(released, "", { mode: 0o600 });
+  replaceLiveBundle(liveDir, text);
+  if (release || !existsSync(released)) return;
+  replaceLiveBundle(liveDir, JSON.stringify({ ...JSON.parse(text), replacements: [] }));
+  throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
+}
+
+function replaceLiveBundle(liveDir, text) {
   const target = join(liveDir, BUNDLE_FILE);
-  writeFileSync(`${target}.tmp`, text, { mode: 0o600 });
-  renameSync(`${target}.tmp`, target);
+  const temporary = `${target}.${process.pid}.tmp`;
+  writeFileSync(temporary, text, { mode: 0o600 });
+  renameSync(temporary, target);
 }
 
 function replacePlaceholders(value, replacements) {

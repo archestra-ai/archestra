@@ -171,6 +171,25 @@ describe("egress sidecar", () => {
       assert.equal(upstream.seen.length, 0);
     });
 
+  test("refuses a released turn's credentials that arrive late, and takes the next turn's", async () => {
+    writeBundle(bundle(upstream.url, []), dirs);
+    assert.throws(() => writeBundle(bundle(upstream.url), dirs), /task-1 was released/);
+    const refused = await send({ port: egress.port, path: "/" });
+    assert.equal(refused.status, 503);
+    assert.equal(upstream.seen.length, 0);
+
+    writeBundle(
+      JSON.stringify({ taskId: "task-2", upstream: upstream.url, replacements: [[PLACEHOLDER, SECRET]] }),
+      dirs,
+    );
+    const next = await send({
+      port: egress.port,
+      path: "/",
+      headers: { authorization: `Bearer ${PLACEHOLDER}` },
+    });
+    assert.equal(next.status, 200);
+  });
+
   test("refuses an absolute-form target naming another host", async () => {
     writeBundle(bundle(upstream.url), dirs);
     const socket = connect(egress.port, "127.0.0.1");

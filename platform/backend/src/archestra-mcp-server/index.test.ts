@@ -2,10 +2,12 @@
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME,
+  type ArchestraToolShortName,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
   TOOL_CREATE_HOOK_SHORT_NAME,
   TOOL_RUN_COMMAND_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
+  TOOL_STEER_AGENT_RUN_SHORT_NAME,
   TOOL_UPLOAD_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -97,22 +99,36 @@ describe("getAllArchestraMcpTools", () => {
   });
 
   test("copies each schema once per branding, and again when the brand changes", () => {
-    // A single tools/list can build this list once per tool, so copying every
-    // schema on each build is slow enough to notice.
+    // The list is rebuilt for every request that needs it, and copying every
+    // schema each time is slow enough to notice.
     config.enterpriseFeatures.fullWhiteLabeling = true;
-    const uploadSchemaFor = (appName: string) => {
-      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
-      const name = archestraMcpBranding.getToolName(
-        TOOL_UPLOAD_FILE_SHORT_NAME,
+    const propertiesOf = (shortName: ArchestraToolShortName) => {
+      const name = archestraMcpBranding.getToolName(shortName);
+      const tool = getArchestraMcpTools().find((entry) => entry.name === name);
+      return Object.entries(tool?.inputSchema.properties ?? {}).filter(
+        ([key]) => key !== "runtime_proof",
       );
-      return getAllArchestraMcpTools().find((tool) => tool.name === name)
-        ?.inputSchema;
     };
+    const setBrand = (appName: string) =>
+      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
 
-    const acme = uploadSchemaFor("Acme Copilot");
-    expect(acme).toBeDefined();
-    expect(uploadSchemaFor("Acme Copilot")).toBe(acme);
-    const globex = JSON.stringify(uploadSchemaFor("Globex"));
+    config.skillsSandbox.enabled = true;
+    setBrand("Acme Copilot");
+    for (const shortName of [
+      TOOL_UPLOAD_FILE_SHORT_NAME,
+      // Served with an extra `runtime_proof` argument.
+      TOOL_STEER_AGENT_RUN_SHORT_NAME,
+    ] as const) {
+      const first = propertiesOf(shortName);
+      const second = propertiesOf(shortName);
+      expect(first.length).toBeGreaterThan(0);
+      for (const [index, [, schema]] of first.entries()) {
+        expect(second[index]?.[1]).toBe(schema);
+      }
+    }
+
+    setBrand("Globex");
+    const globex = JSON.stringify(propertiesOf(TOOL_UPLOAD_FILE_SHORT_NAME));
     expect(globex).toContain("globex__");
     expect(globex).not.toContain("acme_copilot__");
   });

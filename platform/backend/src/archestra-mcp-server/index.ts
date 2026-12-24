@@ -383,27 +383,27 @@ function getHookToolNames(): ReadonlySet<string> {
 }
 
 export function getArchestraMcpTools() {
-  return brandTools(
-    getAllTools()
-      .filter((tool) => isToolRuntimeEnabled(tool.name))
-      .map((tool) => {
-        const short = archestraMcpBranding.getToolShortName(tool.name);
-        if (!short || !runtimeToolNames.has(short)) return tool;
-        return {
-          ...tool,
-          inputSchema: {
-            ...tool.inputSchema,
-            properties: {
-              ...tool.inputSchema.properties,
-              [RUNTIME_TOOL_PROOF_ARGUMENT]: {
-                type: "string",
-                description: "Source-session proof supplied by the proxy.",
-              },
-            },
-          },
-        };
-      }),
+  const tools = brandTools(
+    getAllTools().filter((tool) => isToolRuntimeEnabled(tool.name)),
   );
+  // Added after branding, which reuses its copy only for a schema it has seen.
+  return tools.map((tool) => {
+    const short = archestraMcpBranding.getToolShortName(tool.name);
+    if (!short || !runtimeToolNames.has(short)) return tool;
+    return {
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          ...tool.inputSchema.properties,
+          [RUNTIME_TOOL_PROOF_ARGUMENT]: {
+            type: "string",
+            description: "Source-session proof supplied by the proxy.",
+          },
+        },
+      },
+    };
+  });
 }
 
 /**
@@ -739,8 +739,8 @@ let brandedSchemas:
   | { branding: string; bySchema: WeakMap<object, object> }
   | undefined;
 
-// One request can build the tool list many times, so each schema is copied
-// once per branding and then shared.
+// The tool list is rebuilt for every request that needs it, from schemas that
+// never change, so each is copied once per branding and then shared.
 function schemaBrander() {
   const branding = JSON.stringify([
     archestraMcpBranding.toolPrefix,

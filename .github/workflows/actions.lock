@@ -105,6 +105,8 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'actions/upload-artifact@v7.0.2'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
+    '.github/workflows/enqueue-agent-runtime-update.yml':
+        - 'archestra-ai/.github@v1.54.0'
     '.github/workflows/fix-agent-runtime-update.yml': []
     '.github/workflows/issue-fixer-pr-state.yml':
         - 'actions/checkout@v7.0.1'

@@ -1,0 +1,122 @@
+name: Enqueue Agent Runtime Update
+
+# Puts the daily agent runtime CLI update pull request (update-client-versions.yml,
+# job agent-runtime) in the merge queue once the agent image validation passes
+# on it. The Validate agent-* builds are not required checks, so the updater
+# cannot turn on auto-merge when it opens the pull request: the queue would
+# take it before they finish.
+#
+# Only the updater's own commits are queued. A pull request that carries a fix
+# from the CI Fixer agent (fix-agent-runtime-update.yml) or from a person waits
+# for a person to review and merge it.
+#
+# workflow_run, because the App token's workload federation policy trusts only
+# this workflow file on main. Nothing here checks out or runs the pull request's
+# code: it reads the validation run and the pull request through the API.
+on: # zizmor: ignore[dangerous-triggers] see above: no pull request code runs.
+  workflow_run:
+    workflows: [Build Agent Catalog Images]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: enqueue-agent-runtime-update-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  enqueue:
+    name: Queue the validated update
+    # The updater's own pushes only; its App pushes, and its commits carry the
+    # verified archestra-automation-prs identity (configure-git-identity).
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_branch == 'automation/agent-runtime-clis' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login == 'archestra-automation-bot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # List the validation run's jobs.
+      pull-requests: read # Read the pull request and its commits.
+      id-token: write # Mints the GitHub App token through workload federation.
+    env:
+      GH_REPO: ${{ github.repository }}
+      BRANCH: automation/agent-runtime-clis
+      COMMIT_AUTHOR: archestra-automation-prs[bot]
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      # A run with the label missing skips every validation and still succeeds,
+      # so at least one Validate agent-* job must have passed.
+      - name: Check the validation and the pull request
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          owner="${GH_REPO%%/*}"
+          pr_line="$(gh api "repos/$GH_REPO/pulls?state=open&head=$owner:$BRANCH&base=main&per_page=1" \
+            --jq '.[0] // empty | [.number, .head.sha] | @tsv')"
+          if [[ -z "$pr_line" ]]; then
+            echo "No open pull request for $BRANCH."
+            exit 0
+          fi
+          IFS=$'\t' read -r pr pr_head <<<"$pr_line"
+          if [[ "$pr_head" != "$HEAD_SHA" ]]; then
+            echo "::notice::Pull request #$pr moved on to $pr_head; the validation of that commit decides."
+            exit 0
+          fi
+
+          validated="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '[.jobs[] | select((.name | startswith("Validate agent-")) and .conclusion == "success")] | length')"
+          if [[ "$validated" -eq 0 ]]; then
+            echo "::notice::Run $RUN_ID validated no agent image; nothing to queue."
+            exit 0
+          fi
+
+          foreign="$(gh api --paginate "repos/$GH_REPO/pulls/$pr/commits?per_page=100" \
+            --jq '.[] | select(.author.login != env.COMMIT_AUTHOR) | .sha[0:10]')"
+          if [[ -n "$foreign" ]]; then
+            echo "::notice::Pull request #$pr has commits the updater did not make ($(echo "$foreign" | paste -sd, -)); a person reviews and merges it."
+            exit 0
+          fi
+
+          echo "Pull request #$pr: $validated validation job(s) passed on $HEAD_SHA."
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+      # A queue entry made with the workflow's own token starts no merge-group
+      # CI, so the pull request is queued as the updater's own App.
+      - name: Generate automation token
+        if: steps.check.outputs.pr != ''
+        id: token
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
+        with:
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Queue the pull request
+        if: steps.check.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR: ${{ steps.check.outputs.pr }}
+        run: |
+          set -euo pipefail
+          # gh pr view has no isInMergeQueue field, and a queued pull request
+          # has no auto-merge request, so ask GraphQL for both.
+          # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
+          queued="$(gh api graphql -F owner="${GH_REPO%%/*}" -F name="${GH_REPO#*/}" -F number="$PR" -f query='
+            query($owner: String!, $name: String!, $number: Int!) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) { isInMergeQueue autoMergeRequest { enabledAt } }
+              }
+            }' --jq '.data.repository.pullRequest | .isInMergeQueue or .autoMergeRequest != null')"
+          if [[ "$queued" == "true" ]]; then
+            echo "Pull request #$PR is already queued."
+            exit 0
+          fi
+          gh pr merge "$PR" --auto
+          echo "::notice::Queued pull request #$PR."

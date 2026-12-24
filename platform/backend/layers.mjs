@@ -515,6 +515,7 @@ const layerTable = [
       "src/knowledge-base/connectors/linear/linear-connector.ts",
       "src/knowledge-base/connectors/mfiles/mfiles-connector.ts",
       "src/knowledge-base/connectors/notion/notion-connector.ts",
+      "src/knowledge-base/connectors/notion/notion-content.ts",
       "src/knowledge-base/connectors/onedrive/onedrive-connector.ts",
       "src/knowledge-base/connectors/outline/outline-connector.ts",
       "src/knowledge-base/connectors/perforce/perforce-connector.ts",

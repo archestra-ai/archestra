@@ -500593,7 +500593,6 @@
                   "required": [
                     "client_id",
                     "client_name",
-                    "client_uri",
                     "redirect_uris",
                     "grant_types",
                     "response_types",

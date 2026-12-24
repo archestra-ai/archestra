@@ -572,6 +572,13 @@ export const ConnectManifestSchema = z.object({
    */
   setupRefresh: z.boolean(),
   /**
+   * This deployment says which setups of a CLI grant still work
+   * (`POST /api/client-connections/setups/check`), so the program does not
+   * show an app as connected whose setup ended. Optional: a deployment of
+   * before has no such field, and its program shows what its receipts say.
+   */
+  setupCheck: z.boolean().optional(),
+  /**
    * This deployment redeems an approval for the CLI grant
    * (`POST /api/client-connections/grant`), so the program signs in with
    * one credential. Optional: a deployment of before has no such field, and

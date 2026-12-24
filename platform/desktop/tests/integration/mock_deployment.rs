@@ -106,6 +106,13 @@ struct Inner {
     grant_redeems: u32,
     /// The body of each registration of this device with the grant.
     device_links: Vec<Value>,
+    /// What the check says of each setup it knows: `null` (it works) or why
+    /// it ended.
+    setup_checks: BTreeMap<String, Value>,
+    /// The check answers this status instead.
+    setup_check_status: Option<StatusCode>,
+    /// The setups of each check, in order.
+    checked_setups: Vec<Value>,
 }
 
 impl Default for Inner {
@@ -150,6 +157,9 @@ impl Default for Inner {
             refresh_answers: std::collections::VecDeque::new(),
             grant_redeems: 0,
             device_links: Vec::new(),
+            setup_checks: BTreeMap::new(),
+            setup_check_status: None,
+            checked_setups: Vec::new(),
         }
     }
 }
@@ -183,6 +193,7 @@ impl MockDeployment {
             .route("/api/client-connections/result", post(result))
             .route("/api/client-connections/grant", post(grant))
             .route("/api/client-connections/setups", post(prepare))
+            .route("/api/client-connections/setups/check", post(check_setups))
             .route("/api/auth/oauth2/token", post(connect_token))
             .route("/api/desktop-devices/grant", post(device_link))
             .route("/v1/health", get(health))
@@ -217,6 +228,21 @@ impl MockDeployment {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().expect("the mock state")
+    }
+
+    /// What the check says of a setup from now on: `null`, or why it ended.
+    pub fn check_says(&self, setup_id: &str, ended: Value) {
+        self.lock().setup_checks.insert(setup_id.to_owned(), ended);
+    }
+
+    /// Every check of the setups from now on gets this status.
+    pub fn refuse_setup_checks(&self, status: Option<StatusCode>) {
+        self.lock().setup_check_status = status;
+    }
+
+    /// The setups of each check, in order.
+    pub fn checked_setups(&self) -> Vec<Value> {
+        self.lock().checked_setups.clone()
     }
 
     /// Every revoke from now on gets this status. None: 204 again.
@@ -832,6 +858,29 @@ async fn connect_token() -> Response {
 /// What the mock keeps a setup of the CLI grant under.
 fn kept_for_the_grant(setup_id: &str) -> String {
     format!("setup of the grant: {setup_id}")
+}
+
+/// `POST /api/client-connections/setups/check`, as the server answers it: a
+/// setup that it does not know is left out.
+async fn check_setups(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    if body["token"] != json!("cli_at_connect") {
+        return error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    inner.checked_setups.push(body["setupIds"].clone());
+    if let Some(status) = inner.setup_check_status {
+        return error(status, "Try again later");
+    }
+    let setups: Vec<Value> = body["setupIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| {
+            let ended = inner.setup_checks.get(id.as_str()?)?;
+            Some(json!({ "setupId": id, "ended": ended }))
+        })
+        .collect();
+    Json(json!({ "setups": setups })).into_response()
 }
 
 /// `POST /api/client-connections/setups`: the setups of a signed-in

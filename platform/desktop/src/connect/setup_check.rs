@@ -1,0 +1,332 @@
+//! Whether the setups of this computer still work in Archestra. An admin
+//! can end one there (its LLM key is deleted, its MCP gateway is no longer
+//! the person's), and nothing on this computer changes: the app then gets
+//! refused while its receipt says that it is connected.
+//!
+//! Archestra answers for the setups of this computer's sign-in, in one call
+//! that changes nothing there. Only an answer makes a setup an ended one. No
+//! answer, an Archestra from before the route
+//! ([`super::manifest::Manifest::setup_check`]) and a setup that it does not
+//! speak of all leave the setup as its receipt has it.
+//!
+//! The call reads the sign-in from the credential store of the system: the
+//! tray icon reads no secret, so it runs the program for it
+//! (`archestra ended-setups`, [`run`]).
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::apps::APPS;
+use super::receipt;
+use super::remote::{Remote, RemoteError, origin_of};
+use crate::grant;
+
+/// The command of [`run`]. The help does not show it.
+pub const COMMAND: &str = "ended-setups";
+
+const ROUTE: &str = "/api/client-connections/setups/check";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long an answer counts, for a process that asks again and again. A
+/// setup ends seldom, and each computer asks.
+const ASK_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// The state of an ended setup, in the words of `archestra connect --list`.
+pub const ENDED: &str = "No longer works";
+
+/// A setup that no longer works in Archestra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndedSetup {
+    pub setup_id: String,
+    /// Why, as Archestra says it: one sentence.
+    pub reason: String,
+    pub remedy: Remedy,
+}
+
+/// Who can make the app work again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Remedy {
+    /// An admin of Archestra.
+    Admin,
+    /// The person, with a new connect. Also a remedy that this program does
+    /// not know: a connect says what is missing.
+    #[serde(other)]
+    Connect,
+}
+
+impl EndedSetup {
+    /// What to do about it in a terminal.
+    pub fn how_to(&self, app: &str) -> String {
+        match self.remedy {
+            Remedy::Connect => format!("Connect it again: `archestra connect {app}`"),
+            Remedy::Admin => ASK_AN_ADMIN.to_owned(),
+        }
+    }
+}
+
+/// What to do about a setup that only an admin can bring back.
+pub const ASK_AN_ADMIN: &str = "Ask an admin of your Archestra to give you access";
+
+/// The setups of this computer that the Archestra at `base_url` can answer
+/// for: those of the sign-in to it. Empty: this computer is not signed in
+/// there, or no app is connected with that sign-in. It reads no secret.
+pub fn setups_to_ask(home: &Path, base_url: &str) -> Vec<String> {
+    let origin = origin_of(base_url);
+    if grant::signed_in(home, &origin).is_none() {
+        return Vec::new();
+    }
+    APPS.iter()
+        .filter_map(|app| receipt::load(home, app.id).ok().flatten())
+        .filter(|receipt| origin_of(&receipt.base_url) == origin)
+        .filter_map(|receipt| grant::marked_setup(&receipt.revoke_token).map(str::to_owned))
+        .collect()
+}
+
+/// Asks the Archestra at `base_url` which of `setups` no longer work.
+/// `None`: not known now, for any reason. It never signs in.
+pub async fn ask(home: &Path, base_url: &str, setups: &[String]) -> Option<Vec<EndedSetup>> {
+    if setups.is_empty() {
+        return Some(Vec::new());
+    }
+    match ask_archestra(home, base_url, setups).await {
+        Ok(ended) => Some(ended),
+        Err(error) => {
+            tracing::debug!(%error, "whether the setups still work is not known");
+            None
+        }
+    }
+}
+
+async fn ask_archestra(
+    home: &Path,
+    base_url: &str,
+    setups: &[String],
+) -> Result<Vec<EndedSetup>, RemoteError> {
+    let remote = Remote::with_timeouts(&origin_of(base_url), CONNECT_TIMEOUT, REQUEST_TIMEOUT)?
+        .with_home(home);
+    let token = remote.connect_token().await?;
+    let answer = remote
+        .post_signed_in(ROUTE, json!({ "token": token, "setupIds": setups }))
+        .await?;
+    let answer: Answer =
+        serde_json::from_value(answer).map_err(|error| RemoteError::Unreadable {
+            base_url: remote.base_url().to_owned(),
+            reason: error.to_string(),
+        })?;
+    Ok(answer.ended(setups))
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    setups: Vec<Checked>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Checked {
+    setup_id: String,
+    /// `null`: it works.
+    #[serde(default)]
+    ended: Option<End>,
+}
+
+#[derive(Deserialize)]
+struct End {
+    reason: String,
+    remedy: Remedy,
+}
+
+impl Answer {
+    /// The ended ones of the setups that were asked about.
+    fn ended(self, asked: &[String]) -> Vec<EndedSetup> {
+        self.setups
+            .into_iter()
+            .filter(|checked| asked.contains(&checked.setup_id))
+            .filter_map(|checked| {
+                let end = checked.ended?;
+                Some(EndedSetup {
+                    setup_id: checked.setup_id,
+                    // One line of a menu or of a terminal.
+                    reason: end
+                        .reason
+                        .split(|c: char| c.is_whitespace() || c.is_control())
+                        .filter(|word| !word.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    remedy: end.remedy,
+                })
+            })
+            .collect()
+    }
+}
+
+/// `archestra ended-setups <url>`, for the tray icon: the answer as one line
+/// of JSON. `false`: not known, and nothing is printed.
+pub fn run(base_url: &str) -> Result<bool, String> {
+    let home = std::env::home_dir().ok_or("the home folder of this user is not known")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let setups = setups_to_ask(&home, base_url);
+    let Some(ended) = runtime.block_on(ask(&home, base_url, &setups)) else {
+        return Ok(false);
+    };
+    println!("{}", json!(ended));
+    Ok(true)
+}
+
+/// The last answer of a process that looks about once a minute, so that it
+/// asks only when the answer is old ([`ASK_EVERY`]) or is about other
+/// setups. An ask with no answer keeps the last one: it says nothing of the
+/// setups.
+#[derive(Debug, Default)]
+pub struct LastAnswer(Option<Answered>);
+
+#[derive(Debug)]
+struct Answered {
+    origin: String,
+    setups: Vec<String>,
+    ended: Vec<EndedSetup>,
+    /// `None`: ask again at the next look.
+    at: Option<Instant>,
+}
+
+impl LastAnswer {
+    /// The answer has to be asked for: there is none about these setups, or
+    /// it is old.
+    pub fn is_due(&self, base_url: &str, setups: &[String]) -> bool {
+        !setups.is_empty()
+            && !self.0.as_ref().is_some_and(|last| {
+                last.origin == origin_of(base_url)
+                    && last.setups == setups
+                    && last.at.is_some_and(|at| at.elapsed() < ASK_EVERY)
+            })
+    }
+
+    /// The next look asks, however new the answer is.
+    pub fn ask_again(&mut self) {
+        if let Some(last) = &mut self.0 {
+            last.at = None;
+        }
+    }
+
+    /// Keeps the answer of [`ask`] about `setups`.
+    pub fn keep(&mut self, base_url: &str, setups: Vec<String>, answer: Option<Vec<EndedSetup>>) {
+        if let Some(ended) = answer {
+            self.0 = Some(Answered {
+                origin: origin_of(base_url),
+                setups,
+                ended,
+                at: Some(Instant::now()),
+            });
+        }
+    }
+
+    /// The ended ones of `setups`, as the last answer has them.
+    pub fn ended(&self, base_url: &str, setups: &[String]) -> Vec<EndedSetup> {
+        self.0
+            .iter()
+            .filter(|last| last.origin == origin_of(base_url))
+            .flat_map(|last| &last.ended)
+            .filter(|ended| setups.contains(&ended.setup_id))
+            .cloned()
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const URL: &str = "https://acme.example.com";
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    fn ended(setup_id: &str) -> EndedSetup {
+        EndedSetup {
+            setup_id: setup_id.to_owned(),
+            reason: "The key it used for the LLM proxy was deleted.".to_owned(),
+            remedy: Remedy::Connect,
+        }
+    }
+
+    #[test]
+    fn only_a_setup_that_the_answer_says_has_ended_is_ended() {
+        let answer: Answer = serde_json::from_value(json!({
+            "setups": [
+                { "setupId": "works", "ended": null },
+                { "setupId": "ended", "ended": { "reason": "The key\nwas  deleted.\u{1b}", "remedy": "connect" } },
+                { "setupId": "admin", "ended": { "reason": "No access.", "remedy": "admin" } },
+                { "setupId": "later", "ended": { "reason": "New.", "remedy": "somethingNew" }, "more": 1 },
+                { "setupId": "not-asked", "ended": { "reason": "Other.", "remedy": "admin" } },
+            ],
+        }))
+        .expect("the answer");
+        let found = answer.ended(&ids(&["works", "ended", "admin", "later", "left-out"]));
+        let found: Vec<_> = found
+            .iter()
+            .map(|ended| (ended.setup_id.as_str(), ended.reason.as_str(), ended.remedy))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("ended", "The key was deleted.", Remedy::Connect),
+                ("admin", "No access.", Remedy::Admin),
+                ("later", "New.", Remedy::Connect),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ended_setup_crosses_to_the_tray_icon_as_json() {
+        let one = ended("s1");
+        let text = json!([one]).to_string();
+        assert!(text.contains(r#""remedy":"connect""#), "{text}");
+        assert_eq!(
+            serde_json::from_str::<Vec<EndedSetup>>(&text).expect("read"),
+            [one]
+        );
+    }
+
+    #[test]
+    fn the_last_answer_is_asked_for_again_when_old_or_about_other_setups() {
+        let mut last = LastAnswer::default();
+        let one = ids(&["s1"]);
+        assert!(!last.is_due(URL, &[]), "no setup: nothing to ask");
+        assert!(last.is_due(URL, &one));
+        last.keep(URL, one.clone(), Some(vec![ended("s1")]));
+        assert!(!last.is_due(URL, &one));
+        assert!(!last.is_due(&format!("{URL}/"), &one), "the same address");
+        assert_eq!(last.ended(URL, &one), [ended("s1")]);
+
+        // No answer keeps what the last one said, and is tried again.
+        last.ask_again();
+        assert!(last.is_due(URL, &one));
+        last.keep(URL, one.clone(), None);
+        assert_eq!(last.ended(URL, &one), [ended("s1")]);
+        assert!(last.is_due(URL, &one));
+
+        // A new setup of the app, and another Archestra.
+        assert!(last.is_due(URL, &ids(&["s2"])));
+        assert!(last.ended(URL, &ids(&["s2"])).is_empty());
+        assert!(last.ended("https://other.example.com", &one).is_empty());
+
+        last.keep(URL, one.clone(), Some(Vec::new()));
+        assert!(last.ended(URL, &one).is_empty(), "it works again");
+    }
+
+    #[test]
+    fn with_no_sign_in_there_is_nothing_to_ask() {
+        let home = tempfile::tempdir().expect("a scratch home");
+        assert!(setups_to_ask(home.path(), URL).is_empty());
+    }
+}

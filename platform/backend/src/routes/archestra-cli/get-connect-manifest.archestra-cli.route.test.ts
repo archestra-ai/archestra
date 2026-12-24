@@ -88,6 +88,8 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     expect(manifest.grantFields).toEqual(["lifetimeSeconds"]);
     // A setup of this deployment connects again with its token.
     expect(manifest.setupRefresh).toBe(true);
+    // The program asks which setups still work only when this says so.
+    expect(manifest.setupCheck).toBe(true);
     // The program shows no icon of the deployment: the manifest names none.
     expect(manifest).not.toHaveProperty("icon");
     expect(manifest.apps.map((app: { id: string }) => app.id)).toEqual([

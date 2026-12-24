@@ -1,0 +1,327 @@
+import { eq } from "drizzle-orm";
+import { vi } from "vitest";
+import { userHasPermission } from "@/auth";
+import db, { schema, withDbTransaction } from "@/database";
+import {
+  createFastifyInstance,
+  type FastifyInstanceWithZod,
+} from "@/fastify-instance";
+import AgentModel from "@/models/agent";
+import ConnectionSetupModel from "@/models/connection-setup";
+import OrganizationModel from "@/models/organization";
+import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
+import SkillShareLinkModel from "@/models/skill-share-link";
+import VirtualApiKeyModel from "@/models/virtual-api-key";
+import { secretManager } from "@/secrets-manager";
+import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import { deleteLlmProviderApiKey } from "@/services/llm-provider-api-key";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { setupTestCacheManager } from "@/test/cache-manager";
+import type { User } from "@/types";
+import routes from "./client-connection.routes";
+
+vi.mock("@/auth");
+// The real cache: the rate limit lives in it.
+setupTestCacheManager();
+
+/** The program's side, mocked: it holds the grant's token and its receipts. */
+describe("POST /api/client-connections/setups/check", () => {
+  let app: FastifyInstanceWithZod;
+  let user: User;
+  let organizationId: string;
+  beforeEach(async ({ makeUser, makeOrganization, makeMember }) => {
+    user = await makeUser();
+    organizationId = (await makeOrganization()).id;
+    await makeMember(user.id, organizationId);
+    vi.mocked(userHasPermission).mockResolvedValue(true);
+    app = createFastifyInstance();
+    await app.register(routes);
+  });
+  afterEach(async () => {
+    await app.close();
+  });
+
+  test("a setup ends when an admin deletes the provider key it used, as its refresh says", async ({
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const providerKey = await makeLlmProviderApiKey(
+      organizationId,
+      (await makeSecret({ secret: { apiKey: "test-key" } })).id,
+      { name: "Shared", provider: "bedrock" },
+    );
+    const { virtualKey } = await VirtualApiKeyModel.create({
+      organizationId,
+      name: "Claude Code",
+      scope: "personal",
+      authorId: user.id,
+      providerApiKeys: [
+        { provider: "bedrock", providerApiKeyId: providerKey.id },
+      ],
+    });
+    const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+    const setup = await redeemed({
+      llmProxyId: proxy?.id,
+      provider: "bedrock",
+      proxyAuth: "virtual-key",
+      virtualApiKeyId: virtualKey.id,
+    });
+    const works = await check(setup.token, [setup.id]);
+    expect(works.statusCode, works.body).toBe(200);
+    expect(works.headers["cache-control"]).toBe("no-store");
+    expect(works.json()).toEqual({
+      setups: [{ setupId: setup.id, ended: null }],
+    });
+
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: "admin" });
+    await deleteLlmProviderApiKey({
+      id: providerKey.id,
+      organizationId,
+      userId: admin.id,
+    });
+
+    expect((await check(setup.token, [setup.id])).json()).toEqual({
+      setups: [
+        {
+          setupId: setup.id,
+          ended: {
+            reason: "The key it used for the LLM proxy was deleted.",
+            remedy: "connect",
+          },
+        },
+      ],
+    });
+    expect((await refresh(setup)).statusCode).toBe(410);
+  });
+
+  test("says who can help when a setup was revoked", async ({ makeUser }) => {
+    const admin = await makeUser();
+    const own = await redeemed();
+    const byAdmin = await redeemed({}, own.token);
+    await revoke(own.id, user.id);
+    await revoke(byAdmin.id, admin.id);
+
+    const answer = await check(own.token, [own.id, byAdmin.id]);
+    expect(endsOf(answer)).toEqual({
+      [own.id]: { reason: "It was disconnected.", remedy: "connect" },
+      [byAdmin.id]: { reason: "An admin disconnected it.", remedy: "admin" },
+    });
+  });
+
+  test("a person who left the organization needs an admin", async () => {
+    const setup = await redeemed();
+    await db
+      .delete(schema.membersTable)
+      .where(eq(schema.membersTable.userId, user.id));
+    expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+      [setup.id]: {
+        reason: "You are no longer a member of the organization.",
+        remedy: "admin",
+      },
+    });
+  });
+
+  test("changes nothing: the skills credential and the share link of a working setup stay", async ({
+    makeSkill,
+  }) => {
+    await OrganizationModel.patch(organizationId, {
+      connectionSkillsEnabled: true,
+    });
+    const skill = await makeSkill(organizationId, { authorId: user.id });
+    const setup = await redeemed({ includeSkills: true, skillIds: [skill.id] });
+    const { link } = await SkillShareLinkModel.create({
+      organizationId,
+      createdByUserId: user.id,
+      skillIds: [skill.id],
+      marketplaceName: "connect-test-skills",
+    });
+    await withDbTransaction(async (tx) => {
+      await SkillMarketplaceCredentialModel.create({
+        organizationId,
+        userId: user.id,
+        connectionSetupId: setup.id,
+        tx,
+      });
+      await ConnectionSetupModel.attachSkillShareLink({
+        connectionSetupId: setup.id,
+        skillShareLinkId: link.id,
+        tx,
+      });
+    });
+    const state = async () => ({
+      setup: await ConnectionSetupModel.findById(setup.id),
+      link: await SkillShareLinkModel.findById(link.id),
+      credentials: await db
+        .select()
+        .from(schema.skillMarketplaceCredentialsTable)
+        .where(
+          eq(
+            schema.skillMarketplaceCredentialsTable.connectionSetupId,
+            setup.id,
+          ),
+        ),
+    });
+    const before = await state();
+    expect(before.credentials).toHaveLength(1);
+
+    expect(endsOf(await check(setup.token, [setup.id]))).toEqual({
+      [setup.id]: null,
+    });
+    expect(await state()).toEqual(before);
+  });
+
+  test("creates no passthrough key for OpenCode, which its refresh may do", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const providerKey = await makeLlmProviderApiKey(
+      organizationId,
+      (await makeSecret({ secret: { apiKey: "test-key" } })).id,
+      { name: "Primary", provider: "anthropic", isPrimary: true },
+    );
+    const { virtualKey } = await VirtualApiKeyModel.create({
+      organizationId,
+      name: "OpenCode",
+      scope: "personal",
+      authorId: user.id,
+      providerApiKeys: [
+        { provider: "anthropic", providerApiKeyId: providerKey.id },
+      ],
+    });
+    const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+    const setup = await redeemed({
+      clientId: "opencode",
+      llmProxyId: proxy?.id,
+      provider: "anthropic",
+      proxyAuth: "primary-providers",
+      virtualApiKeyId: virtualKey.id,
+    });
+    const keys = () => db.select().from(schema.virtualApiKeysTable);
+    const before = await keys();
+    expect((await check(setup.token, [setup.id])).statusCode).toBe(200);
+    expect(await keys()).toEqual(before);
+  });
+
+  test("leaves out what it does not know: another grant's setup, and one it could not check", async () => {
+    const setup = await redeemed();
+    const others = await redeemed();
+    expect(
+      endsOf(
+        await check(setup.token, [setup.id, others.id, crypto.randomUUID()]),
+      ),
+    ).toEqual({ [setup.id]: null });
+
+    const { virtualKey } = await VirtualApiKeyModel.create({
+      organizationId,
+      name: "Claude Code",
+      keyType: "passthrough",
+      scope: "personal",
+      authorId: user.id,
+    });
+    const proxy = await AgentModel.getOrgLlmProxy(organizationId);
+    const withKey = await redeemed(
+      {
+        llmProxyId: proxy?.id,
+        provider: "anthropic",
+        proxyAuth: "virtual-key",
+        virtualApiKeyId: virtualKey.id,
+      },
+      setup.token,
+    );
+    const secrets = vi
+      .spyOn(secretManager(), "getSecret")
+      .mockRejectedValue(new Error("the secrets store does not answer"));
+    try {
+      const answer = await check(setup.token, [setup.id, withKey.id]);
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(endsOf(answer)).toEqual({ [setup.id]: null });
+    } finally {
+      secrets.mockRestore();
+    }
+  });
+
+  test("the call is public and needs the grant's connect token", async () => {
+    const { Authnz } = await import("@/auth/fastify-plugin/middleware");
+    const open = createFastifyInstance();
+    open.addHook("preHandler", new Authnz().handle);
+    await open.register(routes);
+    try {
+      const setup = await redeemed();
+      const ask = (token: string) =>
+        open.inject({
+          method: "POST",
+          url: "/api/client-connections/setups/check",
+          payload: { token, setupIds: [setup.id] },
+        });
+      expect((await ask(setup.token)).statusCode).toBe(200);
+      const refused = await ask("cli_at_not-a-real-token-at-all");
+      expect(refused.statusCode).toBe(401);
+      expect(refused.body).not.toContain(setup.id);
+    } finally {
+      await open.close();
+    }
+  });
+
+  test("a computer gets 120 answers a minute at most", async () => {
+    const id = crypto.randomUUID();
+    for (let i = 0; i < 120; i++) {
+      expect(
+        (await check("cli_at_not-a-real-token-at-all", [id])).statusCode,
+      ).toBe(401);
+    }
+    expect(
+      (await check("cli_at_not-a-real-token-at-all", [id])).statusCode,
+    ).toBe(429);
+  });
+
+  function check(token: string, setupIds: string[]) {
+    return app.inject({
+      method: "POST",
+      url: "/api/client-connections/setups/check",
+      payload: { token, setupIds },
+    });
+  }
+  function refresh(setup: { id: string; token: string }) {
+    return app.inject({
+      method: "POST",
+      url: "/api/client-connections/refresh",
+      payload: { token: setup.token, setupId: setup.id },
+    });
+  }
+  /** Each setup of the answer with its end. */
+  function endsOf(answer: Awaited<ReturnType<typeof check>>) {
+    const { setups } = answer.json<{
+      setups: Array<{ setupId: string; ended: unknown }>;
+    }>();
+    return Object.fromEntries(
+      setups.map(({ setupId, ended }) => [setupId, ended]),
+    );
+  }
+  function revoke(id: string, revokedByUserId: string) {
+    return db
+      .update(schema.connectionSetupsTable)
+      .set({ revokedAt: new Date(), revokedByUserId })
+      .where(eq(schema.connectionSetupsTable.id, id));
+  }
+  /** A redeemed setup in a grant of its own, or in the grant of `token`. */
+  async function redeemed(
+    overrides: Partial<Parameters<typeof ConnectionSetupModel.create>[0]> = {},
+    token?: string,
+  ) {
+    const { setup, rawToken } = await ConnectionSetupModel.create({
+      organizationId,
+      userId: user.id,
+      clientId: "claude-code",
+      platform: "linux",
+      baseUrl: "http://localhost:3000/v1",
+      expiresAt: new Date(Date.now() + 900_000),
+      ...overrides,
+    });
+    const grant = await issueArchestraCliGrantForSetups([setup], token);
+    await ConnectionSetupModel.claimByToken({ rawToken });
+    return { id: setup.id, token: token ?? grant.access_token };
+  }
+});

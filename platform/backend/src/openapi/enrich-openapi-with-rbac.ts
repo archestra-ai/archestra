@@ -469,6 +469,7 @@ const PUBLIC_UNAUTHENTICATED_ROUTE_IDS = new Set<RouteId>([
   RouteId.GetClientConnectionPlan,
   RouteId.RefreshClientConnectionPlan,
   RouteId.PrepareClientConnectionSetups,
+  RouteId.CheckClientConnectionSetups,
   RouteId.ReissueClientConnectionTicket,
   RouteId.ReportClientConnectionResult,
   RouteId.RevokeClientConnectionSetup,

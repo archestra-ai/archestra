@@ -30,6 +30,7 @@ use crate::connect::receipt::{self, PartStatus, Receipt, SignInStatus};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote, RemoteError};
 use crate::connect::removal::{self, RevokeWait};
+use crate::connect::setup_check::{self, EndedSetup};
 use crate::connect::status::{self, AppStatus};
 use crate::connect::terminal::{Choice, Terminal};
 use crate::connect::transaction::{ConnectError, ConnectOutcome, ConnectRequest, Engine, Warned};
@@ -221,7 +222,10 @@ fn run(
             ask,
         )
     };
-    let rows = look(args.list);
+    let mut rows = look(args.list);
+    if args.list && manifest.setup_check {
+        mark_ended(&mut rows, &home, &remote, &runtime);
+    }
 
     if args.list {
         let connected = is_connected(&home, &remote, &manifest);
@@ -1594,10 +1598,24 @@ struct Row<'m> {
     legacy: Option<LegacySetup>,
     /// The parts and the sign-in of a setup of this deployment.
     setup: Option<AppStatus>,
+    /// The setup of this deployment no longer works there. Only a list asks
+    /// ([`mark_ended`]).
+    ended: Option<EndedSetup>,
 }
 
 impl Row<'_> {
+    /// The name of the status in `--list --json`.
+    fn status_name(&self) -> &'static str {
+        match &self.ended {
+            Some(_) => "setup_ended",
+            None => self.status.name(),
+        }
+    }
+
     fn detail(&self) -> String {
+        if self.ended.is_some() {
+            return setup_check::ENDED.to_owned();
+        }
         let closes = if self.app.quits_app && self.status.can_connect() {
             format!(" (closes and reopens {})", self.app.label)
         } else {
@@ -1799,9 +1817,27 @@ fn scan<'m>(
                 receipt,
                 legacy,
                 setup,
+                ended: None,
             }
         })
         .collect()
+}
+
+/// Asks the deployment which of its setups on this computer no longer work,
+/// and says so in their rows. With no answer the rows stay as they are.
+fn mark_ended(rows: &mut [Row<'_>], home: &Path, remote: &Remote, runtime: &Runtime) {
+    let setups = setup_check::setups_to_ask(home, remote.base_url());
+    let ended = runtime
+        .block_on(setup_check::ask(home, remote.base_url(), &setups))
+        .unwrap_or_default();
+    for row in rows.iter_mut().filter(|row| row.status.is_own()) {
+        row.ended = row.receipt.as_ref().and_then(|receipt| {
+            ended
+                .iter()
+                .find(|ended| ended.setup_id == receipt.setup_id)
+                .cloned()
+        });
+    }
 }
 
 /// The status of an app with a receipt.
@@ -1915,7 +1951,11 @@ fn say_statuses(terminal: &mut dyn Terminal, rows: &[Row<'_>], parts: bool) {
         .collect();
     for (line, row) in columns(&labels).into_iter().zip(&connectable) {
         terminal.say(&line);
-        if let Some(setup) = row.setup.as_ref().filter(|_| parts) {
+        if let Some(ended) = &row.ended {
+            // Its parts are as they were set up, and none of them works.
+            terminal.say(&format!("      {}", ended.reason));
+            terminal.say(&format!("      {}", ended.how_to(&row.app.id)));
+        } else if let Some(setup) = row.setup.as_ref().filter(|_| parts) {
             for line in status::status_lines(setup) {
                 terminal.say(&format!("      {line}"));
             }
@@ -1933,9 +1973,16 @@ fn list_json(remote: &Remote, connected: bool, rows: &[Row<'_>]) -> String {
             let mut app = json!({
                 "id": row.app.id,
                 "label": row.app.label,
-                "status": row.status.name(),
+                "status": row.status_name(),
                 "detail": row.detail(),
             });
+            if let Some(ended) = &row.ended {
+                app["ended"] = json!({
+                    "reason": ended.reason,
+                    "remedy": ended.remedy,
+                    "howTo": ended.how_to(&row.app.id),
+                });
+            }
             if let Some(setup) = &row.setup {
                 app["parts"] = json!(setup.parts);
                 if let Some(sign_in) = &setup.sign_in {

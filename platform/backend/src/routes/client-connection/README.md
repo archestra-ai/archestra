@@ -184,6 +184,14 @@ second body shape, and redeems a plan instead of a script.
    never opens a setup of a grant (404). Its `result` and `revoke` calls keep
    working too.
    The manifest says `setupRefresh: true` where this route exists.
+   `POST /api/client-connections/setups/check` `{ token, setupIds }` answers
+   `{ setups: [{ setupId, ended }] }`: whether a refresh of each setup would be
+   refused because it ended, with a `reason` for the person and the `remedy`
+   (`connect` the app again, or ask an `admin`). It runs the refresh's
+   re-validation and changes nothing, so the program asks it for the status it
+   shows of each app. A setup that is not the grant's, or that could not be
+   checked, is missing from the answer: not known, never ended. The manifest
+   says `setupCheck: true` where this route exists.
 11. `POST /api/client-connections/result` with `outcome: "disconnected"` says
     that the program took the setup off its computer and kept it to connect
     again. Nothing is revoked: the setup, its token, its skills credentials,
@@ -245,8 +253,8 @@ token, and never `redirectTo`. The `deviceCode`, `exchangeKey`,
 A reverse proxy must allow unauthenticated access to `/connect.md`, `/llms.txt`,
 `POST /api/client-connections`,
 `POST /api/client-connections/token`, the `archestra` program's routes
-(`POST /api/client-connections/grant`, `/plan`, `/refresh`, `/reissue`,
-`/result`, `/revoke` and `/whoami`), `POST /api/auth/oauth2/token` and
+(`POST /api/client-connections/grant`, `/plan`, `/refresh`, `/setups`,
+`/setups/check`, `/reissue`, `/result`, `/revoke` and `/whoami`), `POST /api/auth/oauth2/token` and
 `/api/auth/oauth2/revoke`, and
 `/api/archestra-cli`. Script redemption uses the existing public, one-time-token
 endpoint. Review and decision must remain authenticated. Use the

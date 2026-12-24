@@ -222,8 +222,8 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // The `archestra` program's token, grant, plan, refresh, setups, reissue,
-      // result and revoke calls carry an authorization code with its PKCE
+      // The `archestra` program's token, grant, plan, refresh, setups, setups
+      // check, reissue, result and revoke calls carry an authorization code with its PKCE
       // verifier, a ticket, the device code, a legacy setup token or
       // the CLI grant's connect token in the body instead.
       (method === "POST" &&
@@ -234,6 +234,7 @@ export class Authnz {
           url === "/api/client-connections/plan" ||
           url === "/api/client-connections/refresh" ||
           url === "/api/client-connections/setups" ||
+          url === "/api/client-connections/setups/check" ||
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||

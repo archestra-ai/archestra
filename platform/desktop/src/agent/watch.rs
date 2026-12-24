@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::connect::manifest::{self, ManifestError};
 use crate::connect::remote::Remote;
+use crate::connect::setup_check::{self, EndedSetup, LastAnswer};
 use crate::contexts;
 
 /// How long one ask may take to connect, and in all.
@@ -59,6 +60,10 @@ pub struct Observation {
     /// the look before, and the tray icon asks itself.
     #[serde(default)]
     pub proposals_failed: bool,
+    /// The setups of this computer that no longer work there, as it last
+    /// answered ([`crate::connect::setup_check`]).
+    #[serde(default)]
+    pub ended_setups: Vec<EndedSetup>,
 }
 
 /// One app of the manifest.
@@ -99,6 +104,7 @@ impl Observation {
             sign_in: false,
             proposals: Vec::new(),
             proposals_failed: false,
+            ended_setups: Vec::new(),
         }
     }
 }
@@ -111,8 +117,19 @@ impl Observation {
 /// `last`: what the look before found. When the ask for the proposals gets
 /// no answer, the ones that it found at this Archestra stay, and the
 /// observation says so ([`Observation::proposals_failed`]).
-pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) -> Observation {
-    let mut observation = observe_manifest(base_url).await;
+///
+/// `setups`: what it last said of the setups of this computer. It is asked
+/// about them less often than for the rest.
+pub async fn observe(
+    home: &Path,
+    base_url: &str,
+    last: Option<&Observation>,
+    setups: &mut LastAnswer,
+) -> Observation {
+    let (mut observation, checks_setups) = observe_manifest(base_url).await;
+    if checks_setups {
+        observation.ended_setups = ended_setups(home, base_url, setups).await;
+    }
     if observation.apps.is_some() {
         match proposals_in_time(home, base_url).await {
             Some(found) => observation.proposals = found,
@@ -131,13 +148,16 @@ pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) ->
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
 /// first, with no proposals. It keeps nothing: the tray icon keeps what an
 /// Archestra offers in its context, from what it takes of this
-/// ([`crate::tray::snapshot`]).
-async fn observe_manifest(base_url: &str) -> Observation {
+/// ([`crate::tray::snapshot`]). And whether it says which setups no longer
+/// work.
+async fn observe_manifest(base_url: &str) -> (Observation, bool) {
     let unreachable = Observation::unreachable(base_url);
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
-        return unreachable;
+        return (unreachable, false);
     };
-    match manifest::fetch(&remote).await {
+    let fetched = manifest::fetch(&remote).await;
+    let checks_setups = fetched.as_ref().is_ok_and(|manifest| manifest.setup_check);
+    let observation = match fetched {
         Ok(manifest) => Observation {
             reachable: true,
             apps: Some(
@@ -166,39 +186,71 @@ async fn observe_manifest(base_url: &str) -> Observation {
             reachable: true,
             ..unreachable
         },
+    };
+    (observation, checks_setups)
+}
+
+/// The setups of this computer that no longer work at `base_url`. With no
+/// answer now, those that its last answer named.
+async fn ended_setups(home: &Path, base_url: &str, last: &mut LastAnswer) -> Vec<EndedSetup> {
+    let setups = setup_check::setups_to_ask(home, base_url);
+    if last.is_due(base_url, &setups) {
+        let (of, at, asked) = (home.to_owned(), base_url.to_owned(), setups.clone());
+        let answer = in_time(&ASKS_SETUPS, "the ask for the setups", async move {
+            setup_check::ask(&of, &at, &asked).await
+        })
+        .await;
+        last.keep(base_url, setups.clone(), answer);
     }
+    last.ended(base_url, &setups)
 }
 
 /// An ask for the proposals is in work. One that the credential store of
 /// the system holds (it can wait for the person) keeps its thread: no
 /// second one starts beside it.
 static ASKS_PROPOSALS: AtomicBool = AtomicBool::new(false);
+/// As [`ASKS_PROPOSALS`], for the ask for the setups that no longer work.
+static ASKS_SETUPS: AtomicBool = AtomicBool::new(false);
 
-/// [`proposals`], for [`REQUEST_TIMEOUT`] at most, on a thread that may
-/// wait: the watch goes on when the credential store or the grant of a
-/// token does not answer. `None`: not known now (the ask got no answer or
-/// took too long, or one before it did not end yet).
+/// [`proposals`], within [`in_time`]. `None`: not known now.
 async fn proposals_in_time(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>> {
-    if ASKS_PROPOSALS.swap(true, Ordering::AcqRel) {
-        tracing::debug!("an earlier ask for the Nocturne proposals did not end yet");
+    let (home, base_url) = (home.to_owned(), base_url.to_owned());
+    in_time(
+        &ASKS_PROPOSALS,
+        "the ask for the Nocturne proposals",
+        async move { proposals(&home, &base_url).await },
+    )
+    .await
+}
+
+/// The answer of `ask`, for [`REQUEST_TIMEOUT`] at most, on a thread that
+/// may wait: the watch goes on when the credential store or the grant of a
+/// token does not answer. `None`: not known now (the ask got no answer or
+/// took too long, or one before it, `in_work`, did not end yet).
+async fn in_time<T: Send + 'static>(
+    in_work: &'static AtomicBool,
+    what: &'static str,
+    ask: impl Future<Output = Option<T>> + Send + 'static,
+) -> Option<T> {
+    if in_work.swap(true, Ordering::AcqRel) {
+        tracing::debug!("{what} did not end yet: no second one starts");
         return None;
     }
     let runtime = tokio::runtime::Handle::current();
-    let (home, base_url) = (home.to_owned(), base_url.to_owned());
     let asked = tokio::task::spawn_blocking(move || {
-        let found = runtime.block_on(proposals(&home, &base_url));
-        ASKS_PROPOSALS.store(false, Ordering::Release);
+        let found = runtime.block_on(ask);
+        in_work.store(false, Ordering::Release);
         found
     });
     match tokio::time::timeout(REQUEST_TIMEOUT, asked).await {
         Ok(Ok(found)) => found,
         Ok(Err(error)) => {
-            ASKS_PROPOSALS.store(false, Ordering::Release);
-            tracing::warn!(%error, "the ask for the Nocturne proposals ended early");
+            in_work.store(false, Ordering::Release);
+            tracing::warn!(%error, "{what} ended early");
             None
         }
         Err(_) => {
-            tracing::warn!("the ask for the Nocturne proposals took too long");
+            tracing::warn!("{what} took too long");
             None
         }
     }
@@ -331,6 +383,7 @@ fn current_base_url(home: &Path) -> Option<String> {
 pub async fn run(home: std::path::PathBuf, watch: Arc<Watch>) {
     let home = home.as_path();
     let mut asked: Option<(String, std::time::Instant, Duration)> = None;
+    let mut setups = LastAnswer::default();
     loop {
         let current = current_base_url(home);
         let due = match (&current, &asked) {
@@ -339,7 +392,7 @@ pub async fn run(home: std::path::PathBuf, watch: Arc<Watch>) {
             (Some(_), None) => true,
         };
         if let Some(base_url) = current.filter(|_| due) {
-            let observation = observe(home, &base_url, watch.last().as_ref()).await;
+            let observation = observe(home, &base_url, watch.last().as_ref(), &mut setups).await;
             let wait = if observation.reachable {
                 ASK_EVERY
             } else {
@@ -354,6 +407,7 @@ pub async fn run(home: std::path::PathBuf, watch: Arc<Watch>) {
             () = watch.again.notified() => {
                 // Asked again: the next turn asks at once.
                 asked = None;
+                setups.ask_again();
             }
         }
     }

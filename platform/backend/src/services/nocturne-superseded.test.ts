@@ -29,6 +29,29 @@ describe("supersededAmong", () => {
     ).toBe(false);
   });
 
+  test("a proposal a run found still needed stays beside what that run proposed, until a later one replaces it", () => {
+    const pieces = [{ pieceKey: "s1", userId: "alice" }];
+    const hidden = (
+      stoodRunSeq: number | null,
+      later: Partial<NocturneProposalIdentity>,
+    ) => {
+      const old = { insightIds: ["i1", "i2"], pieces, stoodRunSeq };
+      return supersededAmong([
+        identity(old),
+        identity({ runSeq: 2, intentKey: "new", ...later }),
+      ])(0);
+    };
+    for (const same of [
+      { insightIds: ["i1"] },
+      { intentKey: "old" },
+      { pieces },
+    ]) {
+      expect(hidden(null, same)).toBe(true);
+      expect(hidden(2, same)).toBe(false);
+      expect(hidden(2, { ...same, runSeq: 3 })).toBe(true);
+    }
+  });
+
   test("a withdrawn proposal is hidden unless a person decided on it", () => {
     const [open, settled] = [false, true].map((settled) =>
       supersededAmong([identity({ withdrawn: true, settled })])(0),
@@ -56,6 +79,7 @@ function identity(
     pieces: [],
     insightIds: [],
     withdrawn: false,
+    stoodRunSeq: null,
     settled: false,
     ...fields,
   };

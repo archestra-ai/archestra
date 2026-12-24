@@ -18,7 +18,9 @@ import type { NocturneProposalIdentity } from "@/models/nocturne-proposal";
  *
  * Whatever its kind and target, one nobody rated or applied is superseded
  * too when a later run withdrew it, or proposed for the same people from one
- * of its insights: an insight has one open answer.
+ * of its insights: an insight has one open answer. Only a proposal of a run
+ * after the last that found it still needed supersedes it, in every way: what
+ * that run proposed, it proposed beside it.
  *
  * Indexed by group, intent, fingerprint, insight, piece and prompt, so only
  * proposals that share one are compared.
@@ -71,8 +73,8 @@ export function supersededAmong(
   return (index) => {
     const identity = identities[index];
     const group = groupOf(identity);
-    const later = (key: string) =>
-      (newest.get(key) ?? identity.runSeq) > identity.runSeq;
+    const stoodUntil = Math.max(identity.runSeq, identity.stoodRunSeq ?? 0);
+    const later = (key: string) => (newest.get(key) ?? stoodUntil) > stoodUntil;
     if (
       !identity.settled &&
       (identity.withdrawn ||
@@ -98,7 +100,7 @@ export function supersededAmong(
     );
     return [...sharing].some(
       (other) =>
-        identities[other].runSeq > identity.runSeq &&
+        identities[other].runSeq > stoodUntil &&
         sameIntent(evidence[other], evidence[index]),
     );
   };

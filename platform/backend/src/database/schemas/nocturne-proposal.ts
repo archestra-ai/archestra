@@ -48,6 +48,11 @@ const nocturneProposalsTable = pgTable(
     intentKey: text("intent_key"),
     /** The later run that found it no longer helps, and why: it is hidden. */
     withdrawn: jsonb("withdrawn").$type<{ runId: string; reason: string }>(),
+    /**
+     * The `seq` of the last run that found it still needed: what was proposed
+     * up to that run does not supersede it.
+     */
+    stoodRunSeq: integer("stood_run_seq"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

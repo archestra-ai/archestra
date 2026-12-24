@@ -479,6 +479,13 @@ const proposeRule: AgentScript = ({ n, brief }) => {
   }
 };
 
+/** As `proposeRule`, and says why past the open proposal of the same rule. */
+const repeatRule: AgentScript = (turn) => {
+  if (turn.n !== 1) return proposeRule(turn);
+  const { name, args } = ruleProposal(turn.brief);
+  return [{ name, args: { ...args, beyond_open: "one more session" } }];
+};
+
 /** A chat completion of the model with `content`. */
 function completion(content: string) {
   return HttpResponse.json({
@@ -1195,7 +1202,7 @@ describe("handleNocturneRun", () => {
       }
       noJson = false;
       return "Sorry, I can't group these.";
-    });
+    }, repeatRule);
 
     const second = await world.run();
 

@@ -173,6 +173,12 @@ pub enum Decision {
         proposal_id: String,
         reason: String,
     },
+    /// An earlier run's open proposal the agent found one of its insights still needs: what the
+    /// run proposes for the others does not replace it.
+    #[serde(rename_all = "camelCase")]
+    Stand {
+        proposal_id: String,
+    },
 }
 
 /// A routed proposal as a host stores it.
@@ -328,8 +334,20 @@ pub fn decisions(
             reason: whys?.first()?.detail.clone(),
         })
     });
+    let stands = |id: &InsightId| {
+        !proposed.contains(id)
+            && (skipped.iter())
+                .any(|s| s.insight_id == *id && s.category == SkipReason::PendingStands)
+    };
+    let standing = (scope
+        .pending
+        .iter()
+        .filter(|p| p.insight_ids.iter().any(stands)))
+    .map(|p| Decision::Stand {
+        proposal_id: p.proposal_id.clone(),
+    });
     let changes = changes.into_iter().map(|c| Decision::Change(Box::new(c)));
-    changes.chain(why).chain(withdrawn).collect()
+    (changes.chain(why).chain(withdrawn).chain(standing)).collect()
 }
 
 impl CuratedScope {
@@ -570,6 +588,7 @@ mod tests {
                 target: "AGENTS.md".into(),
                 rationale_excerpt: String::new(),
                 text_excerpt: String::new(),
+                has_policy: false,
             }],
             outcome: Some(ScopeOutcome::Done {
                 skipped: vec![Skipped {
@@ -586,7 +605,13 @@ mod tests {
                 reason: "fixed since".into(),
             })
         };
-        assert!(withdrawn(&told));
+        let stands = |scope: &CuratedScope| {
+            let all = decisions(&run, scope, &BTreeMap::new());
+            all.contains(&Decision::Stand {
+                proposal_id: "p1".into(),
+            })
+        };
+        assert!(withdrawn(&told) && !stands(&told));
         // Another of its insights still needs it, or nobody said that none does.
         for second in [Some(SkipReason::PendingStands), None] {
             let mut split = told.clone();
@@ -599,6 +624,7 @@ mod tests {
                 }));
             }
             assert!(!withdrawn(&split));
+            assert_eq!(stands(&split), second.is_some());
         }
         // A scope that failed decided nothing about it.
         assert!(!withdrawn(&CuratedScope {

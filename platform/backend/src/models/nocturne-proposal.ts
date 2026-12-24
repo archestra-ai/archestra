@@ -306,6 +306,8 @@ export type NocturneProposalIdentity = {
   insightIds: string[];
   /** A later run found that it no longer helps. */
   withdrawn: boolean;
+  /** The last run that found it still needed, if any did. */
+  stoodRunSeq: number | null;
   /** A person rated or applied it: no run hides it for its insights. */
   settled: boolean;
 };
@@ -416,6 +418,7 @@ function identityColumns() {
       where fii.proposal_id = ${id} order by 1
     )`,
     withdrawn: sql<boolean>`${table.withdrawn} is not null`,
+    stoodRunSeq: table.stoodRunSeq,
     settled: sql<boolean>`(exists (
       select 1 from ${schema.nocturneLabelsTable} fil
       where fil.organization_id = ${qualified(table.organizationId)}

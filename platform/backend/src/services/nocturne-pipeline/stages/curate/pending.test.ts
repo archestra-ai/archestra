@@ -92,6 +92,38 @@ describe("pinPending", () => {
   });
 });
 
+describe("a proposal a run found still needed", () => {
+  test("stays open beside the run's own answer to its insight, until that run starts over", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const [insight] = await insightsOf(organizationId, 1);
+    const earlier = await runOf(organizationId);
+    const old = await propose(earlier, { insight, entries: 1 });
+    await db.update(schema.nocturneRunsTable).set({ status: "done" });
+    const run = await runOf(organizationId);
+    const isHidden = async () => {
+      const rows = await NocturneProposalModel.findIdentities(organizationId);
+      const superseded = supersededAmong(rows.map((row) => row.identity));
+      return superseded(rows.findIndex(({ id }) => id === old));
+    };
+
+    await NocturneRunModel.saveScopeOutput({
+      ...run.lease,
+      state: { stage: "curator" },
+      records: [],
+      evidence: {},
+      decisions: [{ kind: "stand", proposalId: old }],
+    });
+    await propose(run, { insight, entries: 1 });
+    expect(await isHidden()).toBe(false);
+
+    await NocturneRunModel.dropUnreviewedProposals(run.lease);
+    await propose(run, { insight, entries: 1 });
+    expect(await isHidden()).toBe(true);
+  });
+});
+
 describe("pinHistory", () => {
   test("the agent reads what people decided on the scope's earlier proposals, while it stands", async ({
     makeOrganization,

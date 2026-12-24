@@ -114,7 +114,11 @@ import {
   BATTERY_TABLE_STATUS,
   type EnforcedStatus,
 } from "./battery-status";
-import { batteryStatusHint, batteryTableStatus } from "./battery-table-status";
+import {
+  batteryStatusHint,
+  batteryTableStatus,
+  missingSharedKeyNote,
+} from "./battery-table-status";
 import { enforcedStatus } from "./composition-view";
 import { DialogSection } from "./dialog-section";
 import {
@@ -1026,6 +1030,8 @@ function BatteryDialog({
           credentials={credentials}
           personal={personalCredentials}
           fallbacks={fallbacks}
+          missingSharedKey={included?.missingSharedKey?.variable ?? null}
+          sharedKeyNote={missingSharedKeyNote(included, "dialog")}
           serverNames={servers.flatMap(({ catalogId }) =>
             catalogId ? [catalogName(catalogId)] : [],
           )}
@@ -1392,6 +1398,8 @@ function CredentialsSection({
   credentials,
   personal,
   fallbacks,
+  missingSharedKey,
+  sharedKeyNote,
   serverNames,
   notes,
   onChange,
@@ -1406,6 +1414,10 @@ function CredentialsSection({
   personal: string[];
   /** The shared variable that serves people without their own, by the variable of their own. */
   fallbacks: Record<string, string>;
+  /** The shared variable the battery needs on its servers and lacks, if it names one. */
+  missingSharedKey: string | null;
+  /** What the battery cannot do on several servers without a shared key. */
+  sharedKeyNote: string | null;
   /** The MCP servers the battery is attached to, where people connect their accounts. */
   serverNames: string[];
   notes: BatteryCredentialNote[];
@@ -1470,6 +1482,17 @@ function CredentialsSection({
             </InlineNoticeText>
           </InlineNotice>
         )}
+      {sharedKeyNote !== null && (
+        <InlineNotice>
+          <TriangleAlert />
+          <span className="font-medium">
+            {missingSharedKey === null
+              ? "No shared key for several servers"
+              : "Shared key needed"}
+          </span>
+          <InlineNoticeText>{sharedKeyNote}</InlineNoticeText>
+        </InlineNotice>
+      )}
       <div className="space-y-4">
         {personalOnly.map((variable) => (
           <CredentialHeading
@@ -1487,6 +1510,7 @@ function CredentialsSection({
             credential={credential}
             note={noteOf(credential.variable)}
             standsIn={standsIn.has(credential.variable)}
+            needed={credential.variable === missingSharedKey}
             value={credential.key ?? UNBOUND}
             options={options}
             listed={available.isSuccess}
@@ -1569,6 +1593,7 @@ function CredentialRow({
   credential,
   note,
   standsIn,
+  needed,
   value,
   options,
   listed,
@@ -1582,6 +1607,8 @@ function CredentialRow({
   note: BatteryCredentialNote | null;
   /** Whether it serves people who have no key of their own. */
   standsIn: boolean;
+  /** Whether the battery needs it on the servers it is attached to, and lacks it. */
+  needed: boolean;
   value: string;
   options: RuntimeCredentialDefinition[];
   /** The organization's credentials loaded, so a key missing from them is gone. */
@@ -1610,7 +1637,15 @@ function CredentialRow({
       <CredentialHeading
         variable={credential.variable}
         note={note}
-        need={standsIn ? null : credential.optional ? "optional" : "required"}
+        need={
+          needed
+            ? "required"
+            : standsIn
+              ? null
+              : credential.optional
+                ? "optional"
+                : "required"
+        }
         supply={
           standsIn
             ? hasDescription

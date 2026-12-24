@@ -490846,6 +490846,55 @@
                               "type": "string"
                             }
                           },
+                          "missingSharedKey": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "variable": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "enum": [
+                                          null
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "key": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "enum": [
+                                          null
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "variable",
+                                  "key"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "string",
+                                "nullable": true,
+                                "enum": [
+                                  null
+                                ]
+                              }
+                            ]
+                          },
                           "credentialNotes": {
                             "type": "array",
                             "items": {
@@ -490916,6 +490965,7 @@
                           "credentials",
                           "principalCredentials",
                           "principalFallbacks",
+                          "missingSharedKey",
                           "credentialNotes",
                           "helpers",
                           "served"
@@ -493028,6 +493078,55 @@
                         "type": "string"
                       }
                     },
+                    "missingSharedKey": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "variable": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "enum": [
+                                    null
+                                  ]
+                                }
+                              ]
+                            },
+                            "key": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "enum": [
+                                    null
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "variable",
+                            "key"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "string",
+                          "nullable": true,
+                          "enum": [
+                            null
+                          ]
+                        }
+                      ]
+                    },
                     "credentialNotes": {
                       "type": "array",
                       "items": {
@@ -493072,6 +493171,7 @@
                     "credentials",
                     "principalCredentials",
                     "principalFallbacks",
+                    "missingSharedKey",
                     "credentialNotes",
                     "helpers"
                   ],
@@ -493848,6 +493948,55 @@
                         "type": "string"
                       }
                     },
+                    "missingSharedKey": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "variable": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "enum": [
+                                    null
+                                  ]
+                                }
+                              ]
+                            },
+                            "key": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "enum": [
+                                    null
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "variable",
+                            "key"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "string",
+                          "nullable": true,
+                          "enum": [
+                            null
+                          ]
+                        }
+                      ]
+                    },
                     "credentialNotes": {
                       "type": "array",
                       "items": {
@@ -493892,6 +494041,7 @@
                     "credentials",
                     "principalCredentials",
                     "principalFallbacks",
+                    "missingSharedKey",
                     "credentialNotes",
                     "helpers"
                   ],
@@ -495478,6 +495628,55 @@
                               "type": "string"
                             }
                           },
+                          "missingSharedKey": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "variable": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "enum": [
+                                          null
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "key": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "enum": [
+                                          null
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "variable",
+                                  "key"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "string",
+                                "nullable": true,
+                                "enum": [
+                                  null
+                                ]
+                              }
+                            ]
+                          },
                           "credentialNotes": {
                             "type": "array",
                             "items": {
@@ -495548,6 +495747,7 @@
                           "credentials",
                           "principalCredentials",
                           "principalFallbacks",
+                          "missingSharedKey",
                           "credentialNotes",
                           "helpers",
                           "served"

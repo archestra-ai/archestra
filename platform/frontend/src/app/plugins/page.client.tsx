@@ -747,6 +747,11 @@ function PluginsList() {
                         clientFilterIcon("copilot-cli"),
                       ],
                       ["cursor", "Cursor", clientFilterIcon("cursor")],
+                      [
+                        "antigravity",
+                        "Antigravity",
+                        clientFilterIcon("antigravity"),
+                      ],
                     ]}
                   />
                   {/* The grant the API asks of `status=deleted`, so the

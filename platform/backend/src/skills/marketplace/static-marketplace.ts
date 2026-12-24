@@ -61,7 +61,7 @@ const MAX_MARKETPLACE_SKILLS = CONNECTION_SETUP_MAX_SKILLS;
 export async function resolveMarketplaceViewer(params: {
   authorization: string | undefined;
 }): Promise<ResolveViewerResult> {
-  const credential = parseCredential(params.authorization);
+  const credential = parseMarketplaceCredential(params.authorization);
 
   // A credential-free request is the anonymous view — but only where an
   // organization has opted into publishing it. Anything else gets the Basic
@@ -155,20 +155,15 @@ export async function loadMarketplaceSkills(
   }));
 }
 
-// ===== Internal helpers =====
-
-interface MarketplaceIdentity {
-  userId: string;
-  organizationId: string;
-}
-
 /**
  * The credential out of an Authorization header. Basic carries it as the
  * password (`git` sends whatever the user typed at the password prompt); some
  * clients instead put the token in the username and leave the password empty,
  * so both halves are considered.
  */
-function parseCredential(authorization: string | undefined): string | null {
+export function parseMarketplaceCredential(
+  authorization: string | undefined,
+): string | null {
   if (!authorization) return null;
 
   const bearer = /^Bearer\s+(.+)$/i.exec(authorization);
@@ -184,6 +179,13 @@ function parseCredential(authorization: string | undefined): string | null {
   const username = decoded.slice(0, separator).trim();
   const password = decoded.slice(separator + 1).trim();
   return password || username || null;
+}
+
+// ===== Internal helpers =====
+
+interface MarketplaceIdentity {
+  userId: string;
+  organizationId: string;
 }
 
 /**

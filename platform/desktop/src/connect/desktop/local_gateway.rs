@@ -9,6 +9,9 @@
 //! <deployment> --resource <gateway>` ([`super::relay`]), which passes each
 //! message to the gateway with a token of the program's sign-in. The file
 //! holds the program's path and those arguments, never a token.
+//!
+//! The `localGateway` step ([`write`]) is the same entry in the file of
+//! another app that starts local MCP servers (Antigravity).
 
 use serde_json::{Value, json};
 
@@ -55,14 +58,24 @@ pub(crate) fn apply(
     cx: &StepCx<'_>,
     record: &mut Record<'_>,
 ) -> Result<Vec<JournalEntry>, StepError> {
-    let file = cx.path(&gateway.file)?;
-    let value = entry(gateway, cx);
     // The server is written all the same: it is there when Desktop leaves
     // that mode.
     if let Some(needed) = not_read(cx.env, cx.old) {
         cx.progress
             .line(crate::connect::progress::Line::Warn(needed));
     }
+    write(step, gateway, cx, record)
+}
+
+/// Names this program as the gateway's server in the app's file.
+pub(crate) fn write(
+    step: &Step,
+    gateway: &DesktopLocalGateway,
+    cx: &StepCx<'_>,
+    record: &mut Record<'_>,
+) -> Result<Vec<JournalEntry>, StepError> {
+    let file = cx.path(&gateway.file)?;
+    let value = entry(gateway, cx);
     set_key(
         step,
         cx,
@@ -77,7 +90,7 @@ pub(crate) fn apply(
     .map(|outcome| outcome.entries)
 }
 
-/// Claude Desktop's file names this program as the gateway's server.
+/// The app's file names this program as the gateway's server.
 pub(crate) fn holds(gateway: &DesktopLocalGateway, cx: &StepCx<'_>) -> bool {
     let wrote = value_hash(&entry(gateway, cx));
     cx.path(&gateway.file)

@@ -112,8 +112,8 @@
     "searchText": "create model pool, group models under one name, failover load balancing"
   },
   "create_plugin": {
-    "definitionHash": "fac38a7454b1ea78d97b23cf60fd0bd453a133a7cb5dbda73eca1f8957562a22",
-    "searchText": "create plugin from file set, upload plugin files path content, publish coding agent extension for Claude Code, Claude Desktop, Codex, Copilot CLI, Cursor, hooks configuration, POSIX Windows platforms, share access grants users teams roles organization permissions, executable file mode, base64"
+    "definitionHash": "f5cddcaf3c2cd683abe55a066bcbdae7994f923b9030f2b9fd5efc8af73a475e",
+    "searchText": "create plugin from file set, upload plugin files path content, publish coding agent extension for Claude Code, Claude Desktop, Codex, Copilot CLI, Cursor, Antigravity, hooks configuration, POSIX Windows platforms, share access grants users teams roles organization permissions, executable file mode, base64"
   },
   "create_project_from_conversation": {
     "definitionHash": "dc074ae09964c1d1163262931bbb79601930c5743d757e30a186d16710266843",
@@ -1020,8 +1020,8 @@
     "searchText": "edit OAuth client, rename, scopes, allowed gateways and agents, provider keys, model pools, auto routers, redirect URIs, billing team, spend cap, labels, A2A trace mode, continue caller trace, traceparent"
   },
   "update_plugin": {
-    "definitionHash": "1b11e1835852b1a3db0979d956b8b34e636d31f40fff0dd2b5a29240bbf92c9e",
-    "searchText": "update plugin metadata, rename display name, edit description, set supported platforms posix windows, change target client claude code codex cursor copilot, replace entire plugin file set, upload plugin files content base64, executable file mode, content hash concurrency check, manual plugin management"
+    "definitionHash": "80028e44472f3de60870a99bb0a8e3f9437f1ba5c235329295d58e7128b60e8c",
+    "searchText": "update plugin metadata, rename display name, edit description, set supported platforms posix windows, change target client claude code codex cursor antigravity copilot, replace entire plugin file set, upload plugin files content base64, executable file mode, content hash concurrency check, manual plugin management"
   },
   "update_resource_permissions": {
     "definitionHash": "23557e819150e19c7e016ce0c24e71ecd7dce96e949c73f542f8215ab228ae96",

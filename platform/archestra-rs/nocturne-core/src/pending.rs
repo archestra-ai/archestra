@@ -69,7 +69,7 @@ pub struct PendingProposal {
     /// The file it changes, or a handoff's title.
     pub target: String,
     pub rationale_excerpt: String,
-    /// The text it adds; empty for a handoff.
+    /// The text it adds, or what a handoff asks for and of whom.
     pub text_excerpt: String,
 }
 
@@ -148,7 +148,9 @@ fn told(p: &StoredPending, insight_ids: Vec<InsightId>) -> PendingProposal {
     let body = &p.change.body;
     let added = |edit: &Value| edit["new"].as_str().map(str::to_owned);
     let edits = body["edits"].as_array().into_iter().flatten();
-    let text: Vec<String> = edits.filter_map(added).collect();
+    let text: Vec<String> = (asked_of(&body["handoff"]).into_iter())
+        .chain(edits.filter_map(added))
+        .collect();
     PendingProposal {
         proposal_id: p.id.clone(),
         insight_ids,
@@ -160,6 +162,18 @@ fn told(p: &StoredPending, insight_ids: Vec<InsightId>) -> PendingProposal {
         rationale_excerpt: excerpt(body["rationale"].as_str().unwrap_or_default()),
         text_excerpt: excerpt(&text.join("\n")),
     }
+}
+
+/// What a handoff asks for, as an excerpt keeps it: who and whether it has rules come first.
+fn asked_of(handoff: &Value) -> Option<String> {
+    let owner = handoff["owner"].as_str()?;
+    let action = handoff["recommended_action"].as_str()?;
+    let policy = if handoff["policy"].is_object() {
+        ", with policy rules"
+    } else {
+        ""
+    };
+    Some(format!("For {owner}{policy}: {action}"))
 }
 
 #[cfg(test)]
@@ -249,6 +263,25 @@ mod tests {
             assert_eq!(told_ids(&settled), ["p1"]);
             assert_eq!(settled.told[0].text_excerpt, "- a rule");
         }
+    }
+
+    #[test]
+    fn a_pending_handoff_is_told_by_what_it_asks_for() {
+        let told = |policy: Value| {
+            let mut handoff = rule("p1", &["i1"]);
+            handoff.current = None;
+            handoff.change.change_kind = ChangeKind::Handoff;
+            handoff.change.body["edits"] = json!([]);
+            handoff.change.body["handoff"] = json!({
+                "title": "Mail goes out unasked", "owner": "coding_agent",
+                "recommended_action": "Ask a person first.", "policy": policy,
+            });
+            settle(&request(vec![handoff])).told.remove(0)
+        };
+        let (plain, ruled) = (told(Value::Null), told(json!({"rules": "[[policy.tool]]"})));
+        assert_eq!(plain.target, "Mail goes out unasked");
+        assert!(plain.text_excerpt.ends_with("Ask a person first."));
+        assert_ne!(plain.text_excerpt, ruled.text_excerpt);
     }
 
     #[test]

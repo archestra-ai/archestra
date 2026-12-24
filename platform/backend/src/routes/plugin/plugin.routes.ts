@@ -142,6 +142,7 @@ const MarketplacePathSchema = z.enum([
   ".github/plugin/marketplace.json",
   ".agents/plugins/marketplace.json",
   ".cursor-plugin/marketplace.json",
+  ".antigravity-plugin/marketplace.json",
   "marketplace.json",
 ]);
 

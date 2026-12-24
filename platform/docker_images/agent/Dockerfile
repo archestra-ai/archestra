@@ -221,12 +221,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.348 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.351 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.348","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.351","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -292,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.0.4 \
- && hermes_commit=3158e0779add50282a6fa69e16e4eb2a26a9a623 \
+    hermes_version=1.0.6 \
+ && hermes_commit=bfc3c81caa2837c53baa6930c3c9a458b1c0acc0 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -424,14 +424,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=10a2325cd30f073dd7bfff7522dc4c2dcb374cb96a5491ddab66305454ef1aa3 ;; \
-      arm64) grok_arch=arm64; checksum=99911b5fb066c9cd3a6406c2e451a064a7162c97f02b634e4a38fc0b062f60be ;; \
+      amd64) grok_arch=x64; checksum=263eaff14e002fbb7ed298a5bfd9fbe6995d50f692579c5ddd773efd5d395fad ;; \
+      arm64) grok_arch=arm64; checksum=656143ad817a6eee98a8d0aae5fd187826328a0af8f8382aa34c57cbfef6c02d ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.114" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.114.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.115" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.115.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -484,13 +484,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=b48567e7b9d9e24f3a85e537adc01557a681d337bc70f2b38607419e6432d15a454242b1a52a328a1ff103692b2bbcbc73ae67dc2f62d94f25195670d5502e84 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=1c0ebd78ae7147d671ba997632fbe37c8c6dee2a18320392c7e2c60111e06478e656bc612f4039243df1912f9d1dcb2a4d3a0ce017ac370b08a72da04009f361 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=8d070e81820f9e52950b503e4316c24e72635cda9e83b2c5b988567c2c7d3c22da24bb9a0ae5407c89a6544ce523c16a540526e7a968e74ff8785ec306323ecf ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=e5e86e46bc3781842a0db6ad4d8cce2b29558e5c1a513edb1f15393567fe3c183a6724e5b1f6eeb055a051d73b83b639ac13688ab67b8a5a5a9624ee1c0503f3 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.127)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.128)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

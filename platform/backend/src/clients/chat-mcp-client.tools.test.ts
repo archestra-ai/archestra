@@ -11,6 +11,7 @@ import {
   AGENT_TOOL_PREFIX,
   getArchestraToolFullName,
   MCP_EXECUTED_AS_META_KEY,
+  QUOTE_CITATION_INSTRUCTION,
   SELF_FORK_TOOL_NAME,
   SKILL_TOOL_PREFIX,
   slugify,
@@ -18,6 +19,7 @@ import {
   TOOL_GET_AGENT_SHORT_NAME,
   TOOL_POST_AGENT_RUN_FILE_FULL_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
+  TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_START_AGENT_RUN_FULL_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
@@ -31,7 +33,13 @@ import { getArchestraToolInputSchema } from "@/archestra-mcp-server";
 import config from "@/config";
 import db, { schema } from "@/database";
 import { hookDispatcherService } from "@/hooks/hook-dispatcher-service";
-import { AgentModel, SkillModel, ToolModel } from "@/models";
+import { queryService } from "@/knowledge-base";
+import {
+  AgentKnowledgeBaseModel,
+  AgentModel,
+  SkillModel,
+  ToolModel,
+} from "@/models";
 import { metrics } from "@/observability";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
@@ -1496,6 +1504,88 @@ describe("getChatMcpTools repeated-call circuit breaker", () => {
       MAX_IDENTICAL_TOOL_CALLS,
     );
   });
+});
+
+describe("getChatMcpTools knowledge search over the result size limit", () => {
+  /** A hit as long as a default chunk with both of its neighbours: about 6 KB. */
+  const longHit = (index: number) => ({
+    content: `Passage ${index}. ${'He said "yes". '.repeat(400)}`,
+    score: 1 - index / 100,
+    chunkIndex: 0,
+    metadata: null,
+    ref: `00000000-0000-4000-8000-00000000000${index}#0`,
+    citation: {
+      title: `Document ${index}`,
+      sourceUrl: null,
+      documentId: `00000000-0000-4000-8000-00000000000${index}`,
+      sourceId: null,
+      connectorType: null,
+    },
+  });
+  const hits = Array.from({ length: 10 }, (_, index) => longHit(index));
+
+  test.for([
+    {
+      mode: "called directly",
+      toolName: TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
+      args: { query: "passages" },
+    },
+    {
+      mode: "dispatched through run_tool",
+      toolName: TOOL_RUN_TOOL_FULL_NAME,
+      args: {
+        tool_name: TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
+        tool_args: { query: "passages" },
+      },
+    },
+  ])(
+    "$mode, gives the model whole hits and the citation instruction",
+    async (
+      { toolName, args },
+      { makeKnowledgeBase, makeKnowledgeBaseConnector },
+    ) => {
+      const { agent, org, baseParams } = await setupChatToolEnv({
+        gatewayTools: [externalTool(toolName)],
+      });
+      await f.seedAndAssignArchestraTools(agent.id);
+      const knowledgeBase = await makeKnowledgeBase(org.id);
+      await makeKnowledgeBaseConnector(knowledgeBase.id, org.id);
+      await AgentKnowledgeBaseModel.assign(agent.id, knowledgeBase.id);
+      vi.spyOn(hookDispatcherService, "fire").mockResolvedValue({
+        decision: "proceed",
+        runs: [],
+      });
+      vi.spyOn(queryService, "query").mockResolvedValue(hits);
+
+      const tools = await chatClient.getChatMcpTools(baseParams);
+      const result = await tools[toolName].execute?.(
+        args,
+        execOptions("knowledge-1"),
+      );
+
+      const text = toolResultContent(result);
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(
+        MAX_TOOL_RESULT_CONTEXT_BYTES,
+      );
+      const seenByModel = JSON.parse(text);
+      const kept = seenByModel.results.length;
+      expect(kept).toBeGreaterThan(1);
+      expect(kept).toBeLessThan(hits.length);
+      expect(seenByModel.results).toEqual(hits.slice(0, kept));
+      expect(seenByModel.totalChunks).toBe(kept);
+      expect(seenByModel.citationInstruction).toBe(QUOTE_CITATION_INSTRUCTION);
+      expect(seenByModel.omittedResults).toContain(`${hits.length - kept} `);
+
+      // The chat page builds the source chips from the structured copy when the
+      // result has one, so it must hold the same hits as the text.
+      const { structuredContent } = result as {
+        structuredContent?: { results: unknown[] };
+      };
+      if (structuredContent) {
+        expect(structuredContent.results).toEqual(seenByModel.results);
+      }
+    },
+  );
 });
 
 describe("getChatMcpTools validation-error parameter skeleton", () => {

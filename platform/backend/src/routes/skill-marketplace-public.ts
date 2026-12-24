@@ -14,6 +14,7 @@ import logger from "@/logging";
 import {
   AgentModel,
   ConnectionSetupModel,
+  MemberModel,
   OrganizationModel,
   PluginModel,
   SkillFileModel,
@@ -23,6 +24,7 @@ import {
   UserModel,
 } from "@/models";
 import { pluginDeliveryBudgetError } from "@/plugins/delivery-budget";
+import { pluginUseChecker } from "@/services/connection-setup-access";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { serveGitHttpRequest } from "@/skills/marketplace/git-http-backend";
 import { marketplaceNameFor } from "@/skills/marketplace/marketplace-name";
@@ -34,11 +36,19 @@ import { MarketplaceMaterializationConflictError } from "@/skills/marketplace/ma
 import {
   loadMarketplaceSkills,
   type MarketplaceViewer,
+  parseMarketplaceCredential,
   resolveMarketplaceViewer,
 } from "@/skills/marketplace/static-marketplace";
-import { type PluginPlatform, PluginPlatformSchema } from "@/types";
+import {
+  type ConnectionSetup,
+  type PluginPlatform,
+  PluginPlatformSchema,
+} from "@/types";
 import type { MarketplaceRepoRef } from "@/types/skill-share-link-revision";
-import { SKILL_MARKETPLACE_STATIC_PATH } from "./route-paths";
+import {
+  SKILL_MARKETPLACE_SETUP_PATH,
+  SKILL_MARKETPLACE_STATIC_PATH,
+} from "./route-paths";
 
 /**
  * Public git smart-HTTP endpoints serving marketplace repositories. Both are
@@ -47,6 +57,9 @@ import { SKILL_MARKETPLACE_STATIC_PATH } from "./route-paths";
  * - `/skills/m/:token/repo.git` — a share link's snapshot. The URL token is
  *   the credential (validated against `skill_share_link.tokenHash`); misses,
  *   revocations, and expirations all return 404 (no leak).
+ * - `/skills/m/setup/repo.git` — the same for the link of a connection setup,
+ *   with the token over HTTP Basic. Such a link has no end of its own, so each
+ *   request checks the setup and what its person may use now.
  * - `/skills/marketplace.git` — the deployment's static marketplace. The URL
  *   is identical for everyone; the caller authenticates with their own
  *   personal credential over HTTP Basic and gets the skills they may read, or
@@ -108,11 +121,9 @@ const skillMarketplacePublicRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
   // GET /info/refs?service=git-upload-pack and POST /git-upload-pack
   // are both served by `git http-backend` via the same handler.
-  fastify.route({
-    method: ["GET", "POST"],
-    url: `${endpoint}/:token/repo.git/*`,
-    handler: async (request, reply) => {
-      const token = (request.params as { token?: string }).token ?? "";
+  const serveShareLink =
+    (readLink: (request: FastifyRequest) => ShareLinkRequest) =>
+    async (request: FastifyRequest, reply: FastifyReply) => {
       const subPath = (request.params as { "*"?: string })["*"] ?? "";
 
       // only upload-pack (read-only) is allowed; reject receive-pack and dumb
@@ -121,12 +132,15 @@ const skillMarketplacePublicRoutes: FastifyPluginAsyncZod = async (fastify) => {
         return reply.code(403).send({ error: "Forbidden" });
       }
 
+      const link = readLink(request);
+      if (!link.token) return askForCredential(reply);
+
       // wrap all pre-hijack DB/FS work in a local try/catch so that transient
       // errors do not propagate to the global error handler, which would log
       // request.url (containing the raw share token).
       let ctx: ServeContext | null;
       try {
-        ctx = await buildShareLinkServeContext(token);
+        ctx = await buildShareLinkServeContext(link);
       } catch (err) {
         logger.error(
           { err },
@@ -141,7 +155,22 @@ const skillMarketplacePublicRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
 
       return serveGitRequest({ request, reply, ctx, subPath });
-    },
+    };
+  fastify.route({
+    method: ["GET", "POST"],
+    url: `${endpoint}/:token/repo.git/*`,
+    handler: serveShareLink((request) => ({
+      token: (request.params as { token?: string }).token ?? "",
+      ofSetup: false,
+    })),
+  });
+  fastify.route({
+    method: ["GET", "POST"],
+    url: `${SKILL_MARKETPLACE_SETUP_PATH}/*`,
+    handler: serveShareLink((request) => ({
+      token: parseMarketplaceCredential(request.headers.authorization) ?? "",
+      ofSetup: true,
+    })),
   });
 
   // The static marketplace. Same git plumbing; the caller's own credential
@@ -162,12 +191,7 @@ const skillMarketplacePublicRoutes: FastifyPluginAsyncZod = async (fastify) => {
           authorization: request.headers.authorization,
         });
         if (resolved.status === "unauthenticated") {
-          // git only prompts for credentials (and only consults the user's
-          // credential helper) when the challenge header is present.
-          return reply
-            .code(401)
-            .header("WWW-Authenticate", `Basic realm="${BASIC_AUTH_REALM}"`)
-            .send({ error: "Unauthorized" });
+          return askForCredential(reply);
         }
         if (resolved.status === "forbidden") {
           return reply.code(403).send({ error: "Forbidden" });
@@ -194,6 +218,17 @@ const skillMarketplacePublicRoutes: FastifyPluginAsyncZod = async (fastify) => {
 export default skillMarketplacePublicRoutes;
 
 // ===== Internal helpers =====
+
+/**
+ * git only sends the credential it has, or prompts for one, when the
+ * challenge header is present.
+ */
+function askForCredential(reply: FastifyReply) {
+  return reply
+    .code(401)
+    .header("WWW-Authenticate", `Basic realm="${BASIC_AUTH_REALM}"`)
+    .send({ error: "Unauthorized" });
+}
 
 function extractQueryString(url: string): string {
   const idx = url.indexOf("?");
@@ -283,9 +318,15 @@ async function serveGitRequest(params: {
   }
 }
 
+interface ShareLinkRequest {
+  token: string;
+  /** Only the link of a setup that is not revoked, and only what its person may use now. */
+  ofSetup: boolean;
+}
+
 /** Resolve a raw share token to the materialized repo path and safe log context. */
 async function buildShareLinkServeContext(
-  token: string,
+  { token, ofSetup }: ShareLinkRequest,
   retryOnConflict = true,
 ): Promise<ServeContext | null> {
   const validated = await SkillShareLinkModel.validate({ rawToken: token });
@@ -309,13 +350,19 @@ async function buildShareLinkServeContext(
     }
   }
 
+  let pluginIds = validated.plugins.map((plugin) => plugin.id);
+  if (ofSetup) {
+    if (!setup) return null;
+    pluginIds = await usablePluginIds({ setup, pluginIds });
+  }
+
   const parsedPluginPlatform = PluginPlatformSchema.safeParse(
     validated.link.pluginPlatform,
   );
   const [skills, plugins, organization] = await Promise.all([
     loadSkillsForLink(skillIds),
     loadPluginsForLink({
-      ids: validated.plugins.map((plugin) => plugin.id),
+      ids: pluginIds,
       organizationId: validated.link.organizationId,
       clientType: validated.link.pluginClientType,
       pluginPlatform: parsedPluginPlatform.success
@@ -382,7 +429,7 @@ async function buildShareLinkServeContext(
       retryOnConflict &&
       error instanceof MarketplaceMaterializationConflictError
     ) {
-      return buildShareLinkServeContext(token, false);
+      return buildShareLinkServeContext({ token, ofSetup }, false);
     }
     throw error;
   }
@@ -393,9 +440,25 @@ async function buildShareLinkServeContext(
     logContext: {
       shareLinkId: validated.link.id,
       skillIds: skills.map((s) => s.id),
-      pluginIds: validated.plugins.map((plugin) => plugin.id),
+      pluginIds,
     },
   };
+}
+
+/** Those of a setup's plugins that its person may still use. */
+async function usablePluginIds(params: {
+  setup: ConnectionSetup;
+  pluginIds: string[];
+}): Promise<string[]> {
+  const { setup, pluginIds } = params;
+  const { userId, organizationId } = setup;
+  if (setup.revokedAt || (await UserModel.getSoftDeleted(userId))) return [];
+  const [member, organization] = await Promise.all([
+    MemberModel.getByUserId(userId, organizationId),
+    OrganizationModel.getById(organizationId),
+  ]);
+  if (!member || !organization?.connectionPluginsEnabled) return [];
+  return pluginIds.filter(await pluginUseChecker({ userId, organizationId }));
 }
 
 /**

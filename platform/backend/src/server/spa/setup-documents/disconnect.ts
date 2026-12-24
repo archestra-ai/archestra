@@ -463,7 +463,11 @@ user's own MCP servers, plugins and skills. Leave them as they are.`,
 - In each such folder, delete only the files that the program's file names. Delete the
   folder if it is then empty, and that file of the program last. If no file of the program
   names a folder, do not delete it: tell the user its path and that it may hold skills
-  from ${host}.`,
+  from ${host}.
+- Delete the address that the program fetched them from, which holds a credential: the
+  *.link files beside those *.json files, or, with none there, the "ai.archestra.cli"
+  entries of the system's credential store whose account starts with "antigravity-skills".
+  Do not print them.`,
     finish:
       "Tell the user to quit Antigravity and open it again, and to remove any allow rule for the gateway that they added in the app under Settings, then Permissions.",
   });

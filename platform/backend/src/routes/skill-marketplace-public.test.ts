@@ -8,6 +8,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import {
   ConnectionSetupModel,
+  MemberModel,
   OAuthAccessTokenModel,
   PluginModel,
   SkillMarketplaceCredentialModel,
@@ -757,6 +758,160 @@ describe.skipIf(!GIT_HTTP_BACKEND_AVAILABLE)(
         path.join(cloneDir, "platform-mismatch"),
       );
       expect(result.code).not.toBe(0);
+    }, 30_000);
+
+    test("a setup's address gives what its person may use now, and ends with the setup", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    }) => {
+      const org = await makeOrganization();
+      const [author, user] = [await makeUser(), await makeUser()];
+      await makeMember(author.id, org.id);
+      await makeMember(user.id, org.id);
+      const seed = async (displayName: string, userId: string) => {
+        const plugin = await PluginModel.create({
+          organizationId: org.id,
+          userId,
+          input: {
+            displayName,
+            description: "For Antigravity",
+            clientType: "antigravity",
+            supportedPlatforms: ["posix"],
+            files: [
+              {
+                path: "plugin.json",
+                content: "{}\n",
+                encoding: "utf8",
+                mode: "100644",
+              },
+            ],
+          },
+        });
+        if (!plugin) throw new Error("failed to seed plugin");
+        return plugin;
+      };
+      const own = await seed("Own", user.id);
+      const notShared = await seed("Not shared", author.id);
+      const link = (pluginIds: string[]) =>
+        SkillShareLinkModel.create({
+          organizationId: org.id,
+          createdByUserId: user.id,
+          skillIds: [],
+          pluginIds,
+          pluginClientType: "antigravity",
+          pluginPlatform: "posix",
+          marketplaceName: "org-plugins",
+        });
+      const ofSetup = await link([own.id, notShared.id]);
+      const { setup, rawToken: setupToken } = await ConnectionSetupModel.create(
+        {
+          organizationId: org.id,
+          userId: user.id,
+          clientId: "antigravity",
+          baseUrl: `${baseUrl}/v1`,
+          pluginIds: [own.id, notShared.id],
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      );
+      await ConnectionSetupModel.claimByToken({ rawToken: setupToken });
+      await withDbTransaction((tx) =>
+        ConnectionSetupModel.attachSkillShareLink({
+          connectionSetupId: setup.id,
+          skillShareLinkId: ofSetup.link.id,
+          tx,
+        }),
+      );
+      const clone = (token: string, name: string) =>
+        runGitClone(
+          `http://token:${token}@127.0.0.1:${new URL(baseUrl).port}/skills/m/setup/repo.git`,
+          path.join(cloneDir, name),
+        );
+
+      const first = await clone(ofSetup.rawToken, "first");
+      expect(first.code, first.stderr).toBe(0);
+      const given = await fs.readdir(path.join(cloneDir, "first/plugins"));
+      expect(given).toContain(own.pluginSlug);
+      expect(given).not.toContain(notShared.pluginSlug);
+      // A link that someone shared by hand is not one of a setup.
+      const shared = await link([own.id]);
+      expect((await clone(shared.rawToken, "shared")).code).not.toBe(0);
+
+      await ResourcePermissionPolicyModel.removeUserGrants({
+        userId: user.id,
+        organizationId: org.id,
+      });
+      expect((await clone(ofSetup.rawToken, "withdrawn")).code).not.toBe(0);
+    }, 30_000);
+
+    test("a setup's address stops with the setup and with the membership", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    }) => {
+      const org = await makeOrganization();
+      const ask = async (end: "nothing" | "setup" | "membership") => {
+        const user = await makeUser();
+        await makeMember(user.id, org.id);
+        const plugin = await PluginModel.create({
+          organizationId: org.id,
+          userId: user.id,
+          input: {
+            displayName: `Until the end of ${end}`,
+            description: "For Antigravity",
+            clientType: "antigravity",
+            supportedPlatforms: ["posix"],
+            files: [
+              {
+                path: "plugin.json",
+                content: "{}\n",
+                encoding: "utf8",
+                mode: "100644",
+              },
+            ],
+          },
+        });
+        if (!plugin) throw new Error("failed to seed plugin");
+        const { link, rawToken } = await SkillShareLinkModel.create({
+          organizationId: org.id,
+          createdByUserId: user.id,
+          skillIds: [],
+          pluginIds: [plugin.id],
+          pluginClientType: "antigravity",
+          pluginPlatform: "posix",
+          marketplaceName: "org-plugins",
+        });
+        const { setup } = await ConnectionSetupModel.create({
+          organizationId: org.id,
+          userId: user.id,
+          clientId: "antigravity",
+          baseUrl: `${baseUrl}/v1`,
+          pluginIds: [plugin.id],
+          expiresAt: new Date(Date.now() + 60_000),
+        });
+        await withDbTransaction(async (tx) => {
+          await ConnectionSetupModel.attachSkillShareLink({
+            connectionSetupId: setup.id,
+            skillShareLinkId: link.id,
+            tx,
+          });
+          if (end === "setup")
+            await ConnectionSetupModel.revokeById({ id: setup.id, tx });
+        });
+        if (end === "membership")
+          await MemberModel.deleteByMemberOrUserId(user.id, org.id);
+        const response = await app.inject({
+          method: "GET",
+          url: "/skills/m/setup/repo.git/info/refs?service=git-upload-pack",
+          headers: {
+            authorization: `Basic ${Buffer.from(`token:${rawToken}`).toString("base64")}`,
+          },
+        });
+        return response.statusCode;
+      };
+      expect(await ask("nothing")).toBe(200);
+      expect(await ask("setup")).toBe(404);
+      expect(await ask("membership")).toBe(404);
     }, 30_000);
 
     test("the static URL clones with the token as the URL password", async ({

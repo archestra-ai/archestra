@@ -401,7 +401,9 @@ describe("POST /api/client-connections/refresh", () => {
       const response = await refresh(setup.token, { programVersion: "0.5.15" });
       expect(response.statusCode, response.body).toBe(200);
       const { steps } = response.json<{
-        plan: { steps: Array<{ type: string; name: string }> };
+        plan: {
+          steps: Array<{ type: string; name: string; cloneUrl?: string }>;
+        };
       }>().plan;
       expect(
         steps
@@ -409,6 +411,17 @@ describe("POST /api/client-connections/refresh", () => {
           .map((step) => names.get(step.name))
           .sort(),
       ).toEqual(["For all", own].sort());
+
+      // The program fetches from it each day: it ends with the setup, and
+      // its token is not in the path, which git shows to every process.
+      const address = new URL(
+        steps.find((step) => step.type === "antigravityPlugin")?.cloneUrl ?? "",
+      );
+      expect(address.pathname).toBe("/skills/m/setup/repo.git");
+      const link = await SkillShareLinkModel.validate({
+        rawToken: address.password,
+      });
+      expect(link?.link.expiresAt).toBeNull();
     },
   );
 

@@ -605,6 +605,29 @@ fn a_computer_with_no_credential_store_gets_skills_and_plugins_too() {
     assert_eq!(run.tree(), before);
 }
 
+/// The person copied a plugin by hand before: the same files are theirs
+/// too, and a disconnect leaves them.
+#[test]
+fn a_plugin_with_the_same_files_is_still_the_persons() {
+    let run = with_plugins();
+    for (name, text) in [
+        ("plugin.json", "{\"name\": \"session-guard\"}"),
+        ("hooks.json", "{}"),
+        ("scripts/start.sh", "start"),
+    ] {
+        run.write(&format!("{PLUGINS}/session-guard/{name}"), text);
+    }
+    let before = run.tree();
+    run.connect_with(&run.plan_of("plugins-macos"), Hooks::default())
+        .expect("connect");
+    assert!(
+        run.read(&format!("{PLUGINS}/design-kit/plugin.json"))
+            .is_some()
+    );
+    run.disconnect();
+    assert_eq!(run.tree(), before);
+}
+
 /// The person has a plugin of that name: theirs stays, the setup goes on
 /// with the rest, and a later run adds the plugin when its place is free.
 #[test]

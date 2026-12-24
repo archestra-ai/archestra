@@ -485,14 +485,14 @@ impl State {
 /// Refuses to write over what the program did not write: another plugin in
 /// the folder, or a file of the person in the place of a skill's.
 fn check_free(folder: &Path, wanted: &Files, state: Option<&State>) -> Result<(), String> {
-    for (rel, file) in wanted {
+    for rel in wanted.keys() {
         if let Some(link) = link_on_the_way(folder, rel) {
             return Err(format!(
                 "{} is a link, and archestra does not write through it. Remove it, then try again",
                 link.display()
             ));
         }
-        if let Some(path) = in_the_way(folder, rel, file, wanted, state) {
+        if let Some(path) = in_the_way(folder, rel, wanted, state) {
             return Err(format!(
                 "{} is there already, and archestra did not make it. Move it to another folder, then try again",
                 path.display()
@@ -504,13 +504,7 @@ fn check_free(folder: &Path, wanted: &Files, state: Option<&State>) -> Result<()
 
 /// What is in the place of the file at `rel`, or of a folder above it, and
 /// is not the program's to replace.
-fn in_the_way(
-    folder: &Path,
-    rel: &str,
-    file: &Wanted,
-    wanted: &Files,
-    state: Option<&State>,
-) -> Option<PathBuf> {
+fn in_the_way(folder: &Path, rel: &str, wanted: &Files, state: Option<&State>) -> Option<PathBuf> {
     // A file where the new skills have a folder.
     for (end, _) in rel.match_indices('/') {
         let above = &rel[..end];
@@ -523,11 +517,11 @@ fn in_the_way(
     let free = if path.is_dir() {
         state.is_some_and(|state| state.folder_goes(folder, rel, wanted))
     } else {
+        // One with the same content is someone else's too: the undo would
+        // delete it.
         state.is_some_and(|state| state.name_of(folder, rel).is_some())
-            || match std::fs::read(&path) {
-                Ok(bytes) => bytes == file.bytes,
-                Err(error) => error.kind() == io::ErrorKind::NotFound,
-            }
+            || std::fs::symlink_metadata(&path)
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     };
     (!free).then_some(path)
 }

@@ -97,6 +97,13 @@ export function isLlmProxyPath(url: string): boolean {
 export const SKILL_MARKETPLACE_PREFIX = "/skills/m";
 
 /**
+ * The marketplace of one connection setup, with the token of its share link
+ * as the HTTP Basic password instead of in the path. git gives an address to
+ * its helper as a process argument, which every user of a computer can read.
+ */
+export const SKILL_MARKETPLACE_SETUP_PATH = `${SKILL_MARKETPLACE_PREFIX}/setup/repo.git`;
+
+/**
  * The deployment's single, static marketplace git endpoint. Unlike
  * SKILL_MARKETPLACE_PREFIX it carries no token: the same URL is handed to
  * every user and pre-configured in their clients, and each caller

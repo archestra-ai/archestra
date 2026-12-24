@@ -12,6 +12,7 @@ import {
 import type { UIMessageChunk } from "ai";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { A2AManager, type A2ASystemParams } from "@/agents/a2a/a2a-manager";
+import { type SavedFileRef, SavedFileSink } from "@/agents/saved-files";
 import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { credentialsNeededMessage } from "@/archestra-mcp-server/helpers";
@@ -64,6 +65,7 @@ import {
 } from "@/services/agent-runtime/start-task";
 import { getHiddenMessagingChannels } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { fileStore } from "@/skills-sandbox/file-store";
 import { taskQueueService } from "@/task-queue";
 import type {
   AgentRunCompletionTarget,
@@ -73,6 +75,7 @@ import type {
   ChatOpsProvider,
   ChatOpsProviderType,
   ChatOpsReplyStream,
+  ChatOpsRunFile,
   ChatReplyOptions,
   IncomingChatMessage,
   SkippedAttachment,
@@ -124,6 +127,8 @@ import {
   CHATOPS_MESSAGE_RETENTION,
   CHATOPS_NO_REPLY_SENTINEL,
   CHATOPS_FOLLOW_UP_DEBOUNCE_MS,
+  CHATOPS_MAX_RUN_FILE_BYTES,
+  CHATOPS_MAX_RUN_FILES,
   CHATOPS_SESSION_RESET_REPLY,
   CHATOPS_SESSION_ROLLOVER_HINT,
   CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS,
@@ -147,6 +152,10 @@ import {
   startRuntimeAcknowledgement,
 } from "./runtime-reply-anchor";
 import SlackProvider from "./slack-provider";
+import {
+  parseSlackRichReplyFallback,
+  SLACK_RICH_REPLY_INSTRUCTIONS,
+} from "./slack-rich-reply";
 import TelegramProvider from "./telegram-provider";
 import {
   buildAgentFooter,
@@ -1593,7 +1602,7 @@ export class ChatOpsManager {
       if (permalink) {
         contextLines.push(`- Message permalink: ${permalink}`);
       }
-      systemPrefix = contextLines.join("\n");
+      systemPrefix = `${contextLines.join("\n")}\n\n${SLACK_RICH_REPLY_INSTRUCTIONS}`;
     }
     if (provider.providerId === "ms-teams") {
       // Teams message ids are numeric. A replayed message (the one that waited
@@ -2890,11 +2899,15 @@ export class ChatOpsManager {
       });
 
       const note = `${burstNote}${replay ? buildInterruptedTurnNote(replay) : ""}`;
+      // Files saved by the agent or a subagent it calls, posted after the
+      // reply.
+      const savedFiles = new SavedFileSink();
       const executeParams = {
         agent,
         binding,
         message,
         provider,
+        savedFiles,
         // Server-side sessions persist `fullMessage`; their per-turn framing
         // is the prefix, which is where the note belongs.
         fullMessage:
@@ -3013,6 +3026,7 @@ export class ChatOpsManager {
         sendReply,
         result,
         session,
+        savedFiles: savedFiles.list(),
         replyStream: replyStream.current,
         reviewer: {
           userId:
@@ -3777,6 +3791,8 @@ export class ChatOpsManager {
     replyStream?: ChatOpsReplyStream | null;
     /** The user who answers this run's OpenAPPA reviews. */
     reviewer: ChatOpsReviewer;
+    /** Files the run's tools saved, posted under the reply. */
+    savedFiles?: SavedFileRef[];
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -3788,6 +3804,7 @@ export class ChatOpsManager {
       session,
       replyStream,
       reviewer,
+      savedFiles = [],
     } = params;
 
     const approvalRequests =
@@ -3810,7 +3827,14 @@ export class ChatOpsManager {
     const text = (resultMessage.parts || [])
       .map((part) => part.text)
       .join("\n");
-    let agentResponse = compactChatOpsResponse(stripThinkingBlocks(text));
+    const cleanedResponse = stripThinkingBlocks(text);
+    // A rich Slack envelope is JSON: compaction would break it. Its summary is
+    // bounded by the envelope's own limits instead.
+    let agentResponse =
+      provider.providerId === "slack" &&
+      parseSlackRichReplyFallback(cleanedResponse) !== null
+        ? cleanedResponse
+        : compactChatOpsResponse(cleanedResponse);
 
     // The agent's way to stay silent in group conversations — post nothing.
     // The sentinel ANYWHERE in the response means silence: models often
@@ -3895,11 +3919,108 @@ export class ChatOpsManager {
         ?.catch(() => {});
     }
 
+    // Files the run saved for the person: the reply names them, so they are
+    // posted under it, or the thread says why one could not be.
+    if (sendReply && savedFiles.length > 0) {
+      await this.postRunFiles({ provider, message, savedFiles });
+    }
+
     return {
       success: true,
       agentResponse,
       interactionId: resultMessage.messageId,
     };
+  }
+
+  /**
+   * Post the files a run saved under its reply. A file too large to post, or
+   * one the platform refuses, is named in a short note instead, so the person
+   * is never left looking for a file the reply mentions. A provider that cannot
+   * post files posts nothing: the agent's prompt told it the files stay in
+   * Archestra.
+   */
+  private async postRunFiles(params: {
+    provider: ChatOpsProvider;
+    message: IncomingChatMessage;
+    savedFiles: SavedFileRef[];
+  }): Promise<void> {
+    const { provider, message, savedFiles } = params;
+    if (!provider.postRunFiles) return;
+    const files: ChatOpsRunFile[] = [];
+    const tooLarge: string[] = [];
+    for (const saved of savedFiles.slice(0, CHATOPS_MAX_RUN_FILES)) {
+      let file: Awaited<ReturnType<typeof fileStore.get>> = null;
+      try {
+        file = await fileStore.get({
+          ref: saved.fileId,
+          organizationId: saved.organizationId,
+          userId: saved.userId,
+        });
+      } catch (error) {
+        logger.warn(
+          { error: errorMessage(error), fileId: saved.fileId },
+          "[ChatOps] Could not read a file the run saved",
+        );
+      }
+      // Deleted later in the same run: nothing to post.
+      if (!file) continue;
+      if (file.data.byteLength > CHATOPS_MAX_RUN_FILE_BYTES) {
+        tooLarge.push(file.filename);
+        continue;
+      }
+      if (file.data.byteLength === 0) continue;
+      files.push({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        data: file.data,
+      });
+    }
+
+    let failed: string[] = [];
+    if (files.length > 0) {
+      try {
+        await provider.postRunFiles({ originalMessage: message, files });
+      } catch (error) {
+        logger.warn(
+          { error: errorMessage(error), messageId: message.messageId },
+          "[ChatOps] Failed to post the files the run saved",
+        );
+        failed = files.map((file) => file.filename);
+      }
+    }
+
+    const overflow = Math.max(0, savedFiles.length - CHATOPS_MAX_RUN_FILES);
+    const notes = [
+      ...(tooLarge.length > 0
+        ? [
+            `${formatFileNames(tooLarge)} ${tooLarge.length === 1 ? "is" : "are"} too large to attach here (over ${CHATOPS_MAX_RUN_FILE_BYTES / (1024 * 1024)} MB).`,
+          ]
+        : []),
+      ...(failed.length > 0
+        ? [`${formatFileNames(failed)} could not be attached here.`]
+        : []),
+      ...(overflow > 0
+        ? [
+            `${overflow} more ${overflow === 1 ? "file was" : "files were"} not attached: only ${CHATOPS_MAX_RUN_FILES} are attached per reply.`,
+          ]
+        : []),
+    ];
+    if (notes.length === 0) return;
+    const appName =
+      (await OrganizationModel.getById(savedFiles[0].organizationId))
+        ?.appName || DEFAULT_APP_NAME;
+    await provider
+      .sendReply({
+        originalMessage: message,
+        text: `${notes.join(" ")} ${tooLarge.length + failed.length + overflow === 1 ? "It is" : "They are"} saved in ${appName}.`,
+        conversationReference: message.metadata?.conversationReference,
+      })
+      .catch((error) => {
+        logger.warn(
+          { error: errorMessage(error), messageId: message.messageId },
+          "[ChatOps] Failed to say which files could not be attached",
+        );
+      });
   }
 
   private threadMuteHint(provider: ChatOpsProvider): string {
@@ -4068,6 +4189,8 @@ export class ChatOpsManager {
     onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
     /** Shows the agent's ask_user questions in the thread (Slack). */
     questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+    /** Collects the files the run and its subagents save. */
+    savedFiles?: SavedFileSink;
   }): Promise<{
     result: A2AProtocolSendMessageResponse;
     responseAgent: { id: string; name: string };
@@ -4086,6 +4209,7 @@ export class ChatOpsManager {
       notifyContextCompaction,
       onUiMessageChunk,
       questionElicitation,
+      savedFiles,
     } = params;
 
     // Use thread ID (or channel ID for non-threaded messages) as session ID
@@ -4152,6 +4276,7 @@ export class ChatOpsManager {
       abortSignal,
       onUiMessageChunk,
       questionElicitation,
+      savedFiles,
       // Tell the user their conversation was summarized — otherwise the model
       // suddenly "forgetting" details reads as a bug.
       onContextCompacted: notifyContextCompaction
@@ -4617,9 +4742,12 @@ export class ChatOpsManager {
       )
         ? this.statefulA2aManager
         : this.a2aManager;
+      // The resumed run's saved files, posted after its reply.
+      const resumedFiles = new SavedFileSink();
       const result = await approvalA2aManager.sendMessage({
         actor: approvalActor,
         agentId,
+        savedFiles: resumedFiles,
         request: buildApprovalDecisionSendMessageRequest({
           taskId: decision.taskId,
           approvalDecisions: [
@@ -4654,6 +4782,7 @@ export class ChatOpsManager {
         currentApprovalId: decision.approvalId,
         result,
         reviewer: { userId: user.id, organizationId: binding.organizationId },
+        savedFiles: resumedFiles.list(),
       });
       await provider
         .clearTypingStatus?.(
@@ -4965,6 +5094,14 @@ const CHATOPS_PROVIDER_LABELS: Record<ChatOpsProviderType, string> = {
 };
 
 /** Interaction-log `source` value per provider. */
+/** `a`, `a` and `b`, or `a`, `b` and `c`, each name in code style. */
+function formatFileNames(names: string[]): string {
+  const quoted = names.map((name) => `\`${name.replaceAll("`", "'")}\``);
+  return quoted.length > 1
+    ? `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`
+    : (quoted[0] ?? "");
+}
+
 const CHATOPS_PROVIDER_SOURCES: Record<ChatOpsProviderType, InteractionSource> =
   {
     slack: "chatops:slack",

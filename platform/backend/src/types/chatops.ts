@@ -2,6 +2,13 @@ import type { UIMessageChunk } from "ai";
 import { z } from "zod";
 import type { A2AAttachment } from "./a2a-attachment";
 
+/** A file a run saved, with its bytes, ready to post into a chat thread. */
+export type ChatOpsRunFile = {
+  filename: string;
+  mimeType: string;
+  data: Buffer;
+};
+
 /**
  * ChatOps provider types enum
  * Used for PG ENUM in database schema
@@ -582,6 +589,16 @@ export interface ChatOpsProvider {
     threadTs: string,
     metadata?: Record<string, unknown>,
   ): Promise<void>;
+
+  /**
+   * Post the files the run's tools saved (`save_file`, `download_file`, …)
+   * under its reply (optional). A provider without it cannot show them, and
+   * the agent's prompt says so. Throws when the platform refuses the upload.
+   */
+  postRunFiles?(params: {
+    originalMessage: IncomingChatMessage;
+    files: ChatOpsRunFile[];
+  }): Promise<void>;
 
   /**
    * Remove the working placeholder this message's run posted, leaving any

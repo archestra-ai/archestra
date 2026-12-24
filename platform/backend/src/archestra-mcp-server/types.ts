@@ -1,3 +1,4 @@
+import type { SavedFileSink } from "@/agents/saved-files";
 import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import type { ChatTaskBridge } from "@/clients/chat-task-bridge";
 import type { TokenAuthContext } from "@/clients/mcp-client";
@@ -125,6 +126,11 @@ export interface ArchestraContext {
    * instance is shared down the delegation chain so nested calls surface too.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /**
+   * Collects the files saved in this run and in every subagent it delegates
+   * to. One instance is shared down the delegation chain.
+   */
+  savedFiles?: SavedFileSink;
   /**
    * Bridge that detaches a long-running dispatched call into a durable,
    * cancellable task. Matters most for `run_tool`: in `search_and_run_only`

@@ -603,7 +603,7 @@ export async function executeArchestraTool(
       }
     }
 
-    await recordA2ATaskFile({
+    await recordProducedFile({
       toolName: resolvedToolName,
       result: finalResult,
       context,
@@ -1190,20 +1190,22 @@ const FILE_PRODUCING_SHORT_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Link a file the run just wrote to the A2A task the run belongs to, so the
- * task's response artifact delivers it as a file part. Only the dispatcher
- * sees every write — a direct call, a `run_tool` dispatch, a delegated child
- * sharing the parent's run id — and the result's `fileId` is stripped before
- * the model's message records it. A copy into an open app's namespace is the
- * app's, not an output. A failure to record never fails the write.
+ * Deliver a file the run just wrote with the run's reply: hand it to the run's
+ * sink (a ChatOps run posts it into the thread), and link it to the A2A task
+ * the run belongs to, so the task's response artifact delivers it as a file
+ * part. Only the dispatcher sees every write — a direct call, a `run_tool`
+ * dispatch, a delegated child sharing the parent's run id and sink — and the
+ * result's `fileId` is stripped before the model's message records it. A copy
+ * into an open app's namespace is the app's, not an output. A failure to
+ * record never fails the write.
  */
-async function recordA2ATaskFile(params: {
+async function recordProducedFile(params: {
   toolName: string;
   result: CallToolResult;
   context: ArchestraContext;
 }): Promise<void> {
   const { result, context } = params;
-  if (!context.runId || result.isError) return;
+  if (result.isError) return;
   const shortName = getArchestraToolShortName(params.toolName);
   if (!shortName || !FILE_PRODUCING_SHORT_NAMES.has(shortName)) return;
   const output = result.structuredContent as
@@ -1212,6 +1214,14 @@ async function recordA2ATaskFile(params: {
   if (typeof output?.fileId !== "string" || output.destination === "app") {
     return;
   }
+  if (context.userId && context.organizationId) {
+    context.savedFiles?.add({
+      fileId: output.fileId,
+      organizationId: context.organizationId,
+      userId: context.userId,
+    });
+  }
+  if (!context.runId) return;
   try {
     await A2ATaskFileModel.recordForTask({
       taskId: context.runId,

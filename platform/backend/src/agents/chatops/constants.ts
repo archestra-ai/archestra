@@ -31,6 +31,13 @@ export const CHATOPS_MESSAGE_RETENTION = {
 };
 
 /**
+ * Files a run saved, posted under its reply: at most this many per reply, each
+ * at most this size. Bigger files stay in Archestra, and the thread says so.
+ */
+export const CHATOPS_MAX_RUN_FILES = 10;
+export const CHATOPS_MAX_RUN_FILE_BYTES = 20 * 1024 * 1024;
+
+/**
  * Thread history limits
  */
 export const CHATOPS_THREAD_HISTORY = {

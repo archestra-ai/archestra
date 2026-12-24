@@ -33,7 +33,10 @@ import { resolveRunLlmSelection } from "@/agents/a2a/llm-selection";
 import { authorizeA2AModel } from "@/agents/a2a/oauth-model";
 import { resolveAgentMaxOutputTokens } from "@/agents/agent-output-budget";
 import { MAX_AGENT_STEPS, runAgentStream } from "@/agents/agent-run-stream";
-import { buildAgentSystemPrompt } from "@/agents/agent-system-prompt";
+import {
+  buildAgentSystemPrompt,
+  type FileDelivery,
+} from "@/agents/agent-system-prompt";
 import { DelegationLoopError } from "@/agents/errors";
 import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import {
@@ -41,6 +44,7 @@ import {
   markOpenAiReasoningSummaryUnsupported,
   openAiReasoningSummaryCacheKey,
 } from "@/agents/openai-reasoning-summary";
+import type { SavedFileSink } from "@/agents/saved-files";
 import { createStepContextGuard } from "@/agents/step-context-guard";
 import { subagentRunTracker } from "@/agents/subagent-run-tracker";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -221,6 +225,12 @@ interface A2AExecuteParamsBase {
    * `subagentToolStream`.
    */
   delegationToolCallId?: string;
+  /**
+   * Collects the files saved in this run and in every subagent it delegates
+   * to; one sink is shared down the chain. A ChatOps run posts them into the
+   * thread.
+   */
+  savedFiles?: SavedFileSink;
 
   /**
    * When provided, invoked with each incremental text delta as the model
@@ -427,6 +437,7 @@ export async function executeA2AMessage(
       abortSignal,
       scheduleTriggerRunId,
       runId: params.runId,
+      savedFiles: params.savedFiles,
       // Forward the same bridge so a nested delegation's tool calls surface too,
       // attributed to the nested delegation call (recursion through the chain).
       subagentToolStream,
@@ -452,6 +463,7 @@ export async function executeA2AMessage(
       agentId: agent.id,
       isFork: params.selfFork === true,
       canAskChoiceQuestions: params.questionElicitation !== undefined,
+      fileDelivery: fileDeliveryForSource(source),
     });
 
     logger.info(
@@ -1555,4 +1567,18 @@ async function cleanupBrowserTab(params: {
       );
     }
   }
+}
+
+/**
+ * Where a file the run saves reaches the user. A ChatOps run's files are
+ * posted under its reply only where the provider can post them
+ * (`postRunFiles`: Slack); other chat platforms cannot show them. Every other
+ * runner keeps the default, the Files panel.
+ */
+function fileDeliveryForSource(
+  source: InteractionSource | undefined,
+): FileDelivery {
+  if (source === "chatops:slack") return "chat-thread";
+  if (source?.startsWith("chatops:")) return "unavailable";
+  return "files-panel";
 }

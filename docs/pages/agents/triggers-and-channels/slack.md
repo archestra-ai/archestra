@@ -120,6 +120,8 @@ Bots also read the channel's description from Slack, to know what the channel is
 - **Welcome message:** the bot DMs a new person a sign-up link, or a sign-in link when you use [SSO](/docs/admin/identity/sso). To turn it off, set [`ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_SIGNUP_WELCOME_ENABLED).
 - **Files:** the agent reads images, PDFs, and text files such as CSV, JSON, and Markdown. Files posted earlier in the same thread count too. With a [code sandbox](/docs/agents#code-sandbox), it can open other files, such as ZIP archives.
 - **File limits:** 20 files per message, 10 MB per file, 25 MB in total. Archestra skips larger files and tells the agent which files it did not get.
+- **Files the agent makes:** attached to the thread under the answer, up to 10 files of 20 MB each. A file that can't be attached stays in Archestra, and the bot says so.
+- **Rich replies:** ask for one to get headers, fields, images, and link buttons. If Slack rejects it, the bot posts plain text.
 - **Agent experience:** connecting moves your existing Slack apps to Slack's agent experience, which the **Stop** button and DM prompts need. Slack cannot switch an app back.
 
 ## Troubleshooting

@@ -1291,11 +1291,53 @@ describe("archestra connect: one approval for several apps", () => {
         });
       });
 
+      test("gets the person's own gateway when they can no longer use the earlier one", async ({
+        makeUser,
+        makeMember,
+      }) => {
+        await signedIn();
+        const other = await makeUser();
+        await makeMember(other.id, organizationId, { role: "member" });
+        const outOfReach = await AgentModel.ensurePersonalMcpGateway({
+          userId: other.id,
+          organizationId,
+          includeTools: false,
+        });
+        const own = await AgentModel.ensurePersonalMcpGateway({
+          userId: user.id,
+          organizationId,
+          includeTools: false,
+        });
+        const ended = await redeemed({ mcpGatewayId: outOfReach.id });
+
+        const { setups, refused } = (await connectAgain(ended.id)).json();
+        expect(refused).toEqual([]);
+        expect(
+          await ConnectionSetupModel.findById(setups[0].setupId),
+        ).toMatchObject({ mcpGatewayId: own.id });
+      });
+
+      test("stays without a gateway when the earlier setup had none", async () => {
+        await signedIn();
+        const ended = await redeemed();
+        await db
+          .update(schema.connectionSetupsTable)
+          .set({ provider: "anthropic", proxyAuth: "provider-key" })
+          .where(eq(schema.connectionSetupsTable.id, ended.id));
+
+        const { setups, refused } = (await connectAgain(ended.id)).json();
+        expect(refused).toEqual([]);
+        expect(
+          await ConnectionSetupModel.findById(setups[0].setupId),
+        ).toMatchObject({ mcpGatewayId: null, provider: "anthropic" });
+      });
+
       test("is not set up again without an approval when someone else revoked it, and is when the person did", async ({
         makeUser,
       }) => {
         await signedIn();
         const admin = await makeUser();
+        // As Archestra up to 1.5 kept it when an admin disconnected a client.
         const revokedBy = async (revokedByUserId: string | null) => {
           const setup = await withGateway();
           await db

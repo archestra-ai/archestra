@@ -575,6 +575,50 @@ fn a_remembered_chatgpt_connects_without_the_skills_that_are_off() {
     }
 }
 
+/// The setup of ChatGPT ended in Archestra: the one that takes its place has
+/// none of the shared skills that are off, and no part that ChatGPT did not
+/// have. ChatGPT is connected, or the deployment remembers it.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ended_setup_of_chatgpt_is_made_again_without_the_skills_that_are_off() {
+    for disconnected in [false, true] {
+        let chatgpt = SignedInChatGpt::connected();
+        let mock = &chatgpt.0.mock;
+        let ended = chatgpt.receipt().setup_id;
+        mock.answer_refresh_with(StatusCode::GONE, "This setup link is no longer valid.");
+        if disconnected {
+            let args = DisconnectArgs {
+                app: Some("chatgpt".to_owned()),
+                yes: true,
+                ..DisconnectArgs::default()
+            };
+            assert_eq!(chatgpt.0.disconnect(args, &mut Person::away()), Exit::Done);
+            archestra_desktop::connect::choice::set(
+                &chatgpt.0.computer.home(),
+                Part::Skills,
+                false,
+            )
+            .expect("chosen");
+            chatgpt.connect(Vec::new());
+        } else {
+            let (exit, person) = parts_off(&chatgpt.0, Part::Skills);
+            assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+        }
+        let asked = asked_of(mock);
+        assert_eq!(asked["mode"], json!("current"), "{asked}");
+        assert_eq!(asked["previousSetupId"], json!(ended), "{asked}");
+        assert!(left_out(mock, Part::Skills), "{asked}");
+        for stays in [Part::Tools, Part::Proxy] {
+            assert!(!left_out(mock, stays), "{asked}");
+        }
+        // It had no plugins. Once disconnected, this computer cannot tell.
+        assert_eq!(left_out(mock, Part::Plugins), !disconnected, "{asked}");
+        let receipt = chatgpt.receipt();
+        assert_ne!(receipt.setup_id, ended);
+        assert!(receipt.off.contains(&Part::Skills));
+    }
+}
+
 /// A deployment that makes no setup without the skills keeps ChatGPT off,
 /// and says why. A connect of ChatGPT fails for it, and a switch to the
 /// deployment does not. The setup that ChatGPT had is kept.

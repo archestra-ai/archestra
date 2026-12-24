@@ -580,6 +580,14 @@ fn run(
                         .find(|(id, _)| *id == row.app.id)
                         .map(|(_, parts)| parts.exclude.clone())
                         .or_else(|| {
+                            if stale.is_some() {
+                                return starts_again_without(
+                                    &row.app.id,
+                                    row.receipt.as_ref(),
+                                    off,
+                                    &args.parts,
+                                );
+                            }
                             new.then(|| starts_without(&row.app.id, off, args.unattended, env))?
                         })
                         .filter(|_| manifest.takes_start_exclude()),
@@ -2401,6 +2409,31 @@ fn starts_without(
             .is_some_and(|codex| !apps::has_part(&codex, Part::Skills))
     };
     (off.contains(&Part::Skills) || (unattended && codex_has_none())).then(|| vec![Part::Skills])
+}
+
+/// The parts that the deployment leaves out of the setup that takes the place
+/// of one that ended there. `None`: none, as for [`starts_without`]. With the
+/// shared skills of ChatGPT off, all that is not on: the deployment gives a
+/// part that is not named here, also one that the ended setup did not have.
+/// With no `receipt` (the app is disconnected), only the parts that are off
+/// are known.
+fn starts_again_without(
+    id: &str,
+    receipt: Option<&Receipt>,
+    off: &[Part],
+    turned_on: &[Part],
+) -> Option<Vec<Part>> {
+    if id != "chatgpt" || !off.contains(&Part::Skills) || off.contains(&Part::Tools) {
+        return None;
+    }
+    let had = |part: Part| receipt.is_none_or(|receipt| apps::has_part(receipt, part));
+    Some(
+        Part::ALL
+            .into_iter()
+            .filter(|part| part.is_resource())
+            .filter(|part| off.contains(part) || !(had(*part) || turned_on.contains(part)))
+            .collect(),
+    )
 }
 
 /// The sign-in of an app that was just set up: it runs, its end goes into

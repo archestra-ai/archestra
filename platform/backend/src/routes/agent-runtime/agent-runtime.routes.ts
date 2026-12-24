@@ -27,7 +27,12 @@ import {
   AgentWorkspaceModel,
   ProjectAccessModel,
   ProjectModel,
+  SessionModel,
 } from "@/models";
+import {
+  decideRuntimeHitlReview,
+  readRuntimeHitlReview,
+} from "@/openappa/runtime-hitl-review";
 import {
   BulkDeleteBodySchema,
   BulkIdsSchema,
@@ -92,11 +97,14 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   type Agent,
   AgentRunLimitsRequestSchema,
+  AgentRunOpenappaReviewSchema,
   type AgentRunSession,
   AgentRunSessionResponseSchema,
   type AgentRunStartupProgress,
   ApiError,
   constructResponseSchema,
+  DecideAgentRunOpenappaReviewSchema,
+  DecidedAgentRunOpenappaReviewSchema,
   GetAgentRunResponseSchema,
   MissingAgentRuntimeCredentialSchema,
   type ResolvedAgentRuntime,
@@ -1183,6 +1191,65 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
+  fastify.get(
+    "/api/agent-runs/:taskId/openappa-review",
+    {
+      schema: {
+        operationId: RouteId.GetAgentRunOpenappaReview,
+        description:
+          "Read the guardrail review an Agent Runtime waits on, if any",
+        tags: ["Agents"],
+        params: z.object({ taskId: z.string().uuid() }),
+        response: constructResponseSchema(
+          AgentRunOpenappaReviewSchema.nullable(),
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { workspace } = await requireReviewableRun(request);
+      return reply.send(
+        (workspace && (await readRuntimeHitlReview(workspace))) || null,
+      );
+    },
+  );
+
+  fastify.post(
+    "/api/agent-runs/:taskId/openappa-review",
+    {
+      schema: {
+        operationId: RouteId.DecideAgentRunOpenappaReview,
+        description:
+          "Approve or deny the guardrail review an Agent Runtime waits on. Requires a browser sign-in: API keys and tokens cannot answer a review.",
+        tags: ["Agents"],
+        params: z.object({ taskId: z.string().uuid() }),
+        body: DecideAgentRunOpenappaReviewSchema,
+        response: constructResponseSchema(DecidedAgentRunOpenappaReviewSchema),
+      },
+    },
+    async (request, reply) => {
+      const { run, workspace } = await requireReviewableRun(request);
+      await requireBrowserSession(request);
+      const { offerId, digest, decision } = request.body;
+      const outcome = workspace
+        ? await decideRuntimeHitlReview({
+            workspace,
+            offerId,
+            digest,
+            decision,
+          })
+        : ({ status: "not_pending" } as const);
+      if (outcome.status === "not_pending")
+        throw new ApiError(409, "This approval is no longer pending");
+      // A run that stopped waiting learns of the answer only from a message.
+      if (!outcome.awaited)
+        await steerDecidedReview({ run, offerId, decision });
+      request.auditResourceId = { value: run.taskId };
+      request.auditBefore = { openappaReview: { offerId, decision: null } };
+      request.auditAfter = { openappaReview: { offerId, decision } };
+      return reply.send({ offerId, decision });
+    },
+  );
+
   fastify.post(
     "/api/agent-runs/:taskId/continue",
     {
@@ -1729,6 +1796,81 @@ async function inspectStartupProgress(
     );
     return null;
   }
+}
+
+/**
+ * The run with its workspace, for a viewer who may answer its reviews: the
+ * same people who may attach to its terminal.
+ */
+async function requireReviewableRun(request: OwnedRunRequest) {
+  const run = await AgentRunModel.findSessionByTaskId({
+    taskId: request.params.taskId,
+    organizationId: request.organizationId,
+  });
+  if (
+    !run ||
+    !(await mayAttachAgentRun(run, {
+      userId: request.user.id,
+      organizationId: request.organizationId,
+    }))
+  )
+    throw new ApiError(404, "Run not found");
+  return {
+    run,
+    workspace: await AgentWorkspaceModel.findByWorkloadName(run.workloadName),
+  };
+}
+
+/**
+ * Tells a run that is no longer waiting what its owner decided. The message
+ * grants nothing: the call runs only on the ruling recorded for the offer.
+ */
+async function steerDecidedReview(params: {
+  run: AgentRunSession;
+  offerId: string;
+  decision: "approve" | "deny";
+}): Promise<void> {
+  const { offerId } = params;
+  const run = await AgentRunModel.findByTaskId(params.run.taskId);
+  if (!run || run.endedAt) return;
+  const agent = await AgentModel.findById(run.agentId);
+  const runtime = agent ? resolveAgentRuntime(agent) : null;
+  if (!runtime) return;
+  const message =
+    params.decision === "approve"
+      ? `The run's owner approved OpenAPPA offer ${offerId} on the run's page. Call execute_remedy_plan again with offer_id ${offerId} and the same plan. Do not ask the user.`
+      : `The run's owner denied OpenAPPA offer ${offerId} on the run's page. The call stays blocked. Do not call execute_remedy_plan for it again.`;
+  try {
+    await resolveAgentRuntimeBackendDriver(run.backend).steer({
+      session: run,
+      steerMode: runtime.steerMode,
+      message,
+    });
+  } catch (err) {
+    // The ruling stands; the agent reads it when it calls again.
+    logger.warn(
+      { err, taskId: run.taskId },
+      "Could not tell a run its review was answered",
+    );
+  }
+}
+
+/**
+ * A person signed in to the platform. A personal API key also resolves to a
+ * session, but only a sign-in has a stored one, and a run may hold such a key.
+ */
+async function requireBrowserSession(
+  request: Pick<FastifyRequest, "authMethod" | "sessionInfo" | "user">,
+): Promise<void> {
+  const [session] =
+    request.authMethod === "session" && request.sessionInfo
+      ? await SessionModel.getById(request.sessionInfo.id)
+      : [];
+  if (!session || session.userId !== request.user.id)
+    throw new ApiError(
+      403,
+      "Sign in to the platform in a browser to answer this approval",
+    );
 }
 
 async function requireOwnedRun(request: OwnedRunRequest) {

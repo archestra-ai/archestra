@@ -110,6 +110,8 @@ export const CacheKey = {
   OpenAppaHitlRuling: "openappa-hitl-ruling",
   /** review_required results the proxy already asked the client to put to the user, once each */
   OpenAppaHitlQuestionAsked: "openappa-hitl-question-asked",
+  /** Pending reviews of an Agent Runtime run, answered on its run page */
+  OpenAppaRuntimeHitlReview: "openappa-runtime-hitl-review",
   /** Per-call server-issued review status, for history only; never a ruling. */
   OpenAppaHitlReviewHistory: "openappa-hitl-review-history",
   /** Canonical result text replayed on later requests. Keep the deployed preview's

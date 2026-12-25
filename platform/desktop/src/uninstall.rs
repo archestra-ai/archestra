@@ -12,11 +12,16 @@
 //! 3. Asks each Archestra this computer is linked to (each linked context) to
 //!    remove the device of this computer, so that its Device tab does not
 //!    show it any more. If an Archestra does not answer, the uninstall goes
-//!    on and says how to remove the device by hand.
-//! 4. Deletes the folder of the MCP bridge (its config file with the device
-//!    key, and its log files), the contexts and their folders, then the
-//!    program in `~/.archestra/bin/`.
-//! 5. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
+//!    on and says how to remove the device by hand. Deletes the folder of the
+//!    MCP bridge (its config file with the device key, and its log files),
+//!    the contexts and their folders.
+//! 4. Signs this computer out of each Archestra it keeps a sign-in to
+//!    ([`crate::grant`]), and deletes the sign-in here. Only now: an app and
+//!    a device can need the sign-in to end theirs. If an Archestra does not
+//!    answer, the uninstall goes on and says that the sign-in stays there
+//!    until it ends.
+//! 5. Deletes the program in `~/.archestra/bin/`.
+//! 6. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
 //!
 //! `~/.archestra` itself is removed only when it is empty: other Archestra
 //! tools can keep files there. There is no `archestra uninstall bridge`: the
@@ -34,6 +39,7 @@ use crate::connect::terminal::{StdProgress, StdTerminal};
 use crate::connect::{Environment, Options, SystemRunner};
 use crate::connect::{journal, legacy};
 use crate::contexts::{self, Unlinked};
+use crate::grant::{self, EndedSignIn, SignInEnd};
 use crate::tray::TrayRemoval;
 use crate::{layout, shell_path};
 
@@ -90,6 +96,8 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             path: layout::archestra_dir(&home),
             source,
         })?;
+    // After the apps and the devices: what ends them can need the sign-in.
+    let sign_ins = runtime.block_on(grant::end_every_sign_in(&home));
     // The rooms, where a `rooms connect` put them on this device: what it
     // wrote into the files of the coding agents, and the connection.
     if let Err(error) = crate::rooms::remove_from_device(&home) {
@@ -127,7 +135,10 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             &home,
             tray,
             bridge,
-            &unlinked,
+            InArchestra {
+                devices: &unlinked,
+                sign_ins: &sign_ins,
+            },
             Deleted {
                 bridge: bridge_files,
                 contexts: context_files,
@@ -232,6 +243,13 @@ fn context_files(home: &Path) -> ContextFiles {
     }
 }
 
+/// What the uninstall ended in each Archestra, for the report.
+#[derive(Debug, Clone, Copy)]
+struct InArchestra<'a> {
+    devices: &'a [Unlinked],
+    sign_ins: &'a [EndedSignIn],
+}
+
 /// The files that the uninstall deleted, for the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Deleted {
@@ -330,7 +348,7 @@ fn report(
     home: &Path,
     tray: TrayRemoval,
     bridge: Removal,
-    unlinked: &[Unlinked],
+    ended: InArchestra<'_>,
     deleted: Deleted,
     program: ProgramRemoval,
     off_the_path: bool,
@@ -355,10 +373,10 @@ fn report(
         }
         .to_owned(),
     );
-    if unlinked.is_empty() {
+    if ended.devices.is_empty() {
         lines.push("- This device was not linked to Archestra.".to_owned());
     }
-    for Unlinked { shown, removal } in unlinked {
+    for Unlinked { shown, removal } in ended.devices {
         lines.push(match removal {
             DeviceRemoval::Removed | DeviceRemoval::NotSignedIn => {
                 format!("- Archestra `{shown}` unlinked this device.")
@@ -373,6 +391,17 @@ fn report(
                      Unlink it by hand: {devices_page}"
                 )
             }
+        });
+    }
+    // No line where this computer was not signed in.
+    for EndedSignIn { origin, end } in ended.sign_ins {
+        let shown = contexts::host_of(origin);
+        lines.push(match end {
+            SignInEnd::SignedOut => format!("- archestra is signed out of {shown}."),
+            SignInEnd::ForgottenHere => format!("- {}", grant::forgotten_here(&shown)),
+            SignInEnd::StaysHere(reason) => format!(
+                "- archestra could not remove its sign-in to {shown} from this computer: {reason}."
+            ),
         });
     }
     let bridge_dir = layout::bridge_dir(home);
@@ -435,6 +464,18 @@ mod tests {
         stopped: false,
         login_removed: false,
     };
+
+    const NOTHING_ENDED: InArchestra<'static> = InArchestra {
+        devices: &[],
+        sign_ins: &[],
+    };
+
+    fn sign_in(origin: &str, end: SignInEnd) -> EndedSignIn {
+        EndedSignIn {
+            origin: origin.to_owned(),
+            end,
+        }
+    }
 
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -503,16 +544,26 @@ mod tests {
                 login_removed: true,
             },
             stopped,
-            &[
-                Unlinked {
-                    shown: "acme.example.com".to_owned(),
-                    removal: DeviceRemoval::Removed,
-                },
-                Unlinked {
-                    shown: "staging".to_owned(),
-                    removal: DeviceRemoval::Removed,
-                },
-            ],
+            InArchestra {
+                devices: &[
+                    Unlinked {
+                        shown: "acme.example.com".to_owned(),
+                        removal: DeviceRemoval::Removed,
+                    },
+                    Unlinked {
+                        shown: "staging".to_owned(),
+                        removal: DeviceRemoval::Removed,
+                    },
+                ],
+                sign_ins: &[
+                    sign_in("https://acme.example.com", SignInEnd::SignedOut),
+                    sign_in("https://staging.example.com", SignInEnd::ForgottenHere),
+                    sign_in(
+                        "https://old.example.com",
+                        SignInEnd::StaysHere("the store did not answer".to_owned()),
+                    ),
+                ],
+            },
             Deleted {
                 bridge: Some(BridgeFiles {
                     config: true,
@@ -542,7 +593,12 @@ mod tests {
         // One line for each Archestra.
         assert!(report_text.contains(
             "- Archestra `acme.example.com` unlinked this device.\n\
-             - Archestra `staging` unlinked this device.\n"
+             - Archestra `staging` unlinked this device.\n\
+             - archestra is signed out of acme.example.com.\n\
+             - archestra forgot its sign-in to staging.example.com on this computer. \
+             It stays in Archestra until it ends: an admin can end it there sooner.\n\
+             - archestra could not remove its sign-in to old.example.com from this computer: \
+             the store did not answer.\n"
         ));
         assert!(report_text.contains(&format!(
             "- Deleted {} (the config files with the device keys).",
@@ -566,13 +622,16 @@ mod tests {
             home,
             NO_TRAY,
             nothing,
-            &[Unlinked {
-                shown: "archestra.example.com".to_owned(),
-                removal: DeviceRemoval::Failed {
-                    base_url: Some("https://archestra.example.com".to_owned()),
-                    reason: "Archestra answered with HTTP status 503".to_owned(),
-                },
-            }],
+            InArchestra {
+                devices: &[Unlinked {
+                    shown: "archestra.example.com".to_owned(),
+                    removal: DeviceRemoval::Failed {
+                        base_url: Some("https://archestra.example.com".to_owned()),
+                        reason: "Archestra answered with HTTP status 503".to_owned(),
+                    },
+                }],
+                sign_ins: &[],
+            },
             Deleted {
                 bridge: None,
                 contexts: ContextFiles::default(),
@@ -600,7 +659,7 @@ mod tests {
             home,
             NO_TRAY,
             nothing,
-            &[],
+            NOTHING_ENDED,
             Deleted {
                 bridge: None,
                 contexts: ContextFiles::default(),
@@ -611,6 +670,8 @@ mod tests {
             false,
         );
         assert!(report_text.contains("- This device was not linked to Archestra."));
+        // Signed in nowhere: no line about it.
+        assert!(!report_text.contains("sign"), "{report_text}");
     }
 
     #[test]
@@ -652,7 +713,7 @@ mod tests {
                 home.path(),
                 NO_TRAY,
                 removal,
-                &[],
+                NOTHING_ENDED,
                 Deleted {
                     bridge: Some(files),
                     contexts: ContextFiles::default(),

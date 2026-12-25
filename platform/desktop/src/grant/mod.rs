@@ -239,21 +239,11 @@ pub fn holds_sign_in(home: &Path, origin: &str) -> bool {
 
 /// Every deployment this computer is signed in to.
 pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
-    let Ok(entries) = fs::read_dir(grants_dir(home)) else {
-        return Vec::new();
-    };
-    let mut found: Vec<SignedIn> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        // A dev build's sign-ins and the release's are apart.
-        .filter(|entry| is_dev_file(&entry.path()) == secrets::dev_build())
-        .filter_map(|entry| fs::read(entry.path()).ok())
-        .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
-        .filter(|file| file.format == FORMAT && !file.ended())
+    every_file(home)
+        .into_iter()
+        .filter(|file| !file.ended())
         .map(GrantFile::into_signed_in)
-        .collect();
-    found.sort_by(|a, b| a.origin.cmp(&b.origin));
-    found
+        .collect()
 }
 
 /// Redeems an approval for the grant: a new grant, or, when this computer
@@ -609,6 +599,64 @@ pub async fn sign_out(home: &Path, remote: &Remote) -> Result<(), GrantError> {
     forget_file(home, &file)
 }
 
+/// One sign-in that `archestra uninstall` ended.
+#[derive(Debug)]
+pub struct EndedSignIn {
+    pub origin: String,
+    pub end: SignInEnd,
+}
+
+/// Where a sign-in ended.
+#[derive(Debug)]
+pub enum SignInEnd {
+    /// In the deployment and on this computer.
+    SignedOut,
+    /// On this computer only: the deployment did not end it.
+    ForgottenHere,
+    /// This computer still keeps it, for this reason.
+    StaysHere(String),
+}
+
+/// For `archestra uninstall`: signs this computer out of every deployment
+/// that it keeps a sign-in to, also one past its end. No later run can try
+/// again, so a deployment that does not answer does not keep the sign-in
+/// here, as it does for [`sign_out`]. The sign-ins of the other kind of
+/// build (the release's for a dev build, and the reverse) stay: only that
+/// build can end them ([`secrets::dev_build`]).
+pub async fn end_every_sign_in(home: &Path) -> Vec<EndedSignIn> {
+    let mut ended = Vec::new();
+    for GrantFile { origin, .. } in every_file(home) {
+        let signed_out = match Remote::new(&origin) {
+            Ok(remote) => sign_out(home, &remote.with_home(home)).await,
+            Err(error) => Err(error.into()),
+        };
+        let end = match signed_out {
+            Ok(()) => SignInEnd::SignedOut,
+            Err(error) => {
+                tracing::info!(%error, origin, "the sign-in did not end in the deployment");
+                match forget(home, &origin) {
+                    Ok(()) => SignInEnd::ForgottenHere,
+                    // The store names itself in its own error.
+                    Err(GrantError::Store(error)) => SignInEnd::StaysHere(error.to_string()),
+                    Err(error) => SignInEnd::StaysHere(error.to_string()),
+                }
+            }
+        };
+        ended.push(EndedSignIn { origin, end });
+    }
+    // Not empty with a sign-in of the other kind of build.
+    let _ = fs::remove_dir(grants_dir(home));
+    ended
+}
+
+/// What a person reads where only this computer forgot its sign-in to
+/// `shown`, the host of a deployment.
+pub fn forgotten_here(shown: &str) -> String {
+    format!(
+        "archestra forgot its sign-in to {shown} on this computer. It stays in Archestra until it ends: an admin can end it there sooner."
+    )
+}
+
 /// Forgets the grant on this computer only.
 pub fn forget(home: &Path, origin: &str) -> Result<(), GrantError> {
     match GrantFile::read(home, origin)? {
@@ -880,6 +928,24 @@ async fn connect_locked(
             reason: description.unwrap_or(error),
         }),
     }
+}
+
+/// The grant files of this build, by origin. A dev build's sign-ins and the
+/// release's are apart.
+fn every_file(home: &Path) -> Vec<GrantFile> {
+    let Ok(entries) = fs::read_dir(grants_dir(home)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<GrantFile> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .filter(|entry| is_dev_file(&entry.path()) == secrets::dev_build())
+        .filter_map(|entry| fs::read(entry.path()).ok())
+        .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
+        .filter(|file| file.format == FORMAT)
+        .collect();
+    found.sort_by(|a, b| a.origin.cmp(&b.origin));
+    found
 }
 
 fn forget_file(home: &Path, file: &GrantFile) -> Result<(), GrantError> {

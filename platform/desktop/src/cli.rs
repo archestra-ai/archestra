@@ -535,6 +535,8 @@ Removes Archestra from this device:
 - Closes the tray icon.
 - Stops the MCP bridge.
 - Asks each Archestra that this device is linked to to unlink it.
+- Signs this device out of each Archestra and deletes the saved sign-ins.
+  An Archestra that cannot be reached keeps the sign-in until it ends.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
   the log files), ~/.archestra/tray, the contexts (~/.archestra/contexts.json
   and ~/.archestra/contexts), and the program in ~/.archestra/bin.

@@ -2565,7 +2565,8 @@ function batteryStatus(params: {
  * tool. Such a consult names no server whose connection holds that key, and
  * the helper bridge answers it with the shared key alone (`resolvePerson`),
  * which needs a value. An annotator that is sent the call's name needs no
- * shared key for this: the name says which server's connection to read.
+ * shared key for this: the name says which server's connection to read. Neither
+ * does a sanitizer of a call or of its result, which is sent the tool's name.
  */
 function missingSharedKey(params: {
   deployed: DeployedBattery | undefined;
@@ -2576,8 +2577,10 @@ function missingSharedKey(params: {
   const { deployed, catalogIds, keyOf, bindable } = params;
   if (!deployed || catalogIds.length < 2) return null;
   const unnamed = annotatorsNotSentTheToolName(deployed);
+  const ofCalls = sanitizersOfToolCalls(deployed);
   for (const external of deployed.externals) {
     if (external.kind === "annotators" && !unnamed.has(external.name)) continue;
+    if (external.kind === "sanitizers" && ofCalls.has(external.name)) continue;
     if (external.principalTokenEnv.length === 0) continue;
     const variable = external.principalTokenFallback;
     if (variable === undefined) return { variable: null, key: null };
@@ -2610,6 +2613,32 @@ function annotatorsNotSentTheToolName(
     }
   }
   return unnamed;
+}
+
+/**
+ * The sanitizers of a deployment whose consults name the tool: the ones that
+ * clean only a call's arguments or its result. The helper bridge finds the tool
+ * in `tool`.
+ */
+function sanitizersOfToolCalls(deployed: DeployedBattery): ReadonlySet<string> {
+  const declared = new Set<string>();
+  const ofCalls = new Set<string>();
+  // A target's declaration replaces its base's.
+  for (const { text } of deployedFiles(deployed)) {
+    const policy = asRecord(parsePolicyToml(text)?.policy);
+    const sanitizers = Array.isArray(policy?.sanitizer) ? policy.sanitizer : [];
+    for (const sanitizer of sanitizers) {
+      const entry = asRecord(sanitizer);
+      if (typeof entry?.name !== "string" || declared.has(entry.name)) continue;
+      declared.add(entry.name);
+      const stages = Array.isArray(entry.on) ? entry.on : [];
+      const named = stages.every(
+        (stage) => stage === "tool_input" || stage === "tool_output",
+      );
+      if (stages.length > 0 && named) ofCalls.add(entry.name);
+    }
+  }
+  return ofCalls;
 }
 
 /**

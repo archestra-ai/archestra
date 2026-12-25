@@ -610,6 +610,8 @@ fn an_uninstall_ends_the_sign_in_in_the_deployment_the_file_and_the_store() {
     let origin = remote.base_url();
     in_system_store(home.path(), origin);
     assert!(secrets::read(&tokens_account(origin)).unwrap().is_some());
+    // The lock of a run that was killed, for a sign-in that is gone.
+    fs::create_dir(grants_dir(home.path()).join("0123456789abcdef.lock")).unwrap();
 
     let ended = run(end_every_sign_in(home.path()));
 

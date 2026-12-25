@@ -55,6 +55,8 @@ To update manually, run `archestra update`.
 
 It also signs your device out of every Archestra it was signed in to, and deletes the saved sign-ins. If an Archestra can't be reached, the sign-in is still deleted from your device, but it stays valid in that Archestra until it ends. An admin can end it sooner.
 
+Files you made yourself stay in `~/.archestra`, such as `config.yaml` and the history of the Nocturne proposals you applied. The command lists the ones it kept, so you can delete them if you no longer need them.
+
 To unlink a device you no longer have, go to **Personal Settings → Device**, and click **Unlink device** next to it.
 
 ## Files

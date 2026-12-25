@@ -644,8 +644,17 @@ pub async fn end_every_sign_in(home: &Path) -> Vec<EndedSignIn> {
         };
         ended.push(EndedSignIn { origin, end });
     }
-    // Not empty with a sign-in of the other kind of build.
-    let _ = fs::remove_dir(grants_dir(home));
+    // With no sign-in left (the other kind of build may have one), only the
+    // lock of a run that was killed can be there.
+    let folder = grants_dir(home);
+    let has_sign_in = fs::read_dir(&folder).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+    });
+    if !has_sign_in {
+        let _ = fs::remove_dir_all(folder);
+    }
     ended
 }
 

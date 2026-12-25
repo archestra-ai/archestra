@@ -120,6 +120,30 @@ async fn the_real_program_signs_out_after_the_device_is_removed() {
     // An Archestra that does not answer: nothing listens there.
     let unreachable = "http://127.0.0.1:9";
     archestra_desktop::grant::sign_in_for_tests(home.path(), unreachable, "ada@example.com");
+    // What apps that were connected before left: the files of the launch
+    // checks, a choice of parts, a lock, and a setup that was not revoked.
+    let connect = layout::connect_dir(home.path());
+    for file in [
+        "startup/codex.models.json",
+        "startup/codex.prompt.md",
+        "startup/codex.refresh",
+        "choice.json",
+        "locks/codex.lock",
+    ] {
+        let path = connect.join(file);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(path, "{}").expect("write");
+    }
+    archestra_desktop::connect::pending::add(
+        home.path(),
+        archestra_desktop::connect::pending::PendingRevoke {
+            base_url: unreachable.to_owned(),
+            client_id: "codex".to_owned(),
+            token: "archestra_cst_own".to_owned(),
+            since: "2026-12-25T00:00:00Z".to_owned(),
+        },
+    )
+    .expect("a revoke that waits");
     let empty_path = tempfile::tempdir().expect("an empty folder");
 
     let output = crate::harness::output_of(
@@ -150,5 +174,10 @@ async fn the_real_program_signs_out_after_the_device_is_removed() {
         ),
         "{out}"
     );
+    assert!(
+        out.contains("- 127.0.0.1:9 did not revoke the setup of Codex.\n"),
+        "{out}"
+    );
+    // Nothing of the program stays.
     assert!(!layout::archestra_dir(home.path()).exists(), "{out}");
 }

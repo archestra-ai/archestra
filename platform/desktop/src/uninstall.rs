@@ -20,11 +20,21 @@
 //!    a device can need the sign-in to end theirs. If an Archestra does not
 //!    answer, the uninstall goes on and says that the sign-in stays there
 //!    until it ends.
-//! 5. Deletes the program in `~/.archestra/bin/`.
-//! 6. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
+//! 5. Deletes what `archestra connect` and the launch checks of the apps
+//!    keep in `~/.archestra/connect`, and the other files of the program's
+//!    own. A revoke of a setup that still waits there can no longer be sent:
+//!    the report says where to revoke it by hand.
+//! 6. Deletes the program in `~/.archestra/bin/`.
+//! 7. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
 //!
-//! `~/.archestra` itself is removed only when it is empty: other Archestra
-//! tools can keep files there. There is no `archestra uninstall bridge`: the
+//! `~/.archestra` itself is removed only when it is empty. Two kinds of files
+//! stay there:
+//!
+//! - what the person wrote or made ([`PERSONS_FILES`]). The report names it;
+//! - the files of other Archestra tools, such as the `skill-marketplace-cache`
+//!   of an Archestra that runs on this computer.
+//!
+//! There is no `archestra uninstall bridge`: the
 //! MCP bridge goes with the program.
 
 use std::io;
@@ -35,6 +45,7 @@ use crate::agent::autostart::{self, AutostartError, Removal};
 use crate::bridge::remove::DeviceRemoval;
 use crate::connect::apps::APPS;
 use crate::connect::commands::{self, Host, ThisComputer};
+use crate::connect::pending::{self, PendingRevoke};
 use crate::connect::terminal::{StdProgress, StdTerminal};
 use crate::connect::{Environment, Options, SystemRunner};
 use crate::connect::{journal, legacy};
@@ -96,8 +107,13 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             path: layout::archestra_dir(&home),
             source,
         })?;
+    // The last chance of the revokes that wait: one can need the sign-in.
+    runtime.block_on(pending::send_all(&home));
     // After the apps and the devices: what ends them can need the sign-in.
     let sign_ins = runtime.block_on(grant::end_every_sign_in(&home));
+    let revokes = remove_connect_state(&home);
+    remove_nocturne_state(&home);
+    crate::sessions::privacy::remove_default(&home);
     // The rooms, where a `rooms connect` put them on this device: what it
     // wrote into the files of the coding agents, and the connection.
     if let Err(error) = crate::rooms::remove_from_device(&home) {
@@ -138,6 +154,7 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             InArchestra {
                 devices: &unlinked,
                 sign_ins: &sign_ins,
+                revokes: &revokes,
             },
             Deleted {
                 bridge: bridge_files,
@@ -149,6 +166,9 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             off_the_path
         )
     );
+    if let Some(line) = persons_files_line(&home) {
+        println!("{line}");
+    }
     // The lock goes last. Its file is deleted while it is held: a process
     // that waits for it and then locks the deleted file sees that the name
     // is gone, and opens it again ([`crate::update::UpdateLock`]).
@@ -188,6 +208,79 @@ fn has_a_setup(home: &Path, env: &Environment) -> bool {
         || APPS.iter().any(|app| {
             legacy::find(app.id, env).is_some() || !matches!(journal::load(home, app.id), Ok(None))
         })
+}
+
+/// The files in `~/.archestra` that the person wrote or made, which an
+/// uninstall keeps: the settings of this device, the list of what is private
+/// in sessions, the copies of the files that Nocturne proposals changed, and
+/// the local app's database with its model key.
+const PERSONS_FILES: [&str; 4] = ["config.yaml", "privacy.md", "nocturne", "local"];
+
+/// What the report says of [`PERSONS_FILES`], where one of them is there.
+fn persons_files_line(home: &Path) -> Option<String> {
+    let folder = layout::archestra_dir(home);
+    let kept: Vec<&str> = PERSONS_FILES
+        .into_iter()
+        .filter(|name| folder.join(name).exists())
+        .collect();
+    (!kept.is_empty()).then(|| {
+        format!(
+            "- Kept your own files in {}: {}. Delete them by hand if you do not need them.",
+            folder.display(),
+            kept.join(", ")
+        )
+    })
+}
+
+/// Deletes what `archestra connect` keeps in `~/.archestra/connect`: the
+/// files of the launch checks, the records of what was put into the apps, the
+/// chosen parts, the locks and the revokes that wait, which it returns. Every
+/// app is disconnected by now ([`disconnect_apps`]). A journal stays: it
+/// lists changes in the files of an app that no run put back.
+fn remove_connect_state(home: &Path) -> Vec<PendingRevoke> {
+    let revokes = pending::load(home);
+    // A dev build cannot reach a token that the release keeps in the
+    // Keychain: the release can still send that revoke.
+    let for_the_release = revokes
+        .iter()
+        .any(|revoke| grant::kept_out_of_reach(&revoke.token));
+    let folder = layout::connect_dir(home);
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let removed = if path == folder.join("journal") {
+            let _ = std::fs::remove_dir(path);
+            continue;
+        } else if for_the_release && path == pending::pending_path(home) {
+            continue;
+        } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(error) = removed {
+            eprintln!("archestra: {} stays: {error}", path.display());
+        }
+    }
+    let _ = std::fs::remove_dir(folder);
+    let _ = std::fs::remove_dir(layout::connections_dir(home));
+    if for_the_release {
+        return Vec::new();
+    }
+    for revoke in &revokes {
+        grant::forget_kept(&revoke.token);
+    }
+    revokes
+}
+
+/// Deletes what the program keeps to apply Nocturne proposals. The history
+/// of the files they changed is the person's, and what was applied stays
+/// with it, so that a later program does not write a change twice.
+fn remove_nocturne_state(home: &Path) {
+    let _ = std::fs::remove_file(layout::nocturne_watch_lock_path(home));
+    if !layout::nocturne_history_dir(home).exists() {
+        let _ = std::fs::remove_file(layout::nocturne_handled_path(home));
+        let _ = std::fs::remove_dir(layout::archestra_dir(home).join("nocturne"));
+    }
 }
 
 /// What the folder of the MCP bridge holds.
@@ -248,6 +341,8 @@ fn context_files(home: &Path) -> ContextFiles {
 struct InArchestra<'a> {
     devices: &'a [Unlinked],
     sign_ins: &'a [EndedSignIn],
+    /// The setups that an Archestra did not revoke.
+    revokes: &'a [PendingRevoke],
 }
 
 /// The files that the uninstall deleted, for the report.
@@ -404,6 +499,20 @@ fn report(
             ),
         });
     }
+    // A setup of the sign-in ends with it: the lines above say when.
+    for revoke in ended
+        .revokes
+        .iter()
+        .filter(|revoke| grant::marked_setup(&revoke.token).is_none())
+    {
+        let app = crate::connect::apps::find(&revoke.client_id)
+            .map_or(revoke.client_id.as_str(), |app| app.label);
+        lines.push(format!(
+            "- {} did not revoke the setup of {app}.\n  Revoke it by hand: {}/connection",
+            contexts::host_of(&revoke.base_url),
+            revoke.base_url.trim_end_matches('/')
+        ));
+    }
     let bridge_dir = layout::bridge_dir(home);
     let program_path = layout::program_path(home);
     // A folder that was not there has no line: nothing was deleted.
@@ -468,7 +577,17 @@ mod tests {
     const NOTHING_ENDED: InArchestra<'static> = InArchestra {
         devices: &[],
         sign_ins: &[],
+        revokes: &[],
     };
+
+    fn revoke(token: &str) -> PendingRevoke {
+        PendingRevoke {
+            base_url: "https://old.example.com".to_owned(),
+            client_id: "codex".to_owned(),
+            token: token.to_owned(),
+            since: "2026-12-25T00:00:00Z".to_owned(),
+        }
+    }
 
     fn sign_in(origin: &str, end: SignInEnd) -> EndedSignIn {
         EndedSignIn {
@@ -514,6 +633,72 @@ mod tests {
         assert_eq!(
             remove_program(home.path()).expect("remove again"),
             ProgramRemoval::NotThere
+        );
+    }
+
+    /// What the launch checks, `archestra connect` and the background leave
+    /// goes. A journal is the only record of changes in an app's files.
+    #[test]
+    fn the_state_of_the_program_goes_and_a_journal_stays() {
+        let home = tempfile::tempdir().expect("temp home");
+        let connect = layout::connect_dir(home.path());
+        for file in [
+            "startup/codex.models.json",
+            "startup/claude-code.prompt.md",
+            "locks/codex.lock.owner",
+            "antigravity/0123.json",
+            "claude-desktop/0123.json",
+            "choice.json",
+            "config.json",
+        ] {
+            write(&connect.join(file));
+        }
+        pending::add(home.path(), revoke("archestra_cst_own")).expect("waits");
+        write(&layout::nocturne_watch_lock_path(home.path()));
+        write(&layout::nocturne_handled_path(home.path()));
+
+        assert_eq!(
+            remove_connect_state(home.path()),
+            [revoke("archestra_cst_own")]
+        );
+        remove_nocturne_state(home.path());
+
+        let left = |folder: &Path| fs::read_dir(folder).expect("folder").count();
+        assert_eq!(left(&layout::archestra_dir(home.path())), 0);
+
+        write(&journal::journal_path(home.path(), "codex"));
+        write(&connect.join("choice.json"));
+        remove_connect_state(home.path());
+        assert!(journal::journal_path(home.path(), "codex").exists());
+        assert_eq!(left(&connect), 1);
+    }
+
+    #[test]
+    fn the_files_of_the_person_stay_and_the_report_names_them() {
+        let home = tempfile::tempdir().expect("temp home");
+        assert_eq!(persons_files_line(home.path()), None);
+        // The list of what is private as the program wrote it is no change
+        // of the person.
+        let privacy = crate::sessions::privacy::file_to_edit(home.path()).expect("the list");
+        crate::sessions::privacy::remove_default(home.path());
+        assert!(!privacy.exists());
+
+        let config = layout::device_config_path(home.path());
+        let database = layout::local_dir(home.path()).join("nocturne.db");
+        let change = layout::nocturne_history_dir(home.path()).join("files/x");
+        let handled = layout::nocturne_handled_path(home.path());
+        for file in [&config, &privacy, &database, &change, &handled] {
+            write(file);
+        }
+        remove_nocturne_state(home.path());
+        crate::sessions::privacy::remove_default(home.path());
+        for file in [&config, &privacy, &database, &change, &handled] {
+            assert!(file.exists(), "{}", file.display());
+        }
+        let line = persons_files_line(home.path()).expect("the line");
+        assert!(
+            line.contains(": config.yaml, privacy.md, nocturne, local."),
+            "{line}"
         );
     }
 
@@ -563,6 +748,8 @@ mod tests {
                         SignInEnd::StaysHere("the store did not answer".to_owned()),
                     ),
                 ],
+                // The second one is a setup of a sign-in.
+                revokes: &[revoke("archestra_cst_own"), revoke("archestra-grant:s1")],
             },
             Deleted {
                 bridge: Some(BridgeFiles {
@@ -598,7 +785,10 @@ mod tests {
              - archestra forgot its sign-in to staging.example.com on this computer. \
              It stays in Archestra until it ends: an admin can end it there sooner.\n\
              - archestra could not remove its sign-in to old.example.com from this computer: \
-             the store did not answer.\n"
+             the store did not answer.\n\
+             - old.example.com did not revoke the setup of Codex.\n  \
+             Revoke it by hand: https://old.example.com/connection\n\
+             - Deleted "
         ));
         assert!(report_text.contains(&format!(
             "- Deleted {} (the config files with the device keys).",
@@ -631,6 +821,7 @@ mod tests {
                     },
                 }],
                 sign_ins: &[],
+                revokes: &[],
             },
             Deleted {
                 bridge: None,

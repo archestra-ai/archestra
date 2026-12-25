@@ -110,7 +110,7 @@ Git sync proposes that include itself. When the policy file lacks it, the next s
 
 MCP servers whose tools carry the same tool prefix share one rules file, because rules match tools by name. Two environments can each hold a server of the same name, and those servers share one rules file. To change a shared file, you need edit access to each of these servers that is shared with a team or the organization. Members' personal copies of these servers follow the same file. When only personal copies carry the prefix, a change needs edit access to each copy.
 
-Enable it in the Guardrails setting when setting up git sync or afterwards. Can also be controlled with the [`ARCHESTRA_OPENAPPA_SELF_SERVICE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE) env var.
+Enable self-service and set **Self-service folder** (`mcp` by default) under **Settings → Guardrails** when setting up Git sync or afterwards. Can also be controlled with the [`ARCHESTRA_OPENAPPA_SELF_SERVICE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE) env var.
 
 ### The Check and the Ruleset
 

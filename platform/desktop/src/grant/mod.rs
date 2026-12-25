@@ -578,25 +578,43 @@ pub async fn sign_out(home: &Path, remote: &Remote) -> Result<(), GrantError> {
     let Some(file) = GrantFile::read(home, &origin)? else {
         return Ok(());
     };
-    if let Some(refresh_token) = file.refresh_token()? {
-        let form = [
-            ("token", refresh_token.as_str()),
-            ("token_type_hint", "refresh_token"),
-            ("client_id", CLIENT_ID),
-        ];
-        // RFC 7009: an unknown token answers 200 too. A 4xx says that the
-        // deployment holds nothing to revoke.
-        if let FormAnswer::Refused { status, .. } = post_form(remote, REVOKE_ROUTE, &form).await?
-            && status >= 500
-        {
-            return Err(GrantError::Refused {
-                origin,
-                status,
-                reason: "the sign-out did not go through".to_owned(),
-            });
-        }
+    // A 4xx says that the deployment holds nothing to revoke.
+    if let Revoked::Refused(status) = revoke(remote, &file).await?
+        && status >= 500
+    {
+        return Err(GrantError::Refused {
+            origin,
+            status,
+            reason: "the sign-out did not go through".to_owned(),
+        });
     }
     forget_file(home, &file)
+}
+
+/// How a deployment took the revoke of a grant.
+#[derive(Debug, PartialEq, Eq)]
+enum Revoked {
+    /// The grant is over there. RFC 7009: an unknown token answers 200 too.
+    Yes,
+    /// With this status. It can also come from a proxy before the deployment.
+    Refused(u16),
+    /// Nothing was sent: this computer lost the refresh token.
+    NoToken,
+}
+
+async fn revoke(remote: &Remote, file: &GrantFile) -> Result<Revoked, GrantError> {
+    let Some(refresh_token) = file.refresh_token()? else {
+        return Ok(Revoked::NoToken);
+    };
+    let form = [
+        ("token", refresh_token.as_str()),
+        ("token_type_hint", "refresh_token"),
+        ("client_id", CLIENT_ID),
+    ];
+    Ok(match post_form(remote, REVOKE_ROUTE, &form).await? {
+        FormAnswer::Ok(_) => Revoked::Yes,
+        FormAnswer::Refused { status, .. } => Revoked::Refused(status),
+    })
 }
 
 /// One sign-in that `archestra uninstall` ended.
@@ -626,22 +644,7 @@ pub enum SignInEnd {
 pub async fn end_every_sign_in(home: &Path) -> Vec<EndedSignIn> {
     let mut ended = Vec::new();
     for GrantFile { origin, .. } in every_file(home) {
-        let signed_out = match Remote::new(&origin) {
-            Ok(remote) => sign_out(home, &remote.with_home(home)).await,
-            Err(error) => Err(error.into()),
-        };
-        let end = match signed_out {
-            Ok(()) => SignInEnd::SignedOut,
-            Err(error) => {
-                tracing::info!(%error, origin, "the sign-in did not end in the deployment");
-                match forget(home, &origin) {
-                    Ok(()) => SignInEnd::ForgottenHere,
-                    // The store names itself in its own error.
-                    Err(GrantError::Store(error)) => SignInEnd::StaysHere(error.to_string()),
-                    Err(error) => SignInEnd::StaysHere(error.to_string()),
-                }
-            }
-        };
+        let end = end_sign_in(home, &origin).await;
         ended.push(EndedSignIn { origin, end });
     }
     // With no sign-in left (the other kind of build may have one), only the
@@ -656,6 +659,41 @@ pub async fn end_every_sign_in(home: &Path) -> Vec<EndedSignIn> {
         let _ = fs::remove_dir_all(folder);
     }
     ended
+}
+
+/// Ends one sign-in for [`end_every_sign_in`]. The lock is held from the
+/// revoke to the delete, so that a helper of an app that refreshes its token
+/// meanwhile does not write the sign-in again.
+async fn end_sign_in(home: &Path, origin: &str) -> SignInEnd {
+    // Longer than a holder that hangs keeps it.
+    let _lock = lock_within(home, origin, LOCK_STALE + LOCK_WAIT)
+        .inspect_err(|error| tracing::warn!(%error, origin, "the sign-in ends with no lock"))
+        .ok();
+    // Read under the lock: a refresh has replaced the token.
+    let file = match GrantFile::read(home, origin) {
+        Ok(Some(file)) => file,
+        // Another run signed out while this one waited.
+        Ok(None) => return SignInEnd::SignedOut,
+        Err(error) => return SignInEnd::StaysHere(error.to_string()),
+    };
+    let revoked = match Remote::new(origin) {
+        Ok(remote) => revoke(&remote.with_home(home), &file).await,
+        Err(error) => Err(error.into()),
+    };
+    match forget_file(home, &file) {
+        Ok(()) if matches!(revoked, Ok(Revoked::Yes)) => SignInEnd::SignedOut,
+        Ok(()) => {
+            tracing::info!(
+                ?revoked,
+                origin,
+                "the sign-in did not end in the deployment"
+            );
+            SignInEnd::ForgottenHere
+        }
+        // The store names itself in its own error.
+        Err(GrantError::Store(error)) => SignInEnd::StaysHere(error.to_string()),
+        Err(error) => SignInEnd::StaysHere(error.to_string()),
+    }
 }
 
 /// What a person reads where only this computer forgot its sign-in to
@@ -1038,8 +1076,12 @@ fn read<T: serde::de::DeserializeOwned>(remote: &Remote, answer: Value) -> Resul
 /// gives it up at once. It is not refreshed: a holder that waits on the
 /// credential store loses it once it is stale, so the apps' helpers go on.
 fn lock(home: &Path, origin: &str) -> Result<OwnedLock, LockError> {
+    lock_within(home, origin, LOCK_WAIT)
+}
+
+fn lock_within(home: &Path, origin: &str, wait: Duration) -> Result<OwnedLock, LockError> {
     let path = grants_dir(home).join(format!("{}.lock", file_key(origin)));
-    OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)
+    OwnedLock::acquire(&path, wait, LOCK_STALE)
 }
 
 /// Writes a sign-in of `email` to `origin`, as an approval would, for the

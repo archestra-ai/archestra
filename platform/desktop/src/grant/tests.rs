@@ -26,6 +26,8 @@ pub(crate) struct Fake {
     revoked_grant: bool,
     /// The revoke route answers 503, and revokes nothing.
     revoke_down: bool,
+    /// A proxy before the revoke route answers 403.
+    revoke_forbidden: bool,
     /// The manifest says that the device takes the grant's tokens
     /// (`grantDevice`). Else the deployment has no manifest.
     grant_device: bool,
@@ -180,6 +182,9 @@ async fn token(State(fake): State<Shared>, body: String) -> (StatusCode, Json<Va
 async fn revoke(State(fake): State<Shared>, body: String) -> StatusCode {
     let fields = form(&body);
     let mut fake = fake.lock().unwrap();
+    if fake.revoke_forbidden {
+        return StatusCode::FORBIDDEN;
+    }
     if fake.revoke_down {
         return StatusCode::SERVICE_UNAVAILABLE;
     }
@@ -653,6 +658,30 @@ fn an_uninstall_ends_every_sign_in_also_where_a_deployment_does_not() {
     assert_eq!(ends(&ended), expected);
     assert_eq!(first_fake.lock().unwrap().revoked.len(), 1);
     assert_eq!(second_fake.lock().unwrap().revoked.len(), 1);
+    assert!(!grants_dir(home.path()).exists());
+}
+
+/// The person reads "signed out" only where the deployment said so: not
+/// after a refusal, and not where no refresh token was left to send.
+#[test]
+fn an_uninstall_claims_no_sign_out_that_the_deployment_did_not_confirm() {
+    let (home, refused, fake) = signed_in_home();
+    fake.lock().unwrap().revoke_forbidden = true;
+    let ended = run(end_every_sign_in(home.path()));
+    assert_eq!(
+        ends(&ended),
+        [(refused.base_url(), "ForgottenHere".to_owned())]
+    );
+
+    let (home, lost, fake) = signed_in_home();
+    in_system_store(home.path(), lost.base_url());
+    secrets::delete(lost.base_url()).unwrap();
+    let ended = run(end_every_sign_in(home.path()));
+    assert_eq!(
+        ends(&ended),
+        [(lost.base_url(), "ForgottenHere".to_owned())]
+    );
+    assert!(fake.lock().unwrap().revoked.is_empty());
     assert!(!grants_dir(home.path()).exists());
 }
 

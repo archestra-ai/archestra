@@ -27,12 +27,15 @@
 //! 6. Deletes the program in `~/.archestra/bin/`.
 //! 7. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
 //!
-//! `~/.archestra` itself is removed only when it is empty. Two kinds of files
-//! stay there:
+//! `~/.archestra` itself is removed only when it is empty. These files stay
+//! there:
 //!
 //! - what the person wrote or made ([`PERSONS_FILES`]). The report names it;
 //! - the files of other Archestra tools, such as the `skill-marketplace-cache`
-//!   of an Archestra that runs on this computer.
+//!   of an Archestra that runs on this computer;
+//! - what only a later run can end: a journal of changes in an app's files
+//!   that could not be put back, a sign-in that the credential store did not
+//!   give up, and the sign-ins and revokes of the other kind of build.
 //!
 //! There is no `archestra uninstall bridge`: the
 //! MCP bridge goes with the program.
@@ -43,6 +46,7 @@ use std::process::ExitCode;
 
 use crate::agent::autostart::{self, AutostartError, Removal};
 use crate::bridge::remove::DeviceRemoval;
+use crate::connect::antigravity::CLIENT_ID as ANTIGRAVITY;
 use crate::connect::apps::APPS;
 use crate::connect::commands::{self, Host, ThisComputer};
 use crate::connect::pending::{self, PendingRevoke};
@@ -87,17 +91,17 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     // the lock until the end, so no update starts meanwhile.
     let update_lock = crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
         .map_err(UninstallError::Updating)?;
-    if !disconnect_apps(&home) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(UninstallError::Runtime)?;
+    if !disconnect_apps(&home, &runtime) {
         return Err(UninstallError::Apps);
     }
     // Before the MCP bridge: the tray icon would show it stopped, and on
     // Windows its program file could not be deleted while it runs.
     let tray = crate::tray::remove(&home).map_err(UninstallError::Tray)?;
     let bridge = autostart::remove()?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(UninstallError::Runtime)?;
     // Before the folders go: the report names only what was in them.
     let bridge_files = bridge_files(&home);
     let context_files = context_files(&home);
@@ -107,8 +111,6 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             path: layout::archestra_dir(&home),
             source,
         })?;
-    // The last chance of the revokes that wait: one can need the sign-in.
-    runtime.block_on(pending::send_all(&home));
     // After the apps and the devices: what ends them can need the sign-in.
     let sign_ins = runtime.block_on(grant::end_every_sign_in(&home));
     let revokes = remove_connect_state(&home);
@@ -166,7 +168,10 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             off_the_path
         )
     );
-    if let Some(line) = persons_files_line(&home) {
+    for line in [journals_line(&home), persons_files_line(&home)]
+        .into_iter()
+        .flatten()
+    {
         println!("{line}");
     }
     // The lock goes last. Its file is deleted while it is held: a process
@@ -180,10 +185,14 @@ pub fn run() -> Result<ExitCode, UninstallError> {
 
 /// Disconnects every app that `archestra connect` or the installer of an
 /// earlier version set up, and puts back what a run that was killed left.
-/// `false`: an app is still connected. With none of them it says nothing.
-fn disconnect_apps(home: &Path) -> bool {
+/// `false`: an app is still connected. With none of them it says nothing,
+/// and ends what [`commands::disconnect_all`] ends besides: the revokes that
+/// wait, and the setups that contexts remember since a disconnect.
+fn disconnect_apps(home: &Path, runtime: &tokio::runtime::Runtime) -> bool {
     let env = Environment::of_this_process(home);
     if !has_a_setup(home, &env) {
+        runtime.block_on(pending::send_all(home));
+        commands::end_what_contexts_remember(home);
         return true;
     }
     let mut host = Host {
@@ -232,11 +241,29 @@ fn persons_files_line(home: &Path) -> Option<String> {
     })
 }
 
+/// What the report says of the journals that stay ([`remove_connect_state`]).
+fn journals_line(home: &Path) -> Option<String> {
+    let apps: Vec<&str> = APPS
+        .iter()
+        .filter(|app| journal::journal_path(home, app.id).exists())
+        .map(|app| app.label)
+        .collect();
+    (!apps.is_empty()).then(|| {
+        format!(
+            "- Some changes in the files of {} could not be put back. {} lists them.",
+            apps.join(", "),
+            layout::connect_dir(home).join("journal").display()
+        )
+    })
+}
+
 /// Deletes what `archestra connect` keeps in `~/.archestra/connect`: the
 /// files of the launch checks, the records of what was put into the apps, the
 /// chosen parts, the locks and the revokes that wait, which it returns. Every
 /// app is disconnected by now ([`disconnect_apps`]). A journal stays: it
-/// lists changes in the files of an app that no run put back.
+/// lists changes in the files of an app that no run put back. The one of
+/// Antigravity needs the names of the files that the program wrote, which
+/// are in the folder of Antigravity.
 fn remove_connect_state(home: &Path) -> Vec<PendingRevoke> {
     let revokes = pending::load(home);
     // A dev build cannot reach a token that the release keeps in the
@@ -245,14 +272,21 @@ fn remove_connect_state(home: &Path) -> Vec<PendingRevoke> {
         .iter()
         .any(|revoke| grant::kept_out_of_reach(&revoke.token));
     let folder = layout::connect_dir(home);
+    let journals = folder.join("journal");
+    let _ = std::fs::remove_dir(&journals);
+    let mut kept = vec![journals];
+    if for_the_release {
+        kept.push(pending::pending_path(home));
+    }
+    if journal::journal_path(home, ANTIGRAVITY).exists() {
+        kept.push(folder.join(ANTIGRAVITY));
+    }
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
         let path = entry.path();
-        let removed = if path == folder.join("journal") {
-            let _ = std::fs::remove_dir(path);
+        if kept.contains(&path) {
             continue;
-        } else if for_the_release && path == pending::pending_path(home) {
-            continue;
-        } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        }
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             std::fs::remove_dir_all(&path)
         } else {
             std::fs::remove_file(&path)
@@ -666,11 +700,62 @@ mod tests {
         let left = |folder: &Path| fs::read_dir(folder).expect("folder").count();
         assert_eq!(left(&layout::archestra_dir(home.path())), 0);
 
-        write(&journal::journal_path(home.path(), "codex"));
+        assert_eq!(journals_line(home.path()), None);
+
+        // The recovery of the Antigravity one reads the names of the files.
+        write(&journal::journal_path(home.path(), "antigravity"));
+        write(&connect.join("antigravity/0123.json"));
         write(&connect.join("choice.json"));
         remove_connect_state(home.path());
-        assert!(journal::journal_path(home.path(), "codex").exists());
-        assert_eq!(left(&connect), 1);
+        assert!(journal::journal_path(home.path(), "antigravity").exists());
+        assert!(connect.join("antigravity/0123.json").exists());
+        assert_eq!(left(&connect), 2);
+        let line = journals_line(home.path()).expect("the line");
+        assert!(line.contains("the files of Antigravity could"), "{line}");
+    }
+
+    /// After an `archestra disconnect` no app is connected, but the context
+    /// keeps the setup for a connect again, and the credential store the
+    /// person's Claude subscription. The uninstall ends both.
+    #[test]
+    fn a_setup_that_only_a_context_remembers_ends_too() {
+        use crate::connect::{desktop, remembered};
+        let home = tempfile::tempdir().expect("temp home");
+        assert!(!has_a_setup(
+            home.path(),
+            &Environment::of_this_process(home.path())
+        ));
+        // Nothing listens there, so the revoke stays for the report.
+        let origin = "http://127.0.0.1:9";
+        let mut contexts = contexts::Contexts::empty();
+        let id = contexts.add(origin, None);
+        contexts::save(home.path(), &contexts).expect("contexts");
+        let context = contexts.by_id(&id).expect("the context");
+        let setup = serde_json::from_value(serde_json::json!({
+            "format": remembered::FORMAT,
+            "clientId": desktop::CLIENT_ID,
+            "baseUrl": origin,
+            "setupId": "s1",
+            "token": "archestra_cst_own",
+            "disconnectedAt": "2026-12-25T00:00:00Z",
+        }))
+        .expect("a remembered setup");
+        remembered::save(home.path(), context, &setup).expect("remembered");
+        let account = desktop::secret::account(origin);
+        let subscription = desktop::secret::Kept {
+            token: "subscription".to_owned(),
+            subscription: true,
+        };
+        desktop::secret::write(home.path(), &account, &subscription).expect("kept");
+
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        assert!(disconnect_apps(home.path(), &runtime));
+
+        assert_eq!(desktop::secret::read(home.path(), &account), Ok(None));
+        assert!(remembered::load(home.path(), context, desktop::CLIENT_ID).is_none());
+        let revokes = remove_connect_state(home.path());
+        assert_eq!(revokes.len(), 1);
+        assert_eq!(revokes[0].client_id, desktop::CLIENT_ID);
     }
 
     #[test]

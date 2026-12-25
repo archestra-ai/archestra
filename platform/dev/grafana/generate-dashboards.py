@@ -240,6 +240,18 @@ def collapse_optional_rows(d):
         else:
             panels.append(panel)
     d["panels"] = panels
+    anchor_collapsed_rows(d)
+
+
+def anchor_collapsed_rows(d):
+    # Grafana reads a collapsed row's child y as absolute: children start right below the row.
+    for row in d["panels"]:
+        children = row.get("panels") or []
+        if row["type"] != "row" or not row.get("collapsed") or not children:
+            continue
+        shift = row["gridPos"]["y"] + row["gridPos"]["h"] - min(c["gridPos"]["y"] for c in children)
+        for child in children:
+            child["gridPos"]["y"] += shift
 
 
 def decorate(d):

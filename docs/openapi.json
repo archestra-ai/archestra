@@ -584545,8 +584545,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "maxLength": 253,
-                      "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                      "maxLength": 253
                     }
                   },
                   "description": {
@@ -585506,8 +585505,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "maxLength": 253,
-                      "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                      "maxLength": 253
                     }
                   },
                   "githubUrl": {

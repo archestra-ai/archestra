@@ -9,7 +9,10 @@ import {
   TOOL_WHOAMI_SHORT_NAME,
 } from "@archestra/shared";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { jsonSchema, type Tool } from "ai";
 import { beforeEach, vi } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server";
@@ -44,9 +47,18 @@ vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
   }),
 }));
 
-vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
-  StreamableHTTPClientTransport: vi.fn(),
-}));
+vi.mock(
+  "@modelcontextprotocol/sdk/client/streamableHttp.js",
+  async (importOriginal) => ({
+    // The real error class: the client tells a transient HTTP status by it.
+    StreamableHTTPError: (
+      await importOriginal<
+        typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+      >()
+    ).StreamableHTTPError,
+    StreamableHTTPClientTransport: vi.fn(),
+  }),
+);
 
 vi.mock("@/clients/mcp-client", () => ({
   default: {
@@ -444,15 +456,18 @@ describe("chat-mcp-client health check", () => {
 
     // getChatMcpTools should detect the dead client via ping, discard it, and
     // attempt a fresh client (which fails in the test env). The fetch throws
-    // rather than silently returning empty tools.
-    await expect(
-      chatClient.getChatMcpTools({
+    // rather than silently returning empty tools, carrying why the connect
+    // failed.
+    const failure = await chatClient
+      .getChatMcpTools({
         agentName: agent.name,
         agentId: agent.id,
         userId: user.id,
         organizationId: org.id,
-      }),
-    ).rejects.toBeInstanceOf(chatClient.McpToolsUnavailableError);
+      })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(chatClient.McpToolsUnavailableError);
+    expect((failure as Error).cause).toEqual(new Error("Connection closed"));
 
     // Ping should have been called on the dead client
     expect(deadClient.ping).toHaveBeenCalledTimes(1);
@@ -1723,6 +1738,61 @@ describe("getChatMcpClient", () => {
       );
     expect(authorizationHeaders).toContain("Bearer external-idp-jwt");
     expect(authorizationHeaders).toContain("Bearer internal-fallback-token");
+  });
+
+  test("retries once when the gateway turns the connect away with a 503", async () => {
+    vi.useFakeTimers();
+    try {
+      mockConnect.mockReset();
+      mockConnect
+        .mockRejectedValueOnce(
+          new StreamableHTTPError(503, "Gateway authentication is busy"),
+        )
+        .mockResolvedValueOnce(undefined);
+      mockClose.mockReset();
+      vi.mocked(resolveSessionExternalIdpToken).mockResolvedValue(null);
+
+      const clientPromise = chatClient.getChatMcpClient(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        undefined,
+        "internal-token",
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(await clientPromise).not.toBeNull();
+      expect(mockConnect).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      mockConnect.mockReset();
+      mockConnect.mockRejectedValue(new Error("Connection closed"));
+    }
+  });
+
+  test("does not retry a connect the gateway refused", async () => {
+    try {
+      mockConnect.mockReset();
+      mockConnect.mockRejectedValue(
+        new StreamableHTTPError(401, "Unauthorized"),
+      );
+      mockClose.mockReset();
+      vi.mocked(resolveSessionExternalIdpToken).mockResolvedValue(null);
+
+      const client = await chatClient.getChatMcpClient(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        undefined,
+        "internal-token",
+      );
+
+      expect(client).toBeNull();
+      expect(mockConnect).toHaveBeenCalledTimes(1);
+    } finally {
+      mockConnect.mockReset();
+      mockConnect.mockRejectedValue(new Error("Connection closed"));
+    }
   });
 
   test("times out a hung connect instead of hanging indefinitely", async () => {

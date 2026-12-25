@@ -91,17 +91,24 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     // the lock until the end, so no update starts meanwhile.
     let update_lock = crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
         .map_err(UninstallError::Updating)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(UninstallError::Runtime)?;
-    if !disconnect_apps(&home, &runtime) {
+    let env = Environment::of_this_process(&home);
+    let connected = has_a_setup(&home, &env);
+    if connected && !disconnect_apps(&env) {
         return Err(UninstallError::Apps);
     }
     // Before the MCP bridge: the tray icon would show it stopped, and on
     // Windows its program file could not be deleted while it runs.
     let tray = crate::tray::remove(&home).map_err(UninstallError::Tray)?;
     let bridge = autostart::remove()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(UninstallError::Runtime)?;
+    // Only now: a tray icon or an agent that does not stop ends the
+    // uninstall, and a connect again then still needs these setups.
+    if !connected {
+        end_setups_of_no_app(&home, &runtime);
+    }
     // Before the folders go: the report names only what was in them.
     let bridge_files = bridge_files(&home);
     let context_files = context_files(&home);
@@ -185,18 +192,10 @@ pub fn run() -> Result<ExitCode, UninstallError> {
 
 /// Disconnects every app that `archestra connect` or the installer of an
 /// earlier version set up, and puts back what a run that was killed left.
-/// `false`: an app is still connected. With none of them it says nothing,
-/// and ends what [`commands::disconnect_all`] ends besides: the revokes that
-/// wait, and the setups that contexts remember since a disconnect.
-fn disconnect_apps(home: &Path, runtime: &tokio::runtime::Runtime) -> bool {
-    let env = Environment::of_this_process(home);
-    if !has_a_setup(home, &env) {
-        runtime.block_on(pending::send_all(home));
-        commands::end_what_contexts_remember(home);
-        return true;
-    }
+/// `false`: an app is still connected.
+fn disconnect_apps(env: &Environment) -> bool {
     let mut host = Host {
-        env: &env,
+        env,
         runner: &SystemRunner,
         progress: &StdProgress,
         terminal: &mut StdTerminal,
@@ -206,6 +205,14 @@ fn disconnect_apps(home: &Path, runtime: &tokio::runtime::Runtime) -> bool {
     let all_out = commands::disconnect_all(&mut host);
     println!();
     all_out
+}
+
+/// Ends what [`commands::disconnect_all`] ends besides the connected apps,
+/// where none is connected: the revokes that wait, and the setups that
+/// contexts remember since a disconnect.
+fn end_setups_of_no_app(home: &Path, runtime: &tokio::runtime::Runtime) {
+    runtime.block_on(pending::send_all(home));
+    commands::end_what_contexts_remember(home);
 }
 
 /// A setup of an app is on this computer, or a part of one that a run left
@@ -721,10 +728,6 @@ mod tests {
     fn a_setup_that_only_a_context_remembers_ends_too() {
         use crate::connect::{desktop, remembered};
         let home = tempfile::tempdir().expect("temp home");
-        assert!(!has_a_setup(
-            home.path(),
-            &Environment::of_this_process(home.path())
-        ));
         // Nothing listens there, so the revoke stays for the report.
         let origin = "http://127.0.0.1:9";
         let mut contexts = contexts::Contexts::empty();
@@ -749,7 +752,7 @@ mod tests {
         desktop::secret::write(home.path(), &account, &subscription).expect("kept");
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        assert!(disconnect_apps(home.path(), &runtime));
+        end_setups_of_no_app(home.path(), &runtime);
 
         assert_eq!(desktop::secret::read(home.path(), &account), Ok(None));
         assert!(remembered::load(home.path(), context, desktop::CLIENT_ID).is_none());

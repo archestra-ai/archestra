@@ -144,6 +144,27 @@ async fn the_real_program_signs_out_after_the_device_is_removed() {
         },
     )
     .expect("a revoke that waits");
+    // A setup that a context remembers since a disconnect of its app.
+    let contexts = archestra_desktop::contexts::load(home.path())
+        .ready()
+        .expect("contexts");
+    // The id of the context is only kept once the file is written.
+    archestra_desktop::contexts::save(home.path(), &contexts).expect("contexts.json");
+    let remembered = serde_json::from_value(serde_json::json!({
+        "format": 1,
+        "clientId": "cursor",
+        "baseUrl": unreachable,
+        "setupId": "s1",
+        "token": "archestra_cst_remembered",
+        "disconnectedAt": "2026-12-25T00:00:00Z",
+    }))
+    .expect("a remembered setup");
+    archestra_desktop::connect::remembered::save(
+        home.path(),
+        contexts.contexts.first().expect("the linked context"),
+        &remembered,
+    )
+    .expect("remembered");
     let empty_path = tempfile::tempdir().expect("an empty folder");
 
     let output = crate::harness::output_of(
@@ -174,10 +195,10 @@ async fn the_real_program_signs_out_after_the_device_is_removed() {
         ),
         "{out}"
     );
-    assert!(
-        out.contains("- 127.0.0.1:9 did not revoke the setup of Codex.\n"),
-        "{out}"
-    );
+    for app in ["Codex", "Cursor"] {
+        let line = format!("- 127.0.0.1:9 did not revoke the setup of {app}.\n");
+        assert!(out.contains(&line), "{out}");
+    }
     // Nothing of the program stays.
     assert!(!layout::archestra_dir(home.path()).exists(), "{out}");
 }

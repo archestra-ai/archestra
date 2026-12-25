@@ -20,7 +20,13 @@ Run any coding agent in [Agent Runtime](/docs/agents/runtime), not only the buil
 3. Set **Inference API** to the protocol your agent speaks: Anthropic Messages, OpenAI Responses, or OpenAI Chat Completions.
 4. Start a run.
 
-Your agent reaches models through the supplied LLM Proxy URL and virtual key, and tools and skills through the supplied MCP Gateway. The key and the gateway token in its environment are placeholders that work only through those URLs, so send requests under the URLs you were given, with each credential alone in its header: the virtual key in `Authorization`, `x-api-key` or `X-Archestra-Virtual-Key`, the gateway token in `Authorization`, and the runtime binding in `X-Archestra-Runtime-Binding`. A placeholder in any other header is refused. Archestra also sets `HTTPS_PROXY` and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `NODE_EXTRA_CA_CERTS` at roots that include your image's own; keep them, so credentials with [allowed hosts](/docs/admin/credentials#allowed-hosts) work in your tools. Unless the run is privileged, the agent container has no raw sockets (`NET_RAW`), so `ping` and `traceroute` may not work.
+Your agent reaches models through the supplied LLM Proxy URL and virtual key, and tools and skills through the supplied MCP Gateway. The key and the gateway token are placeholders that work only on those URLs, each alone in its header:
+
+- Virtual key: `Authorization`, `x-api-key` or `X-Archestra-Virtual-Key`.
+- Gateway token: `Authorization`.
+- Runtime binding: `X-Archestra-Runtime-Binding`.
+
+A placeholder in any other header is refused. Keep the `HTTPS_PROXY`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `NODE_EXTRA_CA_CERTS` values Archestra sets; credentials with [allowed hosts](/docs/admin/credentials#allowed-hosts) need them. Unless the run is privileged, the container has no `NET_RAW`, so `ping` and `traceroute` may not work.
 
 ## Offer a Shared Template
 

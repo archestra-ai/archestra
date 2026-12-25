@@ -8166,6 +8166,87 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
     });
   });
 
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Gaining the sidecar must not wake a server that idle hibernation put to
+  // sleep: the replacement starts asleep, and the next call wakes it.
+  test("recreates a hibernated deployment that needs the sidecar asleep", async () => {
+    const readNamespacedDeployment = vi
+      .fn()
+      .mockResolvedValueOnce({
+        metadata: {
+          uid: "deployment-uid",
+          annotations: {
+            [MCP_HIBERNATED_ANNOTATION]: "true",
+            [MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION]: "2",
+          },
+        },
+        spec: {
+          replicas: 0,
+          selector: { matchLabels: { "mcp-server-id": "current-install-id" } },
+          template: { spec: { containers: [] } },
+        },
+        status: {},
+      })
+      .mockRejectedValue(notFound);
+    const deleteNamespacedDeployment = vi.fn().mockResolvedValue({});
+    const createNamespacedDeployment = vi.fn().mockResolvedValue({});
+    const deployment = makeDeployment({
+      readNamespacedPod: vi.fn().mockRejectedValue(notFound),
+      readNamespacedDeployment,
+      deleteNamespacedDeployment,
+      createNamespacedDeployment,
+      egress: {
+        image: "runtime-egress:test",
+        bundle: {
+          taskId: "current-install-id",
+          replacements: [],
+          hosts: [["p", "v", ["api.github.com"], ["authorization"]]],
+        },
+      },
+    });
+    vi.spyOn(
+      deployment as unknown as { getCatalogItem: () => unknown },
+      "getCatalogItem",
+    ).mockResolvedValue({ localConfig: { dockerImage: "img" } });
+    vi.spyOn(
+      deployment as unknown as { needsHttpPort: () => unknown },
+      "needsHttpPort",
+    ).mockResolvedValue(false);
+    vi.spyOn(deployment, "generateDeploymentSpec").mockReturnValue({
+      metadata: { name: "mcp-test-server" },
+      spec: { replicas: 1 },
+    } as k8s.V1Deployment);
+    vi.spyOn(deployment, "applyK8sNetworkPolicy").mockResolvedValue(undefined);
+    vi.spyOn(
+      deployment as unknown as { writeEgressSecret: () => unknown },
+      "writeEgressSecret",
+    ).mockResolvedValue(undefined);
+    vi.spyOn(
+      deployment as unknown as { ensureHttpServerConfigured: () => unknown },
+      "ensureHttpServerConfigured",
+    ).mockResolvedValue(undefined);
+
+    await deployment.startOrCreateDeployment();
+
+    expect(deleteNamespacedDeployment).toHaveBeenCalledOnce();
+    expect(createNamespacedDeployment).toHaveBeenCalledWith({
+      namespace: "default",
+      body: expect.objectContaining({
+        metadata: expect.objectContaining({
+          annotations: expect.objectContaining({
+            [MCP_HIBERNATED_ANNOTATION]: "true",
+            [MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION]: "2",
+          }),
+        }),
+        spec: expect.objectContaining({ replicas: 0 }),
+      }),
+    });
+    expect(deployment.statusSummary.state).toBe("hibernated");
+  });
+  // SPDX-SnippetEnd
+
   // Other backend processes read the transport from the Deployment, not from
   // their own copy of the catalog row, so creation has to record it.
   test.each([

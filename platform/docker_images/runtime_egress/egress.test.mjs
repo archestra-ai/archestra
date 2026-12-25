@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -467,6 +467,19 @@ describe("writeBundle", () => {
       () => writeBundle(turn("turn-1", "x"), { liveDir: join(empty, "live"), secretDir: join(empty, "secret"), renew: true }),
       /no longer holds this Pod/,
     );
+  });
+
+  test("waits for another write, and takes over a lock its writer left behind", () => {
+    const liveDir = join(mkdtempSync(join(tmpdir(), "egress-")), "live");
+    mkdirSync(join(liveDir, "write.lock"), { recursive: true });
+    assert.throws(
+      () => writeBundle(bundle("http://platform:9000"), { liveDir, lockTimeoutMs: 100 }),
+      /still in progress/,
+    );
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(join(liveDir, "write.lock"), old, old);
+    writeBundle(bundle("http://platform:9000"), { liveDir, lockTimeoutMs: 100 });
+    assert.equal(statSync(join(liveDir, "bundle.json")).isFile(), true);
   });
 
   for (const [name, text] of [

@@ -60,6 +60,8 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { Resolver } from "node:dns/promises";
@@ -244,19 +246,61 @@ function releasedMarker(liveDir, taskId) {
  * touches another turn's bundle and a late delivery of the released turn
  * forwards nothing in either order.
  */
-export function writeBundle(text, { liveDir = LIVE_DIR, secretDir = SECRET_DIR, renew = false } = {}) {
+export function writeBundle(
+  text,
+  { liveDir = LIVE_DIR, secretDir = SECRET_DIR, renew = false, lockTimeoutMs = 5000 } = {},
+) {
   const bundle = parseBundle(text);
-  if (renew && readStoredBundle({ liveDir, secretDir })?.taskId !== bundle.taskId)
-    throw new Error(`turn ${bundle.taskId} no longer holds this Pod; its renewal is refused`);
   mkdirSync(liveDir, { recursive: true, mode: 0o700 });
-  const released = releasedMarker(liveDir, bundle.taskId);
-  if (bundle.replacements.length === 0 && bundle.hosts.length === 0) {
-    writeFileSync(released, "", { mode: 0o600 });
-    return;
+  // Each write is its own exec'd process: a renewal's check and its write
+  // must not straddle another turn's write.
+  withWriteLock(liveDir, lockTimeoutMs, () => {
+    if (renew && readStoredBundle({ liveDir, secretDir })?.taskId !== bundle.taskId)
+      throw new Error(`turn ${bundle.taskId} no longer holds this Pod; its renewal is refused`);
+    const released = releasedMarker(liveDir, bundle.taskId);
+    if (bundle.replacements.length === 0 && bundle.hosts.length === 0) {
+      writeFileSync(released, "", { mode: 0o600 });
+      return;
+    }
+    if (existsSync(released))
+      throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
+    replaceLiveBundle(liveDir, text);
+  });
+}
+
+// A writer holds the lock for milliseconds; one killed mid-write leaves it.
+const STALE_LOCK_MS = 10_000;
+
+/** Run `write` holding the live directory's write lock (a directory: mkdir is atomic). */
+function withWriteLock(liveDir, timeoutMs, write) {
+  const lock = join(liveDir, "write.lock");
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    let age;
+    try {
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch (error) {
+      if (error.code === "ENOENT") continue; // released meanwhile
+      throw error;
+    }
+    if (age > STALE_LOCK_MS) {
+      rmdirSync(lock);
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error("another bundle write is still in progress");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
-  if (existsSync(released))
-    throw new Error(`turn ${bundle.taskId} was released; its credentials are refused`);
-  replaceLiveBundle(liveDir, text);
+  try {
+    write();
+  } finally {
+    rmdirSync(lock);
+  }
 }
 
 function replaceLiveBundle(liveDir, text) {

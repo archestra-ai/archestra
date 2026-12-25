@@ -120,6 +120,26 @@ describe("findPlatformCredentialReferences", () => {
         ],
       },
     },
+    ...(["dataSource", "dataSourceRef"] as const).map((field) => ({
+      reference: `an ephemeral volume cloned from a platform claim (${field})`,
+      podSpec: {
+        volumes: [
+          {
+            name: "x",
+            ephemeral: {
+              volumeClaimTemplate: {
+                spec: {
+                  [field]: {
+                    kind: "PersistentVolumeClaim",
+                    name: "platform-files",
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    })),
   ])("rejects $reference", ({ podSpec }) => {
     expect(
       findPlatformCredentialReferences({ podSpec, platform: PLATFORM }),

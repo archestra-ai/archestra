@@ -484,18 +484,15 @@ async function fetchPlatformPodSpec(
       "Failed to fetch archestra-platform pod spec, MCP servers will use default scheduling",
     );
 
-    platformPodSpecCache = { fetched: true, spec: null };
+    // Not cached: a transient API error must not switch off the platform
+    // credential check for the life of the process. The next call retries.
     return null;
   }
 }
 
 function resetPlatformPodSpecCache(): void {
   platformPodSpecCache = { fetched: false, spec: null };
-  platformCredentialsCache = undefined;
 }
-
-/** Undefined until fetched; null when the platform pod could not be read. */
-let platformCredentialsCache: PlatformCredentials | null | undefined;
 
 /**
  * The service account, Secrets, and volume claims the platform pod runs with,
@@ -506,23 +503,23 @@ export async function fetchPlatformCredentials(
   k8sApi: k8s.CoreV1Api,
   namespace: string,
 ): Promise<PlatformCredentials | null> {
-  if (platformCredentialsCache !== undefined) return platformCredentialsCache;
-  const spec = await fetchPlatformPodSpec(k8sApi, namespace);
-  platformCredentialsCache = spec
-    ? platformCredentialsFromPodSpec(spec, {
-        allowedSecrets: config.orchestrator.mcpAllowedPlatformSecrets,
-      })
-    : null;
-  if (!platformCredentialsCache) {
+  await fetchPlatformPodSpec(k8sApi, namespace);
+  const credentials = getCachedPlatformCredentials();
+  if (!credentials) {
     logger.warn(
       "Archestra-platform pod not readable; MCP deployment settings are checked only against Archestra-managed Secret names",
     );
   }
-  return platformCredentialsCache;
+  return credentials;
 }
 
 function getCachedPlatformCredentials(): PlatformCredentials | null {
-  return platformCredentialsCache ?? null;
+  const spec = platformPodSpecCache.spec;
+  return spec
+    ? platformCredentialsFromPodSpec(spec, {
+        allowedSecrets: config.orchestrator.mcpAllowedPlatformSecrets,
+      })
+    : null;
 }
 
 interface PlatformPodSpecFetcher<T> {

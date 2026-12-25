@@ -6405,6 +6405,21 @@ describe("K8sDeployment.generateDeploymentSpec platform credentials", () => {
     });
   }
 
+  test("retries the platform pod read after a failure instead of caching it", async () => {
+    resetPlatformNodeSelectorCache();
+    const readNamespacedPod = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("apiserver unavailable"))
+      .mockResolvedValueOnce(PLATFORM_POD);
+    const k8sApi = { readNamespacedPod } as unknown as k8s.CoreV1Api;
+
+    expect(await fetchPlatformCredentials(k8sApi, "archestra")).toBeNull();
+    const credentials = await fetchPlatformCredentials(k8sApi, "archestra");
+
+    expect(readNamespacedPod).toHaveBeenCalledTimes(2);
+    expect(credentials?.secrets.has("archestra-platform-auth")).toBe(true);
+  });
+
   test("refuses a stored spec that runs as the platform service account", () => {
     const localConfig = {
       command: "node",

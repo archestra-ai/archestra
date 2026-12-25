@@ -186,6 +186,23 @@ function collectPodSpecReferences(podSpec: unknown): {
         path: `${path}.persistentVolumeClaim`,
       });
     }
+    // A generic ephemeral volume can clone an existing claim's data.
+    const claimSpec = getRecord(
+      getRecord(getRecord(volume, "ephemeral"), "volumeClaimTemplate"),
+      "spec",
+    );
+    for (const field of ["dataSource", "dataSourceRef"] as const) {
+      const source = getRecord(claimSpec, field);
+      if (
+        source?.kind === "PersistentVolumeClaim" &&
+        typeof source.name === "string"
+      ) {
+        persistentVolumeClaims.push({
+          name: source.name,
+          path: `${path}.ephemeral.volumeClaimTemplate.spec.${field}`,
+        });
+      }
+    }
     forEachRecord(getRecord(volume, "projected")?.sources, (source, i) => {
       const name = getRecord(source, "secret")?.name;
       if (typeof name === "string") {

@@ -138,22 +138,30 @@ class OpenAppaArchestraAnnotator {
         kind: "unconfigured",
         reason: "The OpenAPPA configuration agent is not provisioned.",
       };
-    // The model Guardrails settings pick for annotators, else the fast tier of
-    // the key the organization default resolves to, else that default; never a
+    // The model or pool Guardrails settings pick for annotators, else the fast
+    // tier of the key the organization default resolves to (a default pool
+    // answers with its own members), else that default; never a
     // model someone pinned on the configuration agent. A sanitizer rewrites the
     // whole result, so it skips the fast tier.
-    const { annotatorModelId, annotatorLlmApiKeyId } =
+    const { annotatorModelId, annotatorLlmApiKeyId, annotatorModelPoolId } =
       await GuardrailsDeploymentModel.get();
     // Resolved for the person the session runs for: a per-user credential (a
     // personal subscription set as the organization default) is released only
     // to its owner, so a lookup with no user finds no key at all.
     const resolved = await resolveAgentLlmOrDefault({
-      agent: { modelId: annotatorModelId, llmApiKeyId: annotatorLlmApiKeyId },
+      agent: {
+        modelId: annotatorModelId,
+        llmApiKeyId: annotatorLlmApiKeyId,
+        modelPoolId: annotatorModelPoolId,
+      },
       organizationId: organization.id,
       userId: ownerIdentity(owner).userId,
     });
+    // A pool answers with its own members' models.
     const selection =
-      annotatorModelId || sanitizer ? resolved : await withFastModel(resolved);
+      annotatorModelId || sanitizer || resolved.modelPoolId
+        ? resolved
+        : await withFastModel(resolved);
     if (isApiKeyRequired(selection.provider, selection.apiKey))
       return {
         kind: "unconfigured",
@@ -170,6 +178,7 @@ class OpenAppaArchestraAnnotator {
       ...ownerIdentity(owner),
       baseUrl: selection.baseUrl,
       chatApiKeyId: selection.chatApiKeyId,
+      modelPoolId: selection.modelPoolId,
     });
     const budget = defaultMaxOutputTokens(
       selection.provider,

@@ -27,12 +27,18 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useAvailableModelPools } from "@/lib/model-pools.query";
 
 type Deployment = NonNullable<
   ReturnType<typeof useGuardrailsDeployment>["data"]
 >;
 type ClientAction = Deployment["unsupportedClientAction"];
-type KeyModel = { keyId: string | null; modelId: string | null };
+/** A key and one of its models, or a model pool in their place. */
+type KeyModel = {
+  keyId: string | null;
+  modelId: string | null;
+  poolId: string | null;
+};
 
 type Draft = {
   mode: GuardrailsMode;
@@ -130,13 +136,17 @@ export function GuardrailsSettingsForm({
     if (changed.personApproval) body.personApproval = draft.personApproval;
     if (changed.unsupportedClientAction)
       body.unsupportedClientAction = draft.unsupportedClientAction;
-    if (changed.annotator) {
+    if (changed.annotator && draft.annotator.poolId) {
+      body.annotatorModelPoolId = draft.annotator.poolId;
+    } else if (changed.annotator) {
       body.annotatorLlmApiKeyId = draft.annotator.keyId;
       body.annotatorModelId = draft.annotator.keyId
         ? draft.annotator.modelId
         : null;
     }
-    if (changed.reviewSummary) {
+    if (changed.reviewSummary && draft.reviewSummary.poolId) {
+      body.reviewSummaryModelPoolId = draft.reviewSummary.poolId;
+    } else if (changed.reviewSummary) {
       body.reviewSummaryLlmApiKeyId = draft.reviewSummary.keyId;
       body.reviewSummaryModelId = draft.reviewSummary.keyId
         ? draft.reviewSummary.modelId
@@ -331,20 +341,37 @@ function draftOf(deployment: Deployment): Draft {
   return {
     mode: deployment.mode,
     personApproval: deployment.personApproval,
-    annotator: {
-      keyId: deployment.annotatorLlmApiKeyId,
-      modelId: deployment.annotatorModelId,
-    },
-    reviewSummary: {
-      keyId: deployment.reviewSummaryLlmApiKeyId,
-      modelId: deployment.reviewSummaryModelId,
-    },
+    annotator: keyModelOf(
+      deployment.annotatorLlmApiKeyId,
+      deployment.annotatorModelId,
+      deployment.annotatorModelPoolId,
+    ),
+    reviewSummary: keyModelOf(
+      deployment.reviewSummaryLlmApiKeyId,
+      deployment.reviewSummaryModelId,
+      deployment.reviewSummaryModelPoolId,
+    ),
     unsupportedClientAction: deployment.unsupportedClientAction,
   };
 }
 
+/** A saved pool hides the member it keeps as the key and model. */
+function keyModelOf(
+  keyId: string | null,
+  modelId: string | null,
+  poolId: string | null,
+): KeyModel {
+  return poolId
+    ? { keyId: null, modelId: null, poolId }
+    : { keyId, modelId, poolId: null };
+}
+
 function sameKeyModel(a: KeyModel, b: KeyModel) {
-  return a.keyId === b.keyId && (a.keyId === null || a.modelId === b.modelId);
+  return (
+    a.poolId === b.poolId &&
+    a.keyId === b.keyId &&
+    (a.keyId === null || a.modelId === b.modelId)
+  );
 }
 
 function markProblem(mark: string, marks: string[]): string | null {
@@ -510,6 +537,7 @@ function KeyModelRow({
     [apiKeys],
   );
   const { options, loading } = useKeyModelOptions(value.keyId);
+  const { data: pools = [] } = useAvailableModelPools();
   const organizationDefault = noneLabel === "Organization default";
   return (
     <div className="@container space-y-2">
@@ -526,38 +554,48 @@ function KeyModelRow({
           open={false}
           onOpenChange={() => {}}
           onSelectKey={(keyId) => {
-            if (keyId !== value.keyId) onChange({ keyId, modelId: null });
+            if (keyId !== value.keyId)
+              onChange({ keyId, modelId: null, poolId: null });
           }}
+          pools={pools}
+          selectedPoolId={value.poolId}
+          onSelectPool={(poolId) =>
+            onChange({ keyId: null, modelId: null, poolId })
+          }
           {...(organizationDefault
             ? {
                 allowOrganizationDefault: true,
-                organizationDefaultSelected: !value.keyId,
+                organizationDefaultSelected: !value.keyId && !value.poolId,
                 onSelectOrganizationDefault: () =>
-                  onChange({ keyId: null, modelId: null }),
+                  onChange({ keyId: null, modelId: null, poolId: null }),
               }
             : {
                 allOptionLabel: noneLabel,
-                allOptionSelected: !value.keyId,
+                allOptionSelected: !value.keyId && !value.poolId,
                 onSelectAllOption: () =>
-                  onChange({ keyId: null, modelId: null }),
+                  onChange({ keyId: null, modelId: null, poolId: null }),
               })}
           triggerAriaLabel={`${label} key`}
         />
-        <LlmModelSearchableSelect
-          variant="kit"
-          ariaLabel={`${label} model`}
-          value={value.keyId ? (value.modelId ?? "") : ""}
-          onValueChange={(modelId) => onChange({ keyId: value.keyId, modelId })}
-          options={options}
-          placeholder={
-            !value.keyId
-              ? noneLabel
-              : loading
-                ? "Loading models…"
-                : "Select model"
-          }
-          disabled={disabled || !value.keyId || loading}
-        />
+        {!value.poolId && (
+          <LlmModelSearchableSelect
+            variant="kit"
+            ariaLabel={`${label} model`}
+            value={value.keyId ? (value.modelId ?? "") : ""}
+            onValueChange={(modelId) =>
+              onChange({ keyId: value.keyId, modelId, poolId: null })
+            }
+            options={options}
+            placeholder={
+              !value.keyId
+                ? noneLabel
+                : loading
+                  ? "Loading models…"
+                  : "Select model"
+            }
+            disabled={disabled || !value.keyId || loading}
+          />
+        )}
       </div>
     </div>
   );

@@ -490,12 +490,20 @@ fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> R
     share_label_rules(document, target.unwrap_or_default())
 }
 
-/// The rule for a company whose new files are private until somebody shares them.
-const NEW_FILES_PRIVATE: &str = "new files: private";
+/// What an organization can say about itself beside its label rules. Google keeps a
+/// new file private to its owner, which the battery counts on, so the first line says
+/// what is the rule without it. The second is for a company whose administrator opens
+/// each new file to all its people. The third is for a company whose spreadsheets
+/// hold no text of strangers.
+const COMPANY_RULES: [&str; 3] = [
+    "new files: private",
+    "new files: company",
+    "spreadsheets: trusted",
+];
 
 /// A root may repeat the battery's account check to give it a `hint`: the
-/// organization's rules for sensitivity labels and new files, with the mark that a `review`
-/// rule asks for. The other checks get both, so a rule covers a file however
+/// organization's rules for sensitivity labels, new files and spreadsheets, with the
+/// mark that a `review` rule asks for. The other checks get both, so a rule covers a file however
 /// Claude touches it.
 fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
     let [rules_check, followers @ ..] = DRIVE_CHECKS;
@@ -542,9 +550,10 @@ fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), Str
         .ok_or(format!("Add the label rules to {rules_check} as its hint."))?
         .to_owned();
     for line in hint.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if line != NEW_FILES_PRIVATE && !is_label_rule(line) {
+        if !COMPANY_RULES.contains(&line) && !is_label_rule(line) {
+            let [_, new_files, spreadsheets] = COMPANY_RULES;
             return Err(format!(
-                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. If your company keeps new files private, write \"{NEW_FILES_PRIVATE}\". This line is not one of these: {line}"
+                "Write each label rule on {rules_check} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. If your company opens each new file to all its people, write \"{new_files}\". If its spreadsheets hold no text from people outside the company, write \"{spreadsheets}\". This line is not one of these: {line}"
             ));
         }
     }
@@ -1906,12 +1915,24 @@ permits = {{ audience_missing = ["public"] }}
         };
         assert!(without("label A: blocked").is_ok());
         assert!(without("new files: private\\nlabel A: self").is_ok());
+        // What a company says about its new files and its spreadsheets reaches every check.
+        let about = "new files: company\nspreadsheets: trusted\n";
+        let told = compose(&ruled(about), &batteries).unwrap().content;
+        assert_eq!(
+            told.matches("spreadsheets: trusted").count(),
+            DRIVE_CHECKS.len()
+        );
+        assert_eq!(
+            told.matches("new files: company").count(),
+            DRIVE_CHECKS.len()
+        );
         assert!(without("label A: review").is_err_and(|error| error.contains("to marks")));
         for bad in [
             "label AbC1: private",
             "label Confidential: self please",
             "AbC1: self",
             "new files: public",
+            "spreadsheets: untrusted",
         ] {
             assert!(
                 compose(&ruled(bad), &batteries).is_err_and(|error| error.contains(bad)),

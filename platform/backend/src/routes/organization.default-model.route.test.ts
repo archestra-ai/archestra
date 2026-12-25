@@ -77,6 +77,7 @@ describe("GET /api/organization/default-model", () => {
     expect(response.json()).toEqual({
       model: ref(normal),
       defaultAutoRouterId: routerId,
+      defaultModelPool: null,
       autoRouters: [
         {
           id: routerId,
@@ -126,6 +127,7 @@ describe("GET /api/organization/default-model", () => {
         displayName: model.description || model.modelId,
       },
       defaultAutoRouterId: null,
+      defaultModelPool: null,
       autoRouters: [
         {
           id: await autoRouterId(organizationId),
@@ -153,6 +155,7 @@ describe("GET /api/organization/default-model", () => {
         displayName: normal.modelId,
       },
       defaultAutoRouterId: await autoRouterId(organizationId),
+      defaultModelPool: null,
       autoRouters: [],
     });
   });

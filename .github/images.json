@@ -19,6 +19,11 @@
       "context": "platform/docker_images/mcp_server"
     },
     {
+      "key": "ghcr.io/archestra-ai/runtime-egress",
+      "dockerfile": "platform/docker_images/runtime_egress/Dockerfile",
+      "context": "platform/docker_images/runtime_egress"
+    },
+    {
       "key": "ghcr.io/archestra-ai/p4-shim",
       "dockerfile": "platform/docker_images/p4_shim/Dockerfile",
       "context": "platform/docker_images/p4_shim"

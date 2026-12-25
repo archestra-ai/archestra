@@ -130,9 +130,14 @@ async function runAppLlmCompletion(
     // Runtime agent every app shares — without this an app's runtime cost is
     // unattributable, and "what does this app cost to run" has no answer.
     appId,
+    // Fails over across a pool when the App Runtime agent is on one, itself
+    // or through the organization default.
+    modelPoolId: selection.modelPoolId,
     // Routed when the App Runtime agent is on an auto router, itself or
     // through the organization default.
-    autoRouterId: await agentAutoRouterId(agent, organizationId),
+    autoRouterId: selection.modelPoolId
+      ? null
+      : await agentAutoRouterId(agent, organizationId),
   });
 
   const system = args.jsonMode

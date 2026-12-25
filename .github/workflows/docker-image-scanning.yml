@@ -95,7 +95,7 @@ jobs:
       # (build-native-multi-arch-image.yml); this job only reads them.
       - name: Choose build cache registry
         id: build-cache
-        uses: archestra-ai/.github/actions/ci-build-cache@v1.50.0
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.52.0
         with:
           registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
           fallback: ghcr.io/archestra-ai/ci
@@ -151,7 +151,7 @@ jobs:
       # of this run, and the release relay refuses bytes with another digest.
       - name: Authenticate to the release candidate store
         id: candidate-store
-        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        uses: archestra-ai/.github/actions/google-auth@v1.52.0
         with:
           service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -232,7 +232,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance.
       attestations: write # Store the build provenance.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@a3d3a450fdd820ffd779db8c9dd57df638a19ca1 # v1.52.0
     with:
       subjects: ${{ needs.release-image-security.outputs.subjects }}
 

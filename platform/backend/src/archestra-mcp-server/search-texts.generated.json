@@ -944,8 +944,8 @@
     "searchText": "unlink app from project, remove app association, detach application from project, disconnect app, project app links management, undo link, project id, app id"
   },
   "update_agent_settings": {
-    "definitionHash": "6644f59096ce46f0b997d56167911924b888b5293b12ce99015007ac91321bca",
-    "searchText": "change agent settings, default model and provider key, auto routing, fast and smart models, default agent, skill slash commands, Agent Runtime tiers CPU memory"
+    "definitionHash": "e75ddd442e1e4129127cf99a9454a74c7c4171a272a16e7ffd6d4a8b06448b0a",
+    "searchText": "change agent settings, default model and provider key, model pool failover, auto routing, fast and smart models, default agent, skill slash commands, Agent Runtime tiers CPU memory"
   },
   "update_auth_settings": {
     "definitionHash": "d5f0005821b409a2b9576f68e3f18fd68268495ed8455ced6c9640a33454ff3a",

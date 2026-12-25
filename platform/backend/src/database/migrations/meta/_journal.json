@@ -5055,6 +5055,20 @@
       "when": 1798126448139,
       "tag": "0721_loud_karen_page",
       "breakpoints": true
+    },
+    {
+      "idx": 722,
+      "version": "7",
+      "when": 1798204739480,
+      "tag": "0722_confused_war_machine",
+      "breakpoints": true
+    },
+    {
+      "idx": 723,
+      "version": "7",
+      "when": 1798209633544,
+      "tag": "0723_material_skullbuster",
+      "breakpoints": true
     }
   ]
 }

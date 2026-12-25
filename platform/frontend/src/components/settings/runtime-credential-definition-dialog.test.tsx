@@ -172,6 +172,47 @@ it("creates the guided OpenAPPA GitHub App with its organization identity", asyn
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-credential"));
 });
 
+it("sends the hosts a custom secret may go to, one per line", async () => {
+  let body: unknown;
+  server.use(
+    http.get("http://localhost:9000/api/credentials", () =>
+      HttpResponse.json([]),
+    ),
+    http.get("http://localhost:9000/api/permissions/recipients", () =>
+      HttpResponse.json([]),
+    ),
+    http.post("http://localhost:9000/api/credentials", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ id: "new-credential" });
+    }),
+  );
+  const onCreated = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RuntimeCredentialDefinitionDialog
+        definition={null}
+        personal
+        onClose={() => {}}
+        onCreated={onCreated}
+      />
+    </QueryClientProvider>,
+  );
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "OpenAI key");
+  const hosts = screen.getByRole("textbox", { name: "Allowed hosts" });
+  await user.type(hosts, "ftp://nope");
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByText(/Enter host names such as/)).toBeVisible();
+
+  await user.clear(hosts);
+  await user.type(hosts, "API.openai.com{enter}*.openai.azure.com");
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-credential"));
+  expect(body).toMatchObject({
+    allowedHosts: ["api.openai.com", "*.openai.azure.com"],
+  });
+});
+
 const everyone = {
   subject: { type: "organization", id: "*" },
   name: "Everyone in the organization",

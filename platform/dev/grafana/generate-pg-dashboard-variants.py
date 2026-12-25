@@ -34,6 +34,7 @@ OUTPUT_DIR = SCRIPT_DIR / "dashboards" / "pg-variants"
 #
 # Panel transform spec:
 #   title:   override panel title (optional)
+#   description: override panel description (optional)
 #   unit:    override field unit (optional)
 #   overrides: replace fieldConfig.overrides (optional)
 #   targets: list of {refId, expr, legendFormat} dicts replacing all targets
@@ -86,6 +87,7 @@ PROVIDERS = {
                 ],
             },
             513: {
+                "description": "Estimated database storage utilization for Kubernetes-backed PostgreSQL: summed non-system database size divided by the PostgreSQL PVC requested storage from kube-state-metrics.",
                 "targets": [
                     {
                         "refId": "A",
@@ -104,6 +106,7 @@ PROVIDERS = {
                 ],
             },
             505: {
+                "description": "Database sizes excluding PostgreSQL system databases. The dashed line is the PostgreSQL PVC requested storage from kube-state-metrics for Kubernetes-backed deployments.",
                 "overrides": [],
                 "targets": [
                     {
@@ -257,6 +260,7 @@ PROVIDERS = {
                 ],
             },
             505: {
+                "description": "Database size reported by Cloud Monitoring for the selected PostgreSQL job.",
                 "overrides": [],
                 "targets": [
                     {
@@ -400,6 +404,7 @@ PROVIDERS = {
                 ],
             },
             505: {
+                "description": "Storage used by the Azure Database for PostgreSQL server, from Azure Monitor.",
                 "targets": [
                     {
                         "refId": "A",
@@ -522,6 +527,9 @@ def transform_dashboard(base: dict, provider: dict) -> dict:
         # Override title if specified
         if "title" in spec:
             panel["title"] = spec["title"]
+
+        if "description" in spec:
+            panel["description"] = spec["description"]
 
         # Override unit if specified
         if "unit" in spec:

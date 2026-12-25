@@ -70,6 +70,17 @@ import {
 } from "@/types/agent-workspace-file";
 import { RenewableCredentialBundleSchema } from "@/types/renewable-credential";
 import { buildAtomicFileWriteCommand } from "./atomic-file-write";
+import { resolveAgentRunEgress } from "./egress-image";
+import {
+  AGENT_RUNTIME_EGRESS_CONTAINER_NAME,
+  AGENT_RUNTIME_EGRESS_SECRET_KEY,
+  type AgentRuntimeEgressBundle,
+  emptyEgressBundle,
+  isEgressPlaceholder,
+  podSpecHasEgressSidecar,
+  RENEW_EGRESS_BUNDLE_COMMAND,
+  WRITE_EGRESS_BUNDLE_COMMAND,
+} from "./egress-sidecar";
 import {
   AgentRuntimeCommandFailedError,
   AgentRuntimeCommandTransportError,
@@ -83,6 +94,9 @@ import {
   AGENT_RUNTIME_TMUX_SESSION,
   AGENT_SANDBOX_API,
   type AgentSandbox,
+  agentEnvironment,
+  agentRenewableCredentialsFile,
+  buildAgentRuntimeEgressSecret,
   buildAgentRuntimePlatformEgressPolicy,
   buildAgentRuntimeSandbox,
   buildAgentRuntimeSecret,
@@ -273,6 +287,16 @@ class AgentRuntimeManager {
         }),
       { label: "create Agent Runtime secret" },
     );
+    const egressSecret = buildAgentRuntimeEgressSecret(withOwner);
+    if (egressSecret)
+      await withK8sApiRetry(
+        () =>
+          clients.coreApi.createNamespacedSecret({
+            namespace: withOwner.namespace,
+            body: egressSecret,
+          }),
+        { label: "create Agent Runtime egress secret" },
+      );
 
     const capabilities = (await getK8sCapabilities()).networkPolicy;
     const clusterDnsIps = await clusterDnsResolver.getClusterDnsIps(
@@ -556,6 +580,7 @@ class AgentRuntimeManager {
         session: params.session,
         sandbox,
         image: params.spec.image,
+        egressImage: params.spec.egress?.image ?? null,
       });
       container = findAgentRuntimeContainer(sandbox);
     }
@@ -578,16 +603,30 @@ class AgentRuntimeManager {
       );
     }
     await this.refreshWorkspaceEgress({ sandbox, spec: params.spec });
+    // Credentials go to the sidecar only when this workspace's Pod has one;
+    // a workspace created before the sidecar keeps them in its environment.
+    const turnSpec = {
+      ...params.spec,
+      egress: podSpecHasEgressSidecar(sandbox.spec.podTemplate.spec)
+        ? params.spec.egress
+        : null,
+    };
+    const egressBundle = agentEnvironment(turnSpec).bundle;
+    // A replacement Pod starts from this Secret, so it holds the current turn.
+    if (egressBundle)
+      await this.storeEgressBundle({
+        session: params.session,
+        sandbox,
+        bundle: JSON.stringify(egressBundle),
+      });
     await clients.coreApi.patchNamespacedSecret(
       {
         namespace: params.session.runtimeScope,
         name: agentRuntimeNames(params.session.workloadName).secret,
         body: {
           stringData: {
-            [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]: JSON.stringify({
-              taskId: params.spec.taskId,
-              credentials: params.spec.renewableCredentials ?? {},
-            }),
+            [AGENT_RUNTIME_CREDENTIALS_SECRET_KEY]:
+              agentRenewableCredentialsFile(turnSpec),
           },
         },
       },
@@ -626,10 +665,13 @@ class AgentRuntimeManager {
           },
           type: "Opaque",
           stringData: {
-            request: buildAgentRuntimeTurnScript(params.spec, {
+            request: buildAgentRuntimeTurnScript(turnSpec, {
               inheritedVariableNames,
               initial: params.initial,
             }),
+            // recoverRun hands it to the sidecar before it publishes the
+            // request, in this process or in one that takes the handoff over.
+            ...(egressBundle ? { egress: JSON.stringify(egressBundle) } : {}),
           },
         },
       })
@@ -697,6 +739,13 @@ class AgentRuntimeManager {
       timeoutMessage: "The run could not be resumed",
     });
     if (!podName) throw new Error("The Agent is not running");
+    const egressBundle = pending?.data?.egress;
+    if (egressBundle)
+      await this.deliverEgressBundle({
+        session,
+        podName,
+        bundle: Buffer.from(egressBundle, "base64"),
+      });
     await this.projectWarmCredentials(session, podName);
     await this.promptCredentialProjection(session, podName);
     const script = pending?.data?.request;
@@ -756,6 +805,14 @@ class AgentRuntimeManager {
   async refreshCredentials(
     session: AgentRunRecord,
   ): Promise<Array<{ key: string; credentialId: string }>> {
+    // A sidecar that cannot be reached now gets another try on the next
+    // pass; it must not hold up the renewal below.
+    await this.projectWarmEgress(session).catch((error) => {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        "Could not hand an Agent Runtime egress sidecar its turn's credentials",
+      );
+    });
     const clients = this.requireClients();
     const name = agentRuntimeNames(session.workloadName).secret;
     const secret = await clients.coreApi
@@ -771,11 +828,32 @@ class AgentRuntimeManager {
     );
     if (!parsed.success || parsed.data.taskId !== session.taskId) return [];
     const bundle = parsed.data;
+    // With the sidecar, a third-party credential's file entry holds its
+    // placeholder; the real value is the sidecar's, in its bundle.
+    const egressBundle = await this.readEgressBundle(session);
+    const sidecarValues = new Map(
+      egressBundle?.taskId === session.taskId
+        ? (egressBundle.hosts ?? []).map(([placeholder, value]) => [
+            placeholder,
+            value,
+          ])
+        : [],
+    );
+    const renewed = new Map<string, string>();
+    // A sidecar-held credential whose entry changes: the sidecar is handed
+    // the stored bundle again even when its value is unchanged, in case an
+    // earlier pass stored it but could not deliver it.
+    let heldChanged = false;
     let changed = false;
     // Personal connections that stopped working on this pass and whose owner
     // has not been told yet.
     const reconnect: Array<{ key: string; credentialId: string }> = [];
     for (const [key, current] of Object.entries(bundle.credentials)) {
+      const held = sidecarValues.get(current.value);
+      // A placeholder the sidecar no longer holds is left alone: its real
+      // value must never take the placeholder's place in the agent's file.
+      if (held === undefined && isEgressPlaceholder(current.value)) continue;
+      const currentValue = held ?? current.value;
       const personal = current.scope === "personal";
       const expiring = current.expiresAt - Date.now() <= 15 * 60_000;
       // GitHub revokes a user token as soon as anything refreshes the
@@ -804,7 +882,7 @@ class AgentRuntimeManager {
       }
       if (
         next?.value &&
-        next.value === current.value &&
+        next.value === currentValue &&
         next.expiresAt === current.expiresAt &&
         !current.reconnectNotified
       )
@@ -812,10 +890,15 @@ class AgentRuntimeManager {
       const lost = personal && !next?.value;
       if (lost && !current.reconnectNotified)
         reconnect.push({ key, credentialId: current.credentialId });
+      // A lost connection keeps the sidecar's old value; the file's expiry
+      // of 0 already stops the image's readers from using it.
+      if (held !== undefined && next?.value && next.value !== held)
+        renewed.set(current.value, next.value);
+      if (held !== undefined) heldChanged = true;
       bundle.credentials[key] = {
         ...current,
         credentialId: current.credentialId,
-        value: next?.value ?? "",
+        value: held !== undefined ? current.value : (next?.value ?? ""),
         expiresAt: next?.expiresAt ?? 0,
         reconnectNotified: lost ? true : undefined,
       };
@@ -825,6 +908,11 @@ class AgentRuntimeManager {
       await this.projectWarmCredentials(session);
       return [];
     }
+    // The sidecar gets the renewed value before the file announces its
+    // expiry; if it cannot, the file keeps the old expiry and the next pass
+    // tries again while the old value is still valid.
+    if (heldChanged && egressBundle)
+      await this.renewEgressCredentials(session, egressBundle, renewed);
     const patched = await clients.coreApi
       .patchNamespacedSecret(
         {
@@ -883,6 +971,7 @@ class AgentRuntimeManager {
     if (!retainCredentials) {
       await this.revokeRunCredentials(session);
     }
+    await this.releaseEgressBundle(session, { retain: retainCredentials });
     const clients = this.requireClients();
     // Keep the names for continuation's inherited-env unset list, but prevent
     // replacement Pods and their exec shells from receiving stale credentials.
@@ -1751,6 +1840,14 @@ class AgentRuntimeManager {
           }),
       ],
       [
+        "egressSecret",
+        () =>
+          clients.coreApi.deleteNamespacedSecret({
+            name: names.egressSecret,
+            namespace,
+          }),
+      ],
+      [
         "networkPolicy",
         () =>
           clients.networkingApi.deleteNamespacedNetworkPolicy({
@@ -1842,6 +1939,8 @@ class AgentRuntimeManager {
     session: AgentRunRecord;
     sandbox: AgentSandbox;
     image: string;
+    /** The current egress sidecar image; the Pod restart carries it too. */
+    egressImage: string | null;
   }): Promise<AgentSandbox> {
     const clients = this.requireClients();
     const previous = findAgentRuntimeContainer(params.sandbox)?.image;
@@ -1861,6 +1960,10 @@ class AgentRuntimeManager {
       : undefined;
     const withImage = (entries: k8s.V1Container[] | undefined) =>
       entries?.map((entry) => {
+        if (entry.name === AGENT_RUNTIME_EGRESS_CONTAINER_NAME)
+          return params.egressImage
+            ? { ...entry, image: params.egressImage }
+            : entry;
         if (entry.image !== previous) return entry;
         const { imagePullPolicy: _previousPolicy, ...rest } = entry;
         return {
@@ -1918,6 +2021,324 @@ class AgentRuntimeManager {
     throw new Error(
       "The Agent did not stop in time to update its software image",
     );
+  }
+
+  /** Keep the run's egress Secret on the current turn's bundle. */
+  private async storeEgressBundle(params: {
+    session: AgentRunRecord;
+    sandbox: AgentSandbox;
+    bundle: string;
+  }): Promise<void> {
+    const clients = this.requireClients();
+    const name = agentRuntimeNames(params.session.workloadName).egressSecret;
+    const stringData = { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: params.bundle };
+    await clients.coreApi
+      .patchNamespacedSecret(
+        {
+          namespace: params.session.runtimeScope,
+          name,
+          body: { stringData },
+        },
+        setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+      )
+      .catch(async (error) => {
+        if (!isK8sNotFoundError(error)) throw error;
+        await clients.coreApi.createNamespacedSecret({
+          namespace: params.session.runtimeScope,
+          body: {
+            metadata: {
+              name,
+              labels: {
+                [AGENT_RUNTIME_WORKSPACE_LABEL]: params.session.workloadName,
+              },
+              ownerReferences: ownedBySandbox(
+                params.sandbox,
+                params.session.workloadName,
+              ),
+            },
+            type: "Opaque",
+            stringData,
+          },
+        });
+      });
+  }
+
+  /**
+   * Hand the sidecar a bundle. Its own copy wins over the Secret it mounts.
+   * A renewal is refused by a sidecar that holds another turn by then.
+   */
+  private async deliverEgressBundle(params: {
+    session: AgentRunRecord;
+    podName: string;
+    bundle: Buffer;
+    renew?: boolean;
+  }): Promise<void> {
+    await this.execInPod({
+      session: params.session,
+      podName: params.podName,
+      container: AGENT_RUNTIME_EGRESS_CONTAINER_NAME,
+      command: params.renew
+        ? RENEW_EGRESS_BUNDLE_COMMAND
+        : WRITE_EGRESS_BUNDLE_COMMAND,
+      stdin: NodeReadable.from([params.bundle]),
+    });
+  }
+
+  /**
+   * Take a turn's credentials back from its egress sidecar. The sidecar is
+   * told to stop forwarding this turn, or for a retained terminal keeps its
+   * copy; then the Secret is emptied, so a replacement Pod starts with none,
+   * but only while it still holds this turn: a later turn's credentials
+   * stay. A Pod whose sidecar cannot be told is deleted: an organization's
+   * gateway token outlives the run, and a warm Pod's sidecar mounts no
+   * Secret that emptying would take it from.
+   */
+  private async releaseEgressBundle(
+    session: AgentRunRecord,
+    options: { retain: boolean },
+  ): Promise<void> {
+    const clients = this.requireClients();
+    const name = agentRuntimeNames(session.workloadName).egressSecret;
+    const secret = await clients.coreApi
+      .readNamespacedSecret({ namespace: session.runtimeScope, name })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    // A workspace created before the sidecar has no egress Secret.
+    if (!secret) return;
+    const encoded = secret.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    const stored = encoded ? Buffer.from(encoded, "base64") : null;
+    const holdsThisTurn = Boolean(
+      stored && egressBundleTaskId(stored) === session.taskId,
+    );
+    const pod = await this.findPod(session);
+    const podName =
+      pod?.status?.phase === "Running" && podSpecHasEgressSidecar(pod.spec)
+        ? pod.metadata?.name
+        : undefined;
+    // The sidecar first, so a Secret that cannot be emptied still leaves it
+    // released.
+    if (pod && podName && options.retain && stored && holdsThisTurn)
+      await this.tryDeliverEgressBundle({ session, podName, bundle: stored });
+    if (pod && podName && !options.retain)
+      await this.releaseSidecarOrPod(session, pod, {
+        // Once a later turn is stored, the Pod is that turn's.
+        deleteOnFailure: holdsThisTurn,
+      });
+    if (holdsThisTurn)
+      await this.emptyEgressSecret(session, secret.metadata?.resourceVersion);
+  }
+
+  /**
+   * Empty the egress Secret while it holds this turn. A conflict re-reads it:
+   * a later turn's bundle stays, a rewrite of this turn's is emptied again.
+   */
+  private async emptyEgressSecret(
+    session: AgentRunRecord,
+    resourceVersion: string | undefined,
+  ): Promise<void> {
+    const { coreApi } = this.requireClients();
+    const name = agentRuntimeNames(session.workloadName).egressSecret;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const conflicted = await coreApi
+        .patchNamespacedSecret(
+          {
+            namespace: session.runtimeScope,
+            name,
+            body: {
+              metadata: { resourceVersion },
+              stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: "" },
+            },
+          },
+          setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+        )
+        .then(() => false)
+        .catch((error) => {
+          if (isK8sNotFoundError(error)) return false;
+          if (isK8sConflictError(error)) return true;
+          throw error;
+        });
+      if (!conflicted) return;
+      const current = await coreApi
+        .readNamespacedSecret({ namespace: session.runtimeScope, name })
+        .catch((error) => {
+          if (isK8sNotFoundError(error)) return null;
+          throw error;
+        });
+      const encoded = current?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+      if (
+        !encoded ||
+        egressBundleTaskId(Buffer.from(encoded, "base64")) !== session.taskId
+      )
+        return;
+      resourceVersion = current?.metadata?.resourceVersion;
+    }
+    throw new Error("The run's egress Secret kept changing during its release");
+  }
+
+  /**
+   * Tell the sidecar to stop forwarding this turn; delete its Pod when it
+   * cannot be told and still holds this turn. The UID precondition keeps a
+   * newer Pod under the same name, and a delete that fails fails the
+   * release, so it is retried.
+   */
+  private async releaseSidecarOrPod(
+    session: AgentRunRecord,
+    pod: k8s.V1Pod,
+    options: { deleteOnFailure: boolean },
+  ): Promise<void> {
+    const podName = pod.metadata?.name as string;
+    try {
+      await this.deliverEgressBundle({
+        session,
+        podName,
+        bundle: Buffer.from(
+          JSON.stringify(
+            emptyEgressBundle(session.taskId, resolveAgentRunEgress().upstream),
+          ),
+        ),
+      });
+      return;
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        options.deleteOnFailure
+          ? "Could not release an Agent Runtime egress sidecar; deleting its Pod"
+          : "Could not release an Agent Runtime egress sidecar that a later turn holds",
+      );
+      if (!options.deleteOnFailure) return;
+    }
+    await this.requireClients()
+      .coreApi.deleteNamespacedPod({
+        name: podName,
+        namespace: session.runtimeScope,
+        body: { preconditions: { uid: pod.metadata?.uid } },
+      })
+      .catch((error) => {
+        if (!isK8sNotFoundError(error) && !isK8sConflictError(error))
+          throw error;
+      });
+  }
+
+  private async tryDeliverEgressBundle(params: {
+    session: AgentRunRecord;
+    podName: string;
+    bundle: Buffer;
+  }): Promise<void> {
+    try {
+      await this.deliverEgressBundle(params);
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: params.session.id, taskId: params.session.taskId },
+        "Could not hand a retained Agent Runtime terminal's sidecar its credentials",
+      );
+    }
+  }
+
+  /**
+   * A Pod made from a warm template mounts no run's egress Secret, so a
+   * replacement for a claimed Pod starts with an empty sidecar. Each refresh
+   * hands it the stored turn's bundle, as recoverRun did for the first Pod; a
+   * turn released since stays refused by the sidecar.
+   */
+  /** The egress bundle stored for a workspace, or null. */
+  private async readEgressBundle(
+    session: AgentRunRecord,
+  ): Promise<(AgentRuntimeEgressBundle & { resourceVersion?: string }) | null> {
+    const secret = await this.requireClients()
+      .coreApi.readNamespacedSecret({
+        namespace: session.runtimeScope,
+        name: agentRuntimeNames(session.workloadName).egressSecret,
+      })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    const encoded = secret?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    if (!encoded) return null;
+    return {
+      ...(JSON.parse(
+        Buffer.from(encoded, "base64").toString("utf8"),
+      ) as AgentRuntimeEgressBundle),
+      resourceVersion: secret?.metadata?.resourceVersion,
+    };
+  }
+
+  /**
+   * Put renewed third-party credentials in the stored bundle, so a
+   * replacement Pod starts with them, and hand them to the running sidecar.
+   * Throws when either fails, so the caller keeps the old expiry.
+   */
+  private async renewEgressCredentials(
+    session: AgentRunRecord,
+    stored: AgentRuntimeEgressBundle & { resourceVersion?: string },
+    renewed: Map<string, string>,
+  ): Promise<void> {
+    const { resourceVersion, ...bundle } = stored;
+    const next: AgentRuntimeEgressBundle = {
+      ...bundle,
+      hosts: (bundle.hosts ?? []).map(
+        ([placeholder, value, hosts, headers]) => [
+          placeholder,
+          renewed.get(placeholder) ?? value,
+          hosts,
+          headers,
+        ],
+      ),
+    };
+    const text = JSON.stringify(next);
+    // Against the version read: a release or a new turn since then wins.
+    await this.requireClients().coreApi.patchNamespacedSecret(
+      {
+        namespace: session.runtimeScope,
+        name: agentRuntimeNames(session.workloadName).egressSecret,
+        body: {
+          metadata: { resourceVersion },
+          stringData: { [AGENT_RUNTIME_EGRESS_SECRET_KEY]: text },
+        },
+      },
+      setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+    );
+    const pod = await this.findPod(session);
+    if (
+      pod?.status?.phase === "Running" &&
+      pod.metadata?.name &&
+      podSpecHasEgressSidecar(pod.spec)
+    )
+      await this.deliverEgressBundle({
+        session,
+        podName: pod.metadata.name,
+        bundle: Buffer.from(text),
+        renew: true,
+      });
+  }
+
+  private async projectWarmEgress(session: AgentRunRecord): Promise<void> {
+    const pod = await this.findPod(session);
+    if (
+      !pod?.metadata?.labels?.["archestra.io/warm-pool"] ||
+      pod.status?.phase !== "Running" ||
+      !pod.metadata.name ||
+      !podSpecHasEgressSidecar(pod.spec)
+    )
+      return;
+    const secret = await this.requireClients()
+      .coreApi.readNamespacedSecret({
+        namespace: session.runtimeScope,
+        name: agentRuntimeNames(session.workloadName).egressSecret,
+      })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    const bundle = secret?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    if (bundle)
+      await this.deliverEgressBundle({
+        session,
+        podName: pod.metadata.name,
+        bundle: Buffer.from(bundle, "base64"),
+      });
   }
 
   private async projectWarmCredentials(
@@ -2332,12 +2753,13 @@ done`
     command: string[];
     stdin?: Readable;
     timeoutMs?: number;
+    container?: string;
   }): Promise<string> {
     return execAgentRuntimeCommand({
       exec: this.requireClients().exec,
       namespace: params.session.runtimeScope,
       podName: params.podName,
-      container: AGENT_RUNTIME_CONTAINER_NAME,
+      container: params.container ?? AGENT_RUNTIME_CONTAINER_NAME,
       command: params.command,
       stdin: params.stdin,
       timeoutMs: params.timeoutMs,
@@ -2557,6 +2979,18 @@ function findAgentRuntimeContainer(
   return sandbox.spec.podTemplate.spec?.containers.find(
     (entry) => entry.name === AGENT_RUNTIME_CONTAINER_NAME,
   );
+}
+
+/** The turn a stored egress bundle belongs to, or null when unreadable. */
+function egressBundleTaskId(bundle: Buffer): string | null {
+  try {
+    const { taskId } = JSON.parse(bundle.toString("utf8")) as {
+      taskId?: unknown;
+    };
+    return typeof taskId === "string" ? taskId : null;
+  } catch {
+    return null;
+  }
 }
 
 function pendingTurnSecretName(

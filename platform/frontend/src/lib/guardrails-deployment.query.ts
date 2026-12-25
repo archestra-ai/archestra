@@ -114,7 +114,9 @@ export function useUpdateUnsupportedClientAction() {
 export function useUpdateAnnotatorModel() {
   return useUpdateDeployment(
     (
-      selection: Pick<Deployment, "annotatorModelId" | "annotatorLlmApiKeyId">,
+      selection:
+        | Pick<Deployment, "annotatorModelId" | "annotatorLlmApiKeyId">
+        | Pick<Deployment, "annotatorModelPoolId">,
     ) => selection,
     { successToast: () => "Annotator model saved" },
   );
@@ -124,10 +126,9 @@ export function useUpdateAnnotatorModel() {
 export function useUpdateReviewSummaryModel() {
   return useUpdateDeployment(
     (
-      selection: Pick<
-        Deployment,
-        "reviewSummaryModelId" | "reviewSummaryLlmApiKeyId"
-      >,
+      selection:
+        | Pick<Deployment, "reviewSummaryModelId" | "reviewSummaryLlmApiKeyId">
+        | Pick<Deployment, "reviewSummaryModelPoolId">,
     ) => selection,
     {
       successToast: (saved) =>

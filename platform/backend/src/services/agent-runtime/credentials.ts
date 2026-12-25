@@ -5,6 +5,10 @@ import logger from "@/logging";
 import { AgentModel, SecretModel, UserCredentialModel } from "@/models";
 import { secretManager } from "@/secrets-manager";
 import {
+  type HostCredentialBinding,
+  hostCredentialBinding,
+} from "@/services/agent-runtime/credential-hosts";
+import {
   deleteRuntimeCredentialConnection,
   setRuntimeCredentialConnection,
 } from "@/services/agent-runtime/runtime-credentials";
@@ -31,6 +35,8 @@ import type { RenewableCredential } from "@/types/renewable-credential";
  */
 type AgentRuntimeCredentialResolution = {
   env: Record<string, string>;
+  /** The hosts each credential in `env` belongs to, where one is known. */
+  hostBindings: Record<string, HostCredentialBinding>;
   renewableCredentials: Record<string, RenewableCredential>;
   missing: MissingAgentRuntimeCredential[];
   misconfigured: MissingAgentRuntimeCredential[];
@@ -139,6 +145,7 @@ export async function resolveAgentRuntimeCredentials(params: {
       }
       return {
         env,
+        hostBindings: hostBindingsOf(env, params.runtime.credentials, batch),
         renewableCredentials,
         missing,
         misconfigured,
@@ -217,6 +224,7 @@ export async function resolveAgentRuntimeCredentials(params: {
 
   return {
     env,
+    hostBindings: hostBindingsOf(env, params.runtime.credentials, batch),
     renewableCredentials,
     missing,
     misconfigured,
@@ -727,6 +735,29 @@ export async function deleteAgentRuntimeCredential(params: {
 }
 
 // ===================== internals =====================
+
+/** Each resolved credential's host binding, from its definition. */
+function hostBindingsOf(
+  env: Record<string, string>,
+  declarations: ResolvedAgentRuntime["credentials"],
+  batch: CredentialResolutionBatch,
+): Record<string, HostCredentialBinding> {
+  const credentialIds = new Map(
+    (declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.credentialId,
+    ]),
+  );
+  const bindings: Record<string, HostCredentialBinding> = {};
+  for (const key of Object.keys(env)) {
+    const credentialId = credentialIds.get(key);
+    const binding = hostCredentialBinding(
+      credentialId ? batch.definition(credentialId) : null,
+    );
+    if (binding) bindings[key] = binding;
+  }
+  return bindings;
+}
 
 function splitDeclarations(
   declarations: AgentRuntimeCredentialDeclaration[] | null | undefined,

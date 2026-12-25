@@ -39,6 +39,22 @@ A personal value cannot serve an organization MCP installation. Running a coding
 
 For a GitHub App, supply its API URL, app ID, installation ID, and private key. Personal GitHub authorization also requires its OAuth client ID and secret, the callback `<frontend URL>/settings/credentials/github/callback`, expiring user tokens, and writable secret storage. Use separate definitions for personal and organization identities.
 
+<span id="allowed-hosts"></span>
+
+## Limit Where a Credential Goes
+
+Set **Allowed hosts** and agents and MCP servers get a placeholder instead of the credential's value. A sidecar in their pod puts the real value in only on HTTPS requests to those hosts, so a leaked token is useless anywhere else.
+
+- Enter one host per line, such as `api.openai.com`. `*.example.com` matches any name under `example.com`.
+- The value is sent only in `Authorization`, `x-api-key`, `api-key`, `x-goog-api-key` or `private-token`.
+- GitHub App, GitHub user and GitLab credentials are always limited to their service's hosts.
+- Leave it empty to give workloads the real value.
+- A change applies to the next agent run, and to an MCP server when it or the platform restarts.
+
+It covers HTTPS on port 443 through `HTTPS_PROXY`, which Archestra sets. It doesn't cover database passwords, AWS keys, SSH keys, or values typed into an MCP installation. A client that skips the proxy or pins certificates gets an authentication error from the service, never the real value. For a private CA or TLS inspection, add the CA to the platform's `NODE_EXTRA_CA_CERTS`.
+
+[Network egress policies](/docs/admin/environments#network-egress-policies) decide where a workload can connect; allowed hosts decide where its credentials can go.
+
 <span id="who-can-manage-a-credential"></span>
 
 ## Share a Credential

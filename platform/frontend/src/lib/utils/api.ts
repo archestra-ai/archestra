@@ -31,7 +31,26 @@ function unwrapApiError(error: ApiSdkError): unknown {
  * replaced with readable copy instead of surfacing raw in a toast.
  */
 export function getApiErrorMessage(error: unknown): string {
+  if (isStartupPlaceholder(error)) return SERVER_STARTING_MESSAGE;
   return getUserFacingApiErrorMessage(error, "API request failed");
+}
+
+const SERVER_STARTING_MESSAGE =
+  "The server is starting. Try again in a moment.";
+
+/**
+ * The backend's answer while it is still starting: until the API is ready,
+ * a placeholder server holds the port and answers every route with 503
+ * `{ status: "starting" }` (backend `startup-health.ts`). A page open during a
+ * restart or upgrade gets it from every query on screen.
+ */
+function isStartupPlaceholder(error: unknown): boolean {
+  const body = unwrapApiError(error);
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (body as { status?: unknown }).status === "starting"
+  );
 }
 
 /**
@@ -192,6 +211,7 @@ export function handleApiError(
   const internalCode = getApiErrorInternalCode(error);
   const isExpected =
     isForeignErrorBody(error) ||
+    isStartupPlaceholder(error) ||
     (errorType !== undefined &&
       NON_REPORTABLE_API_ERROR_TYPES.has(errorType)) ||
     (internalCode !== undefined &&

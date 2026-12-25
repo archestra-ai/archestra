@@ -12,9 +12,9 @@ import { useOrganizationDefaultModelSummary } from "@/lib/organization.query";
  * The model an agent without one of its own actually runs on: the
  * organization default set in Settings → Agents, named so a control that
  * reads "Organization default" can say what that currently does — the default
- * model's provider and name, or the auto router's label ("Auto",
- * "Auto · support") when the default is an auto router and the agent
- * `followsRouting`. `label` is null
+ * model's provider and name, the model pool's name when the default is a
+ * pool, or the auto router's label ("Auto", "Auto · support") when the
+ * default is an auto router and the agent `followsRouting`. `label` is null
  * while the default cannot be named (unset, still loading, or the model has
  * since been removed). `model` is the catalog row, for callers with
  * permission to read models. `autoRouters` lists the auto routers that can
@@ -59,6 +59,10 @@ export function useOrganizationDefaultModel({
     [summary?.autoRouters],
   );
   const defaultRouter = followsRouting ? routedDefault(summary) : null;
+  // Agent Runtime agents run one model from their pod: never a pool either.
+  const defaultPool = followsRouting
+    ? (summary?.defaultModelPool ?? null)
+    : null;
   return {
     model,
     /** The three routed models, while the default is an auto router that routes for this caller. */
@@ -66,10 +70,13 @@ export function useOrganizationDefaultModel({
     label: summaryLabel({
       summary,
       defaultRouter,
+      defaultPool,
       providerLabel: providerCatalog.label,
     }),
     autoRouters,
     defaultAutoRouterId: summary?.defaultAutoRouterId ?? null,
+    /** The model pool the organization default runs on, while the caller follows it. */
+    modelPool: defaultPool,
   };
 }
 
@@ -100,9 +107,11 @@ function routedDefault(
 function summaryLabel(params: {
   summary: OrganizationDefaultModelSummary | null | undefined;
   defaultRouter: SummaryAutoRouter | null;
+  defaultPool: OrganizationDefaultModelSummary["defaultModelPool"];
   providerLabel: (provider: SupportedProvider) => string;
 }): string | null {
-  const { summary, defaultRouter, providerLabel } = params;
+  const { summary, defaultRouter, defaultPool, providerLabel } = params;
+  if (defaultPool) return defaultPool.name;
   if (!summary?.model) return null;
   if (defaultRouter) return autoRouterLabel(defaultRouter.name);
   return [providerLabel(summary.model.provider), summary.model.displayName]

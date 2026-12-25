@@ -744,7 +744,8 @@ archestra:
       failureThreshold: 3
 
   # Digests of the images released with this chart's version (the platform,
-  # MCP server base, p4 shim, Agent catalog images), filled in by the release
+  # MCP server base, p4 shim, Agent Runtime egress sidecar, Agent catalog
+  # images), filled in by the release
   # pipeline. The chart pins the platform image and the platform pins its
   # default images to them, so an install runs exactly the images released and
   # attested with it. Leave it as is: a mirror or an
@@ -1016,6 +1017,21 @@ archestra:
         #   retiredNamespaces:
         #     - archestra-mcp-old
         retiredNamespaces: []
+
+      # Deny `kubectl exec`, `kubectl attach` and debug containers into the
+      # runtime-egress sidecar of Agent Runtime and MCP server pods. The sidecar
+      # holds credential values that the pod's workload only sees as
+      # placeholders; only the platform's ServiceAccount may exec into it.
+      # Creates a cluster-scoped ValidatingAdmissionPolicy and binding, so the
+      # installer needs permission to create them. Skipped on clusters without
+      # the admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy API.
+      # It does not stop anyone who can read Secrets in these namespaces: grant
+      # people exec and Secret access separately.
+      egressSidecarAccessPolicy:
+        enabled: true
+        # Users and groups also allowed in, such as a break-glass group.
+        exemptUsers: []
+        exemptGroups: []
 
       # RBAC configuration for MCP server pods that need Kubernetes API access
       # Creates a dedicated service account with namespace-scoped permissions for K8s resources

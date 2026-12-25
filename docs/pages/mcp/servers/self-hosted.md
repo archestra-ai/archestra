@@ -30,8 +30,11 @@ Pull from a private registry, add memory, or mount a volume, from the server's E
 - **Image pull policy:** `:latest` and untagged images pull on every restart, so a restart runs the newest push. Pinned tags reuse the node's copy, so pods start while the registry is down. Override either per server.
 - **CPU and memory:** choose a **Runtime tier** under **Resources**, from the MCP-specific tiers managed in **Settings → MCP**. Choose **Deployment defaults** to use the MCP deployment settings. You need **Full access + deploy** on the server; see [Granular Access Control](/docs/admin/access-control#granular-access-control).
 - **Custom deployment:** edit the **K8s YAML** tab for volumes or node rules. When custom YAML is saved, configure resources there instead. Server pods run under the container runtime's default seccomp profile; to use another, set `spec.template.spec.securityContext.seccompProfile` in the YAML.
+- **Platform credentials stay out:** a server cannot run as the Archestra platform's service account, or read a Secret or volume claim the platform pod uses. Saving such a setting fails, and so does starting a server that already has one. To give a server a value the platform also uses, such as a provider key, put it in a Secret of the server's own.
 - **Who can change it:** the image, command, URL, and authentication take [`mcpRegistry:create`](/docs/reference/permissions#mcpRegistry:create) or **Full access + deploy**. Everyone else edits only the name, icon, description, and labels.
 - A credential on each call, such as the caller's [identity provider token](/docs/mcp/authentication/idp-token-exchange): set **Transport** to **streamable-http**. A **stdio** server gets credentials only at start.
+
+- **Credentials stay out of the server:** a saved credential with [allowed hosts](/docs/admin/credentials#allowed-hosts), and every GitHub and GitLab credential, reaches the server as a placeholder. A sidecar in the pod adds the real value only to HTTPS requests to those hosts, so **Shell** and the server's own Secret show only the placeholder. The server's image must use `HTTPS_PROXY` and the CA variables Archestra sets.
 
 Resource changes take effect on the next install or reinstall. For existing installs, follow the save confirmation to restart the shared server or mark individual installs for reinstallation.
 

@@ -1928,3 +1928,30 @@ Usage: include "archestra-platform.pinnedImage" (dict "image" ... "registry" ...
 {{- include "archestra-platform.imageRegistry" (dict "image" .image "registry" $registry) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Namespaces the platform runs workloads in, as a JSON list: MCP servers, Agent
+Runtime runs, code sandboxes and deployment environments.
+*/}}
+{{- define "archestra-platform.activeWorkloadNamespaces" -}}
+{{- $kubernetes := .Values.archestra.orchestrator.kubernetes -}}
+{{- $mcpNamespace := $kubernetes.namespace | default .Release.Namespace -}}
+{{- $agentRuntimeNamespace := get .Values.archestra.env "ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE" | default $kubernetes.agentRuntimeNamespace -}}
+{{- $codeRuntimeNamespace := get .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE" | default $kubernetes.codeRuntimeNamespace -}}
+{{- concat (list $mcpNamespace) (compact (list $agentRuntimeNamespace $codeRuntimeNamespace)) ($kubernetes.rbac.environmentNamespaces | default (list)) | uniq | toJson -}}
+{{- end }}
+
+{{/*
+Namespaces workloads ran in before, still listed in rbac.retiredNamespaces and
+not active, as a JSON list.
+*/}}
+{{- define "archestra-platform.retiredWorkloadNamespaces" -}}
+{{- $active := include "archestra-platform.activeWorkloadNamespaces" . | fromJsonArray -}}
+{{- $retired := list -}}
+{{- range $ns := (.Values.archestra.orchestrator.kubernetes.rbac.retiredNamespaces | default (list)) -}}
+{{- if not (has $ns $active) -}}
+{{- $retired = append $retired $ns -}}
+{{- end -}}
+{{- end -}}
+{{- $retired | uniq | toJson -}}
+{{- end }}

@@ -49368,6 +49368,7 @@ export type GetBootstrapResponses = {
             defaultModelId: string | null;
             defaultLlmApiKeyId: string | null;
             defaultAutoRouterId: string | null;
+            defaultModelPoolId: string | null;
             autoRoutingEnabled: boolean;
             defaultFastModelId: string | null;
             defaultSmartModelId: string | null;
@@ -72758,8 +72759,10 @@ export type GetGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        annotatorModelPoolId: string | null;
         reviewSummaryModelId: string | null;
         reviewSummaryLlmApiKeyId: string | null;
+        reviewSummaryModelPoolId: string | null;
         featureEnabled: boolean;
         active: boolean;
     };
@@ -72778,8 +72781,10 @@ export type UpdateGuardrailsDeploymentData = {
         unapprovableBlockMode?: 'refuse' | 'allow';
         annotatorModelId?: string | null;
         annotatorLlmApiKeyId?: string | null;
+        annotatorModelPoolId?: string | null;
         reviewSummaryModelId?: string | null;
         reviewSummaryLlmApiKeyId?: string | null;
+        reviewSummaryModelPoolId?: string | null;
     };
     path?: never;
     query?: never;
@@ -72872,8 +72877,10 @@ export type UpdateGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        annotatorModelPoolId: string | null;
         reviewSummaryModelId: string | null;
         reviewSummaryLlmApiKeyId: string | null;
+        reviewSummaryModelPoolId: string | null;
         featureEnabled: boolean;
         active: boolean;
         warnings: Array<string>;
@@ -138462,6 +138469,7 @@ export type GetOrganizationResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -138681,6 +138689,10 @@ export type GetOrganizationDefaultModelResponses = {
             displayName: string;
         } | null;
         defaultAutoRouterId: string | null;
+        defaultModelPool: {
+            id: string;
+            name: string;
+        } | null;
         autoRouters: Array<{
             id: string;
             name: string;
@@ -138957,6 +138969,7 @@ export type UpdateAppearanceSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139224,6 +139237,7 @@ export type UpdateSecuritySettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139479,6 +139493,7 @@ export type UpdateMcpSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -139733,6 +139748,7 @@ export type UpdateSkillsSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -140292,6 +140308,7 @@ export type UpdateAgentSettingsData = {
         defaultFastModelId?: string | null;
         defaultSmartModelId?: string | null;
         defaultAutoRouterId?: string | null;
+        defaultModelPoolId?: string | null;
     };
     path?: never;
     query?: never;
@@ -140411,6 +140428,7 @@ export type UpdateAgentSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -140689,6 +140707,7 @@ export type UpdateConnectionSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141007,6 +141026,7 @@ export type UpdateIntegrationSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141271,6 +141291,7 @@ export type UpdateDefaultEnvironmentResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141535,6 +141556,7 @@ export type UpdateAuthSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -141796,6 +141818,7 @@ export type UpdateKnowledgeSettingsResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -142047,6 +142070,7 @@ export type DropEmbeddingConfigResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -142660,6 +142684,7 @@ export type CompleteOnboardingResponses = {
         defaultModelId: string | null;
         defaultLlmApiKeyId: string | null;
         defaultAutoRouterId: string | null;
+        defaultModelPoolId: string | null;
         autoRoutingEnabled: boolean;
         defaultFastModelId: string | null;
         defaultSmartModelId: string | null;
@@ -149456,6 +149481,7 @@ export type ListRuntimeCredentialsResponses = {
         kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
         githubUrl: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         appId: string | null;
         installationId: string | null;
         githubClientId: string | null;
@@ -149491,6 +149517,7 @@ export type CreateRuntimeCredentialData = {
         githubClientId?: string | null;
         githubAppCredentialKey?: string | null;
         gitlabUrl?: string | null;
+        allowedHosts?: Array<string>;
         description?: string;
         icon?: string | null;
         allowPersonal?: boolean;
@@ -149613,6 +149640,7 @@ export type CreateRuntimeCredentialResponses = {
         githubClientId: string | null;
         githubAppCredentialKey: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         description: string;
         icon: string | null;
         allowPersonal: boolean;
@@ -149819,6 +149847,7 @@ export type DeleteRuntimeCredentialResponse = DeleteRuntimeCredentialResponses[k
 export type UpdateRuntimeCredentialData = {
     body: {
         name?: string;
+        allowedHosts?: Array<string>;
         githubUrl?: string | null;
         gitlabUrl?: string | null;
         appId?: string | null;
@@ -149925,6 +149954,7 @@ export type UpdateRuntimeCredentialResponses = {
         githubClientId: string | null;
         githubAppCredentialKey: string | null;
         gitlabUrl: string | null;
+        allowedHosts: Array<string>;
         description: string;
         icon: string | null;
         allowPersonal: boolean;

@@ -5,6 +5,11 @@ import {
 import type * as k8s from "@kubernetes/client-node";
 import { Watch } from "@kubernetes/client-node";
 import config from "@/config";
+import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
+import {
+  type AgentRuntimeEgressBundle,
+  hostPlaceholder,
+} from "@/k8s/agent-runtime/egress-sidecar";
 import { getK8sCapabilitiesFromApi } from "@/k8s/capabilities";
 import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
 import {
@@ -88,11 +93,14 @@ import {
 import { McpImagePrepuller } from "./image-prepuller.ee";
 // SPDX-SnippetEnd
 import K8sDeployment, {
+  fetchPlatformCredentials,
   fetchPlatformPodNodeSelector,
   fetchPlatformPodTolerations,
   type RunningMcpImage,
+  type McpServerEgress,
 } from "./k8s-deployment";
 import { constructManagedNetworkPolicyName } from "./network-policy";
+import type { PlatformCredentials } from "./platform-credential-guard";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
 import type {
   AvailableTool,
@@ -394,6 +402,16 @@ export class McpServerRuntimeManager {
     return process.env.POD_NAMESPACE || this.namespace;
   }
 
+  /**
+   * The platform's own service account, Secrets, and volume claims, which MCP
+   * server deployment settings may not reference. Null when the runtime is
+   * off or the platform pod cannot be read.
+   */
+  async getPlatformCredentials(): Promise<PlatformCredentials | null> {
+    if (!this.k8sApi) return null;
+    return fetchPlatformCredentials(this.k8sApi, this.platformNamespace);
+  }
+
   async validateNamespace(namespaceName: string): Promise<void> {
     await this.waitForClients();
     if (!this.k8sAuthApi) {
@@ -446,6 +464,7 @@ export class McpServerRuntimeManager {
       // This allows MCP servers to be scheduled on the same node pool as the platform
       await fetchPlatformPodNodeSelector(this.k8sApi, this.platformNamespace);
       await fetchPlatformPodTolerations(this.k8sApi, this.platformNamespace);
+      await fetchPlatformCredentials(this.k8sApi, this.platformNamespace);
 
       this.status = "running";
 
@@ -983,6 +1002,7 @@ export class McpServerRuntimeManager {
         catalogItem?.localConfig?.environment ?? []
       ).filter((entry) => entry.credentialId);
       let credentialExpiresAt: number | null = null;
+      let egress: McpServerEgress | null = null;
       if (credentialBindings.length) {
         // Bound values come only from the selected credential owner, including
         // when an optional connection is missing. Discard inline/stale values.
@@ -1005,7 +1025,18 @@ export class McpServerRuntimeManager {
             installationScope: mcpServer.scope,
             environment: credentialBindings,
           }));
-        const credentials = resolvedCredentials.values;
+        const { credentials, egressBundle } = holdCredentialsInSidecar(
+          // One pod serves every install of a multitenant catalog.
+          catalogItem?.multitenant && mcpServer.catalogId
+            ? mcpServer.catalogId
+            : mcpServer.id,
+          resolvedCredentials,
+        );
+        if (egressBundle)
+          egress = {
+            image: resolveAgentRunEgress().image,
+            bundle: egressBundle,
+          };
         credentialExpiresAt = resolvedCredentials.expiresAt;
         secretData = { ...secretData, ...credentials };
         effectiveEnvironmentValues = {
@@ -1044,6 +1075,7 @@ export class McpServerRuntimeManager {
         userConfigValues,
         environmentValues: effectiveEnvironmentValues,
         credentialExpiresAt,
+        egress,
         effectiveNetworkPolicy: null,
         networkPolicyCapabilities,
         k8sExec: this.k8sExec,
@@ -5020,3 +5052,39 @@ const KUBECONFIG_WAIT_POLL_MS = 500;
 const CLIENTS_WAIT_TIMEOUT_MS = 2 * 60_000;
 
 export default new McpServerRuntimeManager();
+
+/**
+ * Credentials bound to hosts stay with the server's egress sidecar: the
+ * server's environment and Secret get placeholders, and the sidecar's bundle
+ * the real values, each for the hosts its credential allows.
+ */
+function holdCredentialsInSidecar(
+  /** The Deployment's server: the install, or a multitenant catalog. */
+  serverId: string,
+  resolved: Awaited<ReturnType<typeof resolveMcpCredentials>>,
+): {
+  credentials: Record<string, string>;
+  egressBundle: AgentRuntimeEgressBundle | null;
+} {
+  const credentials = { ...resolved.values };
+  const hosts: NonNullable<AgentRuntimeEgressBundle["hosts"]> = [];
+  for (const [key, binding] of Object.entries(resolved.hostBindings)) {
+    const value = credentials[key];
+    if (!value) continue;
+    const placeholder = hostPlaceholder(key, serverId);
+    credentials[key] = placeholder;
+    hosts.push([placeholder, value, binding.hosts, binding.headers]);
+  }
+  if (hosts.length === 0) return { credentials, egressBundle: null };
+  const { ca } = resolveAgentRunEgress();
+  return {
+    credentials,
+    egressBundle: {
+      taskId: serverId,
+      // An MCP server reaches the platform with its own credentials.
+      replacements: [],
+      hosts,
+      ...(ca ? { ca } : {}),
+    },
+  };
+}

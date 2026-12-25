@@ -143,7 +143,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
     title: "Update Agent Settings",
-    description: `Change the agent settings: the default model with its provider key, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. A tier still used by agents cannot be removed. ${PATCH_NOTE}`,
+    description: `Change the agent settings: the default model with its provider key, a model pool, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. A tier still used by agents cannot be removed. ${PATCH_NOTE}`,
     schema: UpdateAgentSettingsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);

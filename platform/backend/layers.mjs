@@ -60,6 +60,8 @@ const layerTable = [
       "src/clients/llm-upstream-dispatcher.ts",
       "src/clients/llm-upstream-fetch.ts",
       "src/routes/proxy/adapters/responses-usage.ts",
+      // The MCP deployment-spec credential check the registry write gate runs.
+      "src/k8s/mcp-server-runtime/platform-credential-guard.ts",
     ],
     project: "tsconfig.core.json",
   },
@@ -288,6 +290,7 @@ const layerTable = [
     files: [
       // Runtime-neutral contracts, failure vocabulary, sizing and placement.
       "src/services/agent-runtime/backends/types.ts",
+      "src/services/agent-runtime/credential-hosts.ts",
       "src/services/agent-runtime/failure-reason.ts",
       "src/services/agent-runtime/run-failure.ts",
       "src/services/agent-runtime/runtime-tiers.ts",

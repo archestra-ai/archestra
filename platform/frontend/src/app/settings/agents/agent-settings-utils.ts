@@ -14,6 +14,7 @@ interface OrganizationData {
   defaultFastModelId?: string | null;
   defaultSmartModelId?: string | null;
   defaultAutoRouterId?: string | null;
+  defaultModelPoolId?: string | null;
   defaultAgentId?: string | null;
 }
 
@@ -27,6 +28,11 @@ export interface AgentSettingsState {
    * model and key stay what built-in agents (titles, compaction) run on.
    */
   defaultAutoRouterId: string | null;
+  /**
+   * The model pool the default runs on, or null. It replaces the key and
+   * model: the server keeps one of its members as the default model.
+   */
+  defaultModelPoolId: string | null;
   defaultAgentId: string;
 }
 
@@ -35,8 +41,9 @@ export function resolveInitialState(
   apiKeys: ApiKey[],
 ): AgentSettingsState {
   let selectedApiKeyId = "";
+  const defaultModelPoolId = organization.defaultModelPoolId ?? null;
 
-  if (organization.defaultLlmApiKeyId) {
+  if (organization.defaultLlmApiKeyId && !defaultModelPoolId) {
     const exactKey = apiKeys.find(
       (k) => k.id === organization.defaultLlmApiKeyId,
     );
@@ -47,12 +54,13 @@ export function resolveInitialState(
 
   return {
     selectedApiKeyId,
-    defaultModel: organization.defaultModelId ?? "",
+    defaultModel: defaultModelPoolId ? "" : (organization.defaultModelId ?? ""),
     tiers: {
       fast: organization.defaultFastModelId ?? null,
       smart: organization.defaultSmartModelId ?? null,
     },
     defaultAutoRouterId: organization.defaultAutoRouterId ?? null,
+    defaultModelPoolId,
     defaultAgentId: organization.defaultAgentId ?? "",
   };
 }
@@ -74,15 +82,21 @@ export function detectChanges(
     localState.selectedApiKeyId !== savedState.selectedApiKeyId;
   const hasAutoChanges =
     localState.defaultAutoRouterId !== savedState.defaultAutoRouterId;
+  const hasPoolChanges =
+    localState.defaultModelPoolId !== savedState.defaultModelPoolId;
   const hasAgentChanges =
     localState.defaultAgentId !== savedState.defaultAgentId;
 
   return {
-    hasModelChanges: hasModelChanges || hasApiKeyChanges,
+    hasModelChanges: hasModelChanges || hasApiKeyChanges || hasPoolChanges,
     hasAutoChanges,
     hasAgentChanges,
     hasChanges:
-      hasModelChanges || hasApiKeyChanges || hasAutoChanges || hasAgentChanges,
+      hasModelChanges ||
+      hasApiKeyChanges ||
+      hasPoolChanges ||
+      hasAutoChanges ||
+      hasAgentChanges,
   };
 }
 
@@ -96,7 +110,12 @@ export function buildSavePayload(
   );
   const payload: Record<string, unknown> = {};
 
-  if (hasModelChanges) {
+  if (hasModelChanges && localState.defaultModelPoolId) {
+    // The server sets the default model and key to one of the pool's members.
+    payload.defaultModelPoolId = localState.defaultModelPoolId;
+    payload.defaultFastModelId = localState.tiers.fast;
+    payload.defaultSmartModelId = localState.tiers.smart;
+  } else if (hasModelChanges) {
     // The default trio and its API key go together: persist all or nothing.
     const complete = Boolean(
       localState.defaultModel && localState.selectedApiKeyId,
@@ -104,6 +123,7 @@ export function buildSavePayload(
     payload.defaultModelId = complete ? localState.defaultModel : null;
     payload.defaultLlmApiKeyId = complete ? localState.selectedApiKeyId : null;
     payload.defaultFastModelId = complete ? localState.tiers.fast : null;
+    // Picking a key or model leaves the pool on the server.
     payload.defaultSmartModelId = complete ? localState.tiers.smart : null;
   }
 

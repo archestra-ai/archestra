@@ -28,10 +28,12 @@ export const CredentialAllowedHostsSchema = z
       .trim()
       .toLowerCase()
       .max(253)
-      .regex(
-        CREDENTIAL_ALLOWED_HOST_PATTERN,
-        "Enter a host name such as api.example.com or *.example.com, without a scheme, port or path",
-      ),
+      // Not `.regex`: the pattern would reach the built-in tools' schemas, and
+      // a repeated group there ends a model's turn with no reply.
+      .refine((host) => CREDENTIAL_ALLOWED_HOST_PATTERN.test(host), {
+        message:
+          "Enter a host name such as api.example.com or *.example.com, without a scheme, port or path",
+      }),
   )
   .max(50)
   .transform((hosts) => [...new Set(hosts)]);

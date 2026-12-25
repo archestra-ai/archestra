@@ -2946,7 +2946,7 @@
             "type": "prometheus",
             "uid": "$metrics_datasource"
           },
-          "description": "Estimated database storage utilization for Kubernetes-backed PostgreSQL. Uses summed non-system database size divided by the PostgreSQL PVC requested storage from kube-state-metrics.",
+          "description": "Estimated database storage utilization: summed non-system database size divided by provisioned storage. Storage is `pg_storage_capacity_bytes` when the exporter provides it (for example from a managed instance's disk size), otherwise the PostgreSQL PVC requested storage from kube-state-metrics.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -3016,7 +3016,7 @@
                 "type": "prometheus",
                 "uid": "$metrics_datasource"
               },
-              "expr": "((sum(pg_database_size_bytes{job=~\"$postgres_job\",datname!~\"template0|template1|postgres\"})) / clamp_min(max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"}), 1)) * 100",
+              "expr": "((sum(pg_database_size_bytes{job=~\"$postgres_job\",datname!~\"template0|template1|postgres\"})) / clamp_min((max(pg_storage_capacity_bytes{job=~\"$postgres_job\"}) or max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"})), 1)) * 100",
               "hide": false,
               "instant": true,
               "legendFormat": "",
@@ -3271,7 +3271,7 @@
                 "type": "prometheus",
                 "uid": "$metrics_datasource"
               },
-              "expr": "max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"})",
+              "expr": "(max(pg_storage_capacity_bytes{job=~\"$postgres_job\"}) or max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"}))",
               "hide": false,
               "instant": false,
               "legendFormat": "PVC requested storage",
@@ -3280,7 +3280,7 @@
               "refId": "B"
             }
           ],
-          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is the inferred PostgreSQL PVC requested storage from kube-state-metrics for Kubernetes-backed deployments.",
+          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is provisioned storage: `pg_storage_capacity_bytes` when the exporter provides it, otherwise the PostgreSQL PVC requested storage from kube-state-metrics.",
           "title": "Database Size",
           "type": "timeseries"
         },

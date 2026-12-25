@@ -2946,7 +2946,7 @@
             "type": "prometheus",
             "uid": "$metrics_datasource"
           },
-          "description": "Estimated database storage utilization for Kubernetes-backed PostgreSQL. Uses summed non-system database size divided by the PostgreSQL PVC requested storage from kube-state-metrics.",
+          "description": "Estimated database storage utilization for Kubernetes-backed PostgreSQL: summed non-system database size divided by the PostgreSQL PVC requested storage from kube-state-metrics.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -3238,7 +3238,7 @@
               "refId": "B"
             }
           ],
-          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is the inferred PostgreSQL PVC requested storage from kube-state-metrics for Kubernetes-backed deployments.",
+          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is the PostgreSQL PVC requested storage from kube-state-metrics for Kubernetes-backed deployments.",
           "title": "Database Size",
           "type": "timeseries"
         },

@@ -2942,7 +2942,7 @@
           "description": "Write-ahead log size reported by the PostgreSQL exporter, in bytes. This panel requires database metrics outside Archestra's application scrape."
         },
         {
-          "description": "Estimated database storage utilization for Kubernetes-backed PostgreSQL. Uses summed non-system database size divided by the PostgreSQL PVC requested storage from kube-state-metrics.",
+          "description": "Estimated database storage utilization: summed non-system database size divided by provisioned storage. Storage is `pg_storage_capacity_bytes` when the exporter provides it (for example from a managed instance's disk size), otherwise the PostgreSQL PVC requested storage from kube-state-metrics.",
           "gridPos": {
             "h": 4,
             "w": 5,
@@ -3197,7 +3197,7 @@
               "refId": "A"
             }
           ],
-          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is the inferred PostgreSQL PVC requested storage from kube-state-metrics for Kubernetes-backed deployments.",
+          "description": "Storage used by the Azure Database for PostgreSQL server, from Azure Monitor.",
           "title": "Database Size",
           "type": "timeseries"
         },

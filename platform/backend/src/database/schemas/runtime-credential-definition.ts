@@ -29,6 +29,13 @@ const runtimeCredentialDefinitionsTable = pgTable(
     githubAppCredentialKey: text("github_app_credential_key"),
     /** GitLab web address for a `gitlab_token`, e.g. https://gitlab.com. */
     gitlabUrl: text("gitlab_url"),
+    /**
+     * Where the credential may be sent: HTTPS hosts, `*.` wildcards allowed.
+     * A workload's egress sidecar holds a credential with hosts and adds it
+     * only on requests to them; the workload sees a placeholder. Empty means
+     * the workload gets the real value.
+     */
+    allowedHosts: text("allowed_hosts").array().notNull().default([]),
     description: text("description").notNull().default(""),
     icon: text("icon"),
     allowPersonal: boolean("allow_personal").notNull().default(true),

@@ -89,7 +89,7 @@ def load_module(name):
 def inventory(sha):
     """Read the release's inventory without checking out or executing its code."""
     files = ["platform/shared/agent-catalog-images.json", "platform/Dockerfile",
-             *[f"platform/docker_images/{name}/Dockerfile" for name in ("agent", "mcp_server", "p4_shim", "sandbox_base")]]
+             *[f"platform/docker_images/{name}/Dockerfile" for name in ("agent", "runtime_egress", "mcp_server", "p4_shim", "sandbox_base")]]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for name in files:

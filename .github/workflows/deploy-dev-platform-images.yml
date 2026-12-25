@@ -224,6 +224,21 @@ jobs:
       # Reuse the previous main image when the p4 context is unchanged.
       reuse_from_version: ${{ github.event.merge_group.base_sha || github.event.before || '' }}
 
+  publish-dev-runtime-egress-image:
+    name: Build Runtime Egress Dev Image
+    uses: $/.github/workflows/build-runtime-egress-docker-image.yml
+    permissions:
+      contents: read # Required to invoke the reusable Agent Runtime egress image workflow.
+      packages: write # Publish development images and build caches to GHCR.
+      id-token: write # Required for Workload Identity Federation.
+      attestations: write # Passed to the image build, which attests CI images.
+    with:
+      image_registry: ghcr.io/archestra-ai/ci
+      push_image: true
+      version: ${{ inputs.version || github.sha }}
+      # Reuse the previous main image when the egress context is unchanged.
+      reuse_from_version: ${{ github.event.merge_group.base_sha || github.event.before || '' }}
+
   publish-dev-sandbox-base-image:
     name: Build Sandbox Base Dev Image
     uses: $/.github/workflows/build-sandbox-base-docker-image.yml

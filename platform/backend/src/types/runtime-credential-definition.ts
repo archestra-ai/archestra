@@ -1,3 +1,4 @@
+import { CREDENTIAL_ALLOWED_HOST_PATTERN } from "@archestra/shared";
 import {
   createInsertSchema,
   createSelectSchema,
@@ -15,6 +16,25 @@ export const CredentialKindSchema = z.enum([
 ]);
 export type CredentialKind = z.infer<typeof CredentialKindSchema>;
 
+/**
+ * HTTPS hosts a credential may be sent to: lowercase DNS names, or `*.`
+ * followed by one, which matches any name under it.
+ */
+export const CredentialAllowedHostsSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(253)
+      .regex(
+        CREDENTIAL_ALLOWED_HOST_PATTERN,
+        "Enter a host name such as api.example.com or *.example.com, without a scheme, port or path",
+      ),
+  )
+  .max(50)
+  .transform((hosts) => [...new Set(hosts)]);
+
 const ConnectionKeySchema = z
   .string()
   .min(1)
@@ -26,7 +46,7 @@ const ConnectionKeySchema = z
 
 export const SelectRuntimeCredentialDefinitionSchema = createSelectSchema(
   schema.runtimeCredentialDefinitionsTable,
-  { kind: CredentialKindSchema },
+  { kind: CredentialKindSchema, allowedHosts: z.array(z.string()) },
 );
 
 export const InsertRuntimeCredentialDefinitionSchema = createInsertSchema(
@@ -34,6 +54,7 @@ export const InsertRuntimeCredentialDefinitionSchema = createInsertSchema(
   {
     key: ConnectionKeySchema,
     kind: CredentialKindSchema.optional(),
+    allowedHosts: CredentialAllowedHostsSchema.optional(),
     name: (field) => field.trim().min(1).max(120),
     description: (field) => field.trim().max(1_000),
     icon: (field) => field.max(700_000),
@@ -63,10 +84,12 @@ export const UpdateRuntimeCredentialDefinitionSchema = createUpdateSchema(
   {
     description: (field) => field.trim().max(1_000),
     icon: (field) => field.max(700_000),
+    allowedHosts: CredentialAllowedHostsSchema,
   },
 )
   .pick({
     name: true,
+    allowedHosts: true,
     githubUrl: true,
     gitlabUrl: true,
     appId: true,
@@ -90,6 +113,7 @@ export const RuntimeCredentialDefinitionViewSchema = z.object({
   kind: CredentialKindSchema,
   githubUrl: z.string().nullable(),
   gitlabUrl: z.string().nullable(),
+  allowedHosts: z.array(z.string()),
   appId: z.string().nullable(),
   installationId: z.string().nullable(),
   githubClientId: z.string().nullable(),

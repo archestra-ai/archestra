@@ -14,6 +14,7 @@ Each run is a pod with its own persistent volume, which Archestra creates throug
 1. **Connect the cluster.** When Archestra runs in it, set [`ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=true`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER); otherwise set [`ARCHESTRA_ORCHESTRATOR_KUBECONFIG`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_KUBECONFIG). The quickstart Docker image needs neither.
 2. **Storage:** a storage class with dynamic `ReadWriteOnce` provisioning, set in [`ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS). Use `WaitForFirstConsumer` for zonal disks. Node-local storage loses files when a node goes.
 3. **Nodes:** Linux nodes that can run the runtime images, chosen with [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR).
+4. **Kubernetes 1.29 or later.** Each run pod starts the sidecar that holds the run's credentials as a native sidecar container, which older versions don't run.
 4. **Egress:** runs reach the image registry, DNS, and Archestra's API, proxy, and gateway.
 5. **Check:** **Settings → Agents → Runtimes → Runtime backend** shows the cluster. Start a run on an agent with a dedicated runtime.
 
@@ -84,6 +85,7 @@ Only Docker-in-Docker or nested Kubernetes needs privilege. Set [`ARCHESTRA_AGEN
 
 - With Kata, a privileged run stays in its VM. gVisor cannot run privileged containers, so the run uses the node's default runtime and shares its kernel. A RuntimeClass whose name contains `gvisor` or `runsc` counts as gVisor.
 - After resuming a run, restart Docker and its services.
+- A privileged run can reach the node, and through it the credentials the run's sidecar holds. Give privilege only to Agents you would trust with those credentials.
 
 <!-- SPDX-SnippetBegin -->
 <!-- SPDX-SnippetCopyrightText: 2026 Archestra Inc. -->

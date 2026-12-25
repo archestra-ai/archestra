@@ -18,6 +18,28 @@ const toolResultMessage = (value: string, toolCallId = "call_1") =>
     ],
   }) as ModelMessage;
 
+const IMAGE_DATA = "A".repeat(400_000);
+
+// What a tool that returned a picture hands to the model: text and media.
+const imageResultMessage = (text: string) =>
+  ({
+    role: "tool",
+    content: [
+      {
+        type: "tool-result",
+        toolCallId: "call_1",
+        toolName: "take_screenshot",
+        output: {
+          type: "content",
+          value: [
+            { type: "text", text },
+            { type: "media", data: IMAGE_DATA, mediaType: "image/png" },
+          ],
+        },
+      },
+    ],
+  }) as ModelMessage;
+
 const assistantToolCall = (toolCallId = "call_1") =>
   ({
     role: "assistant",
@@ -76,6 +98,40 @@ describe("createStepContextGuard — tool result capping", () => {
     ];
     const guard = createStepContextGuard({ contextLength: null });
     expect((await guard({ messages })).messages).toBe(messages);
+  });
+
+  test("keeps an image larger than the text cap", async () => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: "take a screenshot" },
+      assistantToolCall(),
+      imageResultMessage("[Image]"),
+    ];
+    const guard = createStepContextGuard({ contextLength: null });
+    expect((await guard({ messages })).messages).toBe(messages);
+  });
+
+  test("caps the text beside an image and keeps the image", async () => {
+    const guard = createStepContextGuard({ contextLength: null });
+    const { messages: result } = await guard({
+      messages: [
+        { role: "user", content: "take a screenshot" },
+        assistantToolCall(),
+        imageResultMessage("x".repeat(100_000)),
+      ],
+    });
+
+    const [part] = result[2].content as Array<{
+      output: { type: string; value: Array<Record<string, string>> };
+    }>;
+    expect(part.output.type).toBe("content");
+    const [text, image] = part.output.value;
+    expect(text.text).toContain("[tool result truncated: 100000 bytes");
+    expect(text.text.length).toBeLessThan(MAX_TOOL_RESULT_CONTEXT_BYTES + 200);
+    expect(image).toEqual({
+      type: "media",
+      data: IMAGE_DATA,
+      mediaType: "image/png",
+    });
   });
 
   test("returns the same array when nothing is oversized", async () => {
@@ -580,6 +636,42 @@ describe("createStepContextGuard — budget", () => {
 
     expect((await guard({ messages })).messages).toBe(messages);
     expect(summarize).not.toHaveBeenCalled();
+  });
+
+  test("counts an image in a tool result at its token estimate", async () => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: "take a screenshot" },
+      assistantToolCall(),
+      imageResultMessage("[Image]"),
+    ];
+    const summarize = vi.fn(
+      async (_p: SummarizeParams): Promise<string | null> => "summary",
+    );
+    const guard = createStepContextGuard({
+      contextLength: 10_000,
+      summarizeTranscript: summarize,
+    });
+
+    expect((await guard({ messages })).messages).toBe(messages);
+    expect(summarize).not.toHaveBeenCalled();
+  });
+
+  test("leaves the image out when the window has no room for it", async () => {
+    const guard = createStepContextGuard({ contextLength: 1_000 });
+    const { messages: result } = await guard({
+      messages: [
+        { role: "user", content: "take a screenshot" },
+        assistantToolCall(),
+        imageResultMessage("page title: Orders"),
+      ],
+    });
+
+    const sent = JSON.stringify(result);
+    expect(sent).toContain("take a screenshot");
+    expect(sent).toContain('"toolCallId":"call_1"');
+    expect(sent).toContain("page title: Orders");
+    expect(sent).toContain("1 attachment omitted");
+    expect(sent).not.toContain("AAAA");
   });
 
   test("reserves room for tool definitions and the reply", async () => {

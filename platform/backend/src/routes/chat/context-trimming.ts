@@ -6,7 +6,12 @@
  * messages, and retry the request.
  */
 import type { SupportedProvider } from "@archestra/shared";
-import { APICallError, type DataContent, type ModelMessage } from "ai";
+import {
+  APICallError,
+  type DataContent,
+  type ModelMessage,
+  type ToolResultPart,
+} from "ai";
 import { sliceUtf8, utf8Length } from "@/utils/tool-result-cap";
 import {
   estimateFileTokens,
@@ -313,6 +318,12 @@ export function estimateModelMessageChars(message: ModelMessage): number {
           }) *
             CHARS_PER_TOKEN
         );
+      case "tool-result":
+        return (
+          sum +
+          JSON.stringify(withoutMedia(part)).length +
+          toolResultMediaChars(part)
+        );
       default:
         return sum + JSON.stringify(part).length;
     }
@@ -322,7 +333,9 @@ export function estimateModelMessageChars(message: ModelMessage): number {
 /**
  * Replace tool-result outputs whose serialized size exceeds `maxBytes` with a
  * truncated text rendering plus a notice. The part keeps its toolCallId, so
- * tool-call/tool-result pairing stays intact for provider validation.
+ * tool-call/tool-result pairing stays intact for provider validation. Media in
+ * a result is kept whole and does not count: cut base64 is of no use to the
+ * model, and the tool layer bounds the images it lets through.
  */
 export function capToolResultOutputs(
   messages: ModelMessage[],
@@ -336,14 +349,30 @@ export function capToolResultOutputs(
     let messageChanged = false;
     const content = message.content.map((part) => {
       if (part.type !== "tool-result") return part;
+      if (part.output.type === "content" && mediaItems(part).length > 0) {
+        const text = part.output.value
+          .flatMap((item) => (item.type === "text" ? [item.text] : []))
+          .join("\n");
+        if (utf8Length(text) <= maxBytes) return part;
+        messageChanged = true;
+        return {
+          ...part,
+          output: {
+            type: "content" as const,
+            value: [
+              { type: "text" as const, text: truncateText(text, maxBytes) },
+              ...part.output.value.filter((item) => item.type !== "text"),
+            ],
+          },
+        };
+      }
       // Budget text by its own length: JSON escaping would push a result the
       // chat tools already capped back over the limit and cut its tail.
       const serialized =
         part.output.type === "text"
           ? part.output.value
           : JSON.stringify(part.output);
-      const size = utf8Length(serialized);
-      if (size <= maxBytes) return part;
+      if (utf8Length(serialized) <= maxBytes) return part;
       messageChanged = true;
       return {
         ...part,
@@ -352,7 +381,7 @@ export function capToolResultOutputs(
           type: isErrorOutput(part.output.type)
             ? ("error-text" as const)
             : ("text" as const),
-          value: `${sliceUtf8(serialized, maxBytes)}\n[tool result truncated: ${size} bytes exceeded the ${maxBytes}-byte limit for model context]`,
+          value: truncateText(serialized, maxBytes),
         },
       };
     });
@@ -394,8 +423,25 @@ function truncateLastMessage(
     : [{ role: last.role, content: text.slice(0, keep) } as ModelMessage];
 }
 
-/** Shrink the newest exchange's tool results evenly so it fits `maxChars`. */
+/**
+ * Shrink the newest exchange's tool results evenly so it fits `maxChars`.
+ * Media cannot be cut, so it is left out when it would crowd out the text.
+ */
 function shrinkToolResults(
+  tail: ModelMessage[],
+  maxChars: number,
+): ModelMessage[] {
+  const mediaChars = tail.reduce((sum, m) => sum + messageMediaChars(m), 0);
+  if (mediaChars === 0) return shrinkToolResultText(tail, maxChars);
+  const textChars = maxChars - mediaChars;
+  if (perResultAllowance(tail, textChars) < MIN_SHRUNK_TOOL_RESULT_CHARS) {
+    return shrinkToolResultText(tail.map(omitMedia), maxChars);
+  }
+  return shrinkToolResultText(tail, textChars);
+}
+
+/** Shrink the text of the round's tool results to `maxChars`, media aside. */
+function shrinkToolResultText(
   tail: ModelMessage[],
   maxChars: number,
 ): ModelMessage[] {
@@ -405,7 +451,10 @@ function shrinkToolResults(
   // Text that needs escaping (JSON inside a string) therefore comes out larger
   // than its allowance: tighten the allowance until the round fits.
   for (let pass = 0; pass < MAX_SHRINK_PASSES && allowance > 0; pass++) {
-    const size = shrunk.reduce((s, m) => s + estimateModelMessageChars(m), 0);
+    const size = shrunk.reduce(
+      (s, m) => s + estimateModelMessageChars(m) - messageMediaChars(m),
+      0,
+    );
     if (size <= maxChars) break;
     allowance = Math.floor(allowance * (Math.max(maxChars, 0) / size));
     shrunk = capToolResultOutputs(tail, allowance);
@@ -478,6 +527,92 @@ function toolPartIds(
     ),
   );
 }
+
+function truncateText(text: string, maxBytes: number): string {
+  return `${sliceUtf8(text, maxBytes)}\n[tool result truncated: ${utf8Length(text)} bytes exceeded the ${maxBytes}-byte limit for model context]`;
+}
+
+/** The inline media (images, files) a tool result carries. */
+function mediaItems(part: ToolResultPart): ToolResultMedia[] {
+  return part.output.type === "content"
+    ? part.output.value.filter(isToolResultMedia)
+    : [];
+}
+
+function isToolResultMedia(item: ToolResultItem): item is ToolResultMedia {
+  return (
+    item.type === "media" ||
+    item.type === "image-data" ||
+    item.type === "file-data"
+  );
+}
+
+function withoutMedia(part: ToolResultPart): ToolResultPart {
+  if (part.output.type !== "content" || mediaItems(part).length === 0) {
+    return part;
+  }
+  return {
+    ...part,
+    output: {
+      ...part.output,
+      value: part.output.value.filter((item) => !isToolResultMedia(item)),
+    },
+  };
+}
+
+/** Media at its estimated token cost, like an attachment in a message. */
+function toolResultMediaChars(part: ToolResultPart): number {
+  return mediaItems(part).reduce(
+    (sum, { mediaType, data }) =>
+      sum +
+      estimateFileTokens({ mediaType, byteLength: dataByteLength(data) }) *
+        CHARS_PER_TOKEN,
+    0,
+  );
+}
+
+function messageMediaChars(message: ModelMessage): number {
+  if (message.role !== "tool") return 0;
+  return message.content.reduce(
+    (sum, part) =>
+      part.type === "tool-result" ? sum + toolResultMediaChars(part) : sum,
+    0,
+  );
+}
+
+/** Replace the media in a message's tool results with a note. */
+function omitMedia(message: ModelMessage): ModelMessage {
+  if (messageMediaChars(message) === 0 || message.role !== "tool") {
+    return message;
+  }
+  return {
+    ...message,
+    content: message.content.map((part) => {
+      if (part.type !== "tool-result") return part;
+      const count = mediaItems(part).length;
+      const { output } = withoutMedia(part);
+      if (count === 0 || output.type !== "content") return part;
+      // The note leads, so it survives when the text is cut.
+      const note = `[${count} ${count === 1 ? "attachment" : "attachments"} omitted to fit the model's context window]`;
+      const text = output.value.flatMap((item) =>
+        item.type === "text" ? [item.text] : [],
+      );
+      return {
+        ...part,
+        output: { type: "text" as const, value: [note, ...text].join("\n") },
+      };
+    }),
+  };
+}
+
+type ToolResultItem = Extract<
+  ToolResultPart["output"],
+  { type: "content" }
+>["value"][number];
+type ToolResultMedia = Extract<
+  ToolResultItem,
+  { type: "media" | "image-data" | "file-data" }
+>;
 
 type ToolPairPart = { type: string; toolCallId?: string };
 

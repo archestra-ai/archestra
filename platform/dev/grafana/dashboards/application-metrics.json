@@ -2654,7 +2654,7 @@
             "h": 4,
             "w": 5,
             "x": 0,
-            "y": -1
+            "y": 79
           },
           "id": 501,
           "options": {
@@ -2731,7 +2731,7 @@
             "h": 4,
             "w": 5,
             "x": 5,
-            "y": -1
+            "y": 79
           },
           "id": 502,
           "options": {
@@ -2819,7 +2819,7 @@
             "h": 4,
             "w": 5,
             "x": 10,
-            "y": -1
+            "y": 79
           },
           "id": 503,
           "options": {
@@ -2903,7 +2903,7 @@
             "h": 4,
             "w": 4,
             "x": 15,
-            "y": -1
+            "y": 79
           },
           "id": 511,
           "options": {
@@ -2946,7 +2946,7 @@
             "type": "prometheus",
             "uid": "$metrics_datasource"
           },
-          "description": "Estimated database storage utilization for Kubernetes-backed PostgreSQL. Uses summed non-system database size divided by the PostgreSQL PVC requested storage from kube-state-metrics.",
+          "description": "Estimated database storage utilization: summed non-system database size divided by provisioned storage. Storage is `pg_storage_capacity_bytes` when the exporter provides it (for example from a managed instance's disk size), otherwise the PostgreSQL PVC requested storage from kube-state-metrics.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -2992,7 +2992,7 @@
             "h": 4,
             "w": 5,
             "x": 19,
-            "y": -1
+            "y": 79
           },
           "id": 513,
           "options": {
@@ -3016,7 +3016,7 @@
                 "type": "prometheus",
                 "uid": "$metrics_datasource"
               },
-              "expr": "((sum(pg_database_size_bytes{job=~\"$postgres_job\",datname!~\"template0|template1|postgres\"})) / clamp_min(max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"}), 1)) * 100",
+              "expr": "((sum(pg_database_size_bytes{job=~\"$postgres_job\",datname!~\"template0|template1|postgres\"})) / clamp_min((max(pg_storage_capacity_bytes{job=~\"$postgres_job\"}) or max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"})), 1)) * 100",
               "hide": false,
               "instant": true,
               "legendFormat": "",
@@ -3090,7 +3090,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 3
+            "y": 83
           },
           "id": 504,
           "options": {
@@ -3233,7 +3233,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 3
+            "y": 83
           },
           "id": 505,
           "options": {
@@ -3271,7 +3271,7 @@
                 "type": "prometheus",
                 "uid": "$metrics_datasource"
               },
-              "expr": "max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"})",
+              "expr": "(max(pg_storage_capacity_bytes{job=~\"$postgres_job\"}) or max(kube_persistentvolumeclaim_resource_requests_storage_bytes{persistentvolumeclaim=~\"data-.*postgresql.*\"}))",
               "hide": false,
               "instant": false,
               "legendFormat": "PVC requested storage",
@@ -3280,7 +3280,7 @@
               "refId": "B"
             }
           ],
-          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is the inferred PostgreSQL PVC requested storage from kube-state-metrics for Kubernetes-backed deployments.",
+          "description": "Database sizes excluding PostgreSQL system databases. The dashed line is provisioned storage: `pg_storage_capacity_bytes` when the exporter provides it, otherwise the PostgreSQL PVC requested storage from kube-state-metrics.",
           "title": "Database Size",
           "type": "timeseries"
         },
@@ -3363,7 +3363,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 11
+            "y": 91
           },
           "id": 506,
           "options": {
@@ -3477,7 +3477,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 11
+            "y": 91
           },
           "id": 507,
           "options": {
@@ -3578,7 +3578,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 19
+            "y": 99
           },
           "id": 508,
           "options": {
@@ -3731,7 +3731,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 19
+            "y": 99
           },
           "id": 509,
           "options": {
@@ -3832,7 +3832,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 27
+            "y": 107
           },
           "id": 510,
           "options": {
@@ -3933,7 +3933,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 27
+            "y": 107
           },
           "id": 512,
           "options": {

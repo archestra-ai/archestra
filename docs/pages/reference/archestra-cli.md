@@ -32,7 +32,7 @@ Every command acts on your own device. Add `--help` to any of them for details.
 | `archestra bridge enable-auto-start` | Starts the MCP bridge at each login. It does not start it now. |
 | `archestra bridge disable-auto-start` | Stops starting the MCP bridge at each login. It does not stop it now. |
 | `archestra update` | Gets the version that your Archestra offers, and starts the MCP bridge again with it. |
-| `archestra uninstall` | Signs you out, and removes the program and the MCP bridge from your device. |
+| `archestra uninstall` | Removes the program and the MCP bridge from your device. |
 
 `archestra bridge start` takes these options:
 
@@ -52,10 +52,6 @@ To update manually, run `archestra update`.
 ## Uninstall
 
 `archestra uninstall` stops the MCP bridge, unlinks the device from your account, deletes the program and its files, and takes `archestra` off your `PATH`. Your MCP servers and other programs stay.
-
-It also signs your device out of every Archestra it was signed in to, and deletes the saved sign-ins. If an Archestra can't be reached, the sign-in is still deleted from your device, but it stays valid in that Archestra until it ends. An admin can end it sooner.
-
-Files you made yourself stay in `~/.archestra`, such as `config.yaml` and the history of the Nocturne proposals you applied. The command lists the ones it kept, so you can delete them if you no longer need them.
 
 To unlink a device you no longer have, go to **Personal Settings → Device**, and click **Unlink device** next to it.
 

@@ -544,8 +544,9 @@ class OpenAppaHelperBridge {
   /**
    * The MCP server whose connection a consult reads a person's key from. A
    * battery on one server always uses that one. On several, a consult about a
-   * tool call uses the server that carries the tool. A consult about no call,
-   * such as who is in an audience, names none of them: `any`.
+   * tool call, or about the result of one, uses the server that carries the
+   * tool. A consult about no call, such as who is in an audience, names none
+   * of them: `any`.
    */
   private async consultedServer(params: {
     install: {
@@ -692,11 +693,21 @@ function consultKind(request: string): string | undefined {
 function consultToolPrefix(request: string): string | null {
   const parsed = ConsultedCallSchema.safeParse(parseJsonObject(request));
   if (!parsed.success) return null;
-  return /^mcp\/([^/]+)\/./.exec(parsed.data.artifact.args.name)?.[1] ?? null;
+  const { artifact } = parsed.data;
+  const name = "args" in artifact ? artifact.args.name : artifact.tool;
+  return /^mcp\/([^/]+)\/./.exec(name)?.[1] ?? null;
 }
 
+/**
+ * Where a consult names the tool. A check of a call is sent the call. A
+ * sanitizer of a call or of its result, and an authority, are sent the name of
+ * the tool beside what they judge.
+ */
 const ConsultedCallSchema = z.object({
-  artifact: z.object({ args: z.object({ name: z.string() }) }),
+  artifact: z.union([
+    z.object({ args: z.object({ name: z.string() }) }),
+    z.object({ tool: z.string() }),
+  ]),
 });
 
 function sectionForKind(kind: string | undefined): string | undefined {

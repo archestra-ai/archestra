@@ -140,7 +140,7 @@ jobs:
       # release-publisher; an older line's patch keeps the newer line latest.
       - name: Publish GitHub release
         id: publish
-        uses: archestra-ai/.github/actions/release-finalize@v1.50.0
+        uses: archestra-ai/.github/actions/release-finalize@v1.52.0
         with:
           operation: publish
           token: ${{ github.token }}

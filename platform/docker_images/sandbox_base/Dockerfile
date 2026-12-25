@@ -16,7 +16,7 @@ FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:09f6e5caa33cbe3f56085362fe1bc3d
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-21
+ARG OS_PACKAGES_REFRESHED=2026-12-25
 COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
 RUN ln -s /usr/bin/python3 /usr/local/bin/python3

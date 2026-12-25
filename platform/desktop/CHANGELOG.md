@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.16](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.15...archestra-desktop-v0.5.16) (2026-12-25)
+
+
+### Bug Fixes
+
+* **desktop:** sign out and leave no program files in archestra uninstall ([#13017](https://github.com/archestra-ai/archestra/issues/13017)) ([e84270c](https://github.com/archestra-ai/archestra/commit/e84270c2a6042607eb7de24469c2746982a726d1))
+
 ## [0.5.15](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.14...archestra-desktop-v0.5.15) (2026-12-24)
 
 

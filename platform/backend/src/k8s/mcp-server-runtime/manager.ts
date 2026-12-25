@@ -5059,8 +5059,10 @@ export default new McpServerRuntimeManager();
  * server's environment and Secret get placeholders, and the sidecar's bundle
  * the real values, each for the hosts its credential allows. An SSH key
  * stays there too, and the server gets its public key.
+ *
+ * @public — exported for testability
  */
-function holdCredentialsInSidecar(
+export function holdCredentialsInSidecar(
   /** The Deployment's server: the install, or a multitenant catalog. */
   serverId: string,
   resolved: Awaited<ReturnType<typeof resolveMcpCredentials>>,

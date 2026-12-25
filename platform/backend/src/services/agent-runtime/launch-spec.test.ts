@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import {
   ARCHESTRA_MCP_CATALOG_ID,
   resolveAgentRuntimeTiers,
@@ -6,6 +7,7 @@ import {
 } from "@archestra/shared";
 import { assert, vi } from "vitest";
 import config from "@/config";
+import { agentEnvironment } from "@/k8s/agent-runtime/manifests";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -26,6 +28,10 @@ import { storeClaudeSubscription } from "@/routes/agent-runtime/agent-runtime-ac
 import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
 import { resolveModelRoute } from "@/routes/proxy/model-router-resolver";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
+import {
+  createRuntimeCredentialDefinition,
+  setRuntimeCredentialConnection,
+} from "@/services/agent-runtime/runtime-credentials";
 import { resolveAgentRunLimits } from "@/services/agent-runtime/runtime-tiers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import {
@@ -1017,6 +1023,93 @@ describe("buildAgentRunLaunchSpec", () => {
     expect(spec.secretEnv.GH_TOKEN).toBe("github-token");
     // A value typed for the agent names no hosts, so the agent holds it.
     expect(spec.hostCredentials).toBeUndefined();
+  });
+
+  test("keeps an SSH key credential out of everything the agent gets", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const owner = {
+      organizationId: setup.agent.organizationId,
+      userId: setup.user.id,
+    };
+    await createRuntimeCredentialDefinition({
+      ...owner,
+      definition: {
+        key: "deploy-key",
+        name: "Deploy key",
+        kind: "ssh_key",
+        allowPersonal: false,
+        allowOrganization: true,
+      } as Parameters<
+        typeof createRuntimeCredentialDefinition
+      >[0]["definition"],
+    });
+    await setRuntimeCredentialConnection({
+      ...owner,
+      credentialId: "deploy-key",
+      scope: "organization",
+      value: generateKeyPairSync("ed25519")
+        .privateKey.export({ type: "pkcs8", format: "pem" })
+        .toString(),
+    });
+    const configuredRuntime = runtime(setup.agent, "openai_responses");
+    // The name that is also copied to GH_TOKEN.
+    configuredRuntime.credentials = [
+      {
+        key: "GITHUB_TOKEN",
+        scope: "shared",
+        credentialId: "deploy-key",
+        label: "Deploy key",
+        required: true,
+      },
+    ];
+
+    const { spec } = await buildAgentRunLaunchSpec({
+      runtime: configuredRuntime,
+      limits: resolveAgentRunLimits({
+        runtime: configuredRuntime,
+        tiers: TIERS,
+      }),
+      taskId: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      agentId: setup.agent.id,
+      actor: { id: setup.user.id, kind: "user", ...owner },
+      organizationId: setup.agent.organizationId,
+      runtimeScope: "agent-tests",
+      effectiveNetworkPolicy: { source: "built_in", policy: null },
+      appName: "Archestra",
+      runMode: "one_shot",
+    });
+
+    expect(spec.sshKeys).toEqual(["GITHUB_TOKEN"]);
+    const { bundle, ...agent } = agentEnvironment({
+      ...spec,
+      egress: {
+        image: "runtime-egress:test",
+        upstream: config.agentRuntime.platformBaseUrl.replace(/\/+$/, ""),
+      },
+    } as Parameters<typeof agentEnvironment>[0]);
+    expect(agent.secretEnv.GITHUB_TOKEN).toMatch(/^ssh-ed25519 \S+$/);
+    expect(JSON.stringify(agent)).not.toContain("PRIVATE KEY");
+    expect(JSON.stringify(bundle?.sshKeys)).toContain("PRIVATE KEY");
+    // A workspace without a sidecar gets no key at all.
+    expect(() => agentEnvironment({ ...spec, egress: null })).toThrow(
+      "Start a new run",
+    );
   });
 
   test("keeps Archestra's own credentials over Agent credentials of the same name", async ({

@@ -327,6 +327,17 @@ export async function getRuntimeCredentialConnectionAuditSnapshot(params: {
   });
 }
 
+/** Refuse a value an SSH key credential cannot use, saying why. */
+export function assertSshPrivateKey(value: string): void {
+  try {
+    parseSshPrivateKey(value);
+  } catch (error) {
+    if (error instanceof InvalidSshKeyError)
+      throw new ApiError(400, error.message);
+    throw error;
+  }
+}
+
 async function requireRuntimeCredentialDefinition(params: {
   organizationId: string;
   credentialId: string;
@@ -390,16 +401,6 @@ function assertScopeAllowed(params: {
       400,
       `${params.definition.name} does not allow ${params.scope} connections`,
     );
-  }
-}
-
-function assertSshPrivateKey(value: string): void {
-  try {
-    parseSshPrivateKey(value);
-  } catch (error) {
-    if (error instanceof InvalidSshKeyError)
-      throw new ApiError(400, error.message);
-    throw error;
   }
 }
 

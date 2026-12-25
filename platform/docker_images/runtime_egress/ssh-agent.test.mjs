@@ -165,6 +165,30 @@ test("answers on the socket, across split messages, and after a restart", async 
   server.close();
 });
 
+test("answers every request of a client that reads slowly, and caps its clients", async () => {
+  const socketPath = join(mkdtempSync(join(tmpdir(), "ssh-agent-")), "agent.sock");
+  const server = serveSshAgent({ socketPath, readKeys: () => [rsa.entry], onError: assert.fail });
+  await new Promise((resolve) => server.once("listening", resolve));
+  assert.ok(server.maxConnections <= 64);
+  const count = 10_000;
+  const answerLength = string(answerAgentRequest(Buffer.from([11]), [rsa.entry])).length;
+  const socket = connect(socketPath);
+  socket.pause();
+  socket.write(Buffer.concat(Array(count).fill(string(Buffer.from([11])))));
+  await new Promise((next) => setTimeout(next, 100));
+  let received = 0;
+  await new Promise((resolve) => {
+    socket.on("data", (chunk) => {
+      received += chunk.length;
+      if (received >= count * answerLength) resolve();
+    });
+    socket.resume();
+  });
+  assert.equal(received, count * answerLength);
+  socket.destroy();
+  server.close();
+});
+
 test("a bundle's SSH keys are checked", () => {
   const bundle = (sshKeys) => JSON.stringify({ taskId: "t", replacements: [], sshKeys });
   assert.deepEqual(parseBundle(bundle([ed25519.entry])).sshKeys, [ed25519.entry]);

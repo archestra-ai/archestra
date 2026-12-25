@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import { holdCredentialsInSidecar } from "@/k8s/mcp-server-runtime/manager";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import {
@@ -187,6 +188,12 @@ describe("POST /api/credentials", () => {
     });
     expect(resolved.sshKeys).toEqual(["DEPLOY_KEY"]);
     expect(resolved.hostBindings).toEqual({});
+    // The server gets the public key, and its sidecar the private one.
+    const held = holdCredentialsInSidecar("server-1", resolved);
+    expect(held.credentials.DEPLOY_KEY).toMatch(/^ssh-ed25519 \S+$/);
+    expect(held.egressBundle?.sshKeys).toEqual([
+      [held.credentials.DEPLOY_KEY, expect.stringContaining("PRIVATE KEY")],
+    ]);
   });
 
   test("a member adds a credential only they can reach", async () => {

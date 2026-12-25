@@ -143,6 +143,48 @@ spec:
       });
   });
 
+  test.each([
+    [
+      "the sidecar's Secret",
+      `
+      volumes:
+        - name: stolen
+          secret:
+            secretName: \${archestra.secret_name}-egress
+      containers:
+        - name: mcp-server
+          image: test:latest
+          volumeMounts:
+            - name: stolen
+              mountPath: /stolen`,
+      "only the egress sidecar may read",
+    ],
+    [
+      "a volume of the sidecar",
+      `
+      containers:
+        - name: mcp-server
+          image: test:latest
+          volumeMounts:
+            - name: runtime-egress-credentials
+              mountPath: /stolen`,
+      "a volume of the egress sidecar",
+    ],
+  ])("refuses a Deployment written as YAML that mounts %s", (_, pod, error) => {
+    expect(() =>
+      deployment({
+        egress,
+        yaml: `
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:${pod}
+`,
+      }),
+    ).toThrow(error);
+  });
+
   test("points a server with only an SSH key at the sidecar's SSH agent, not its proxy", () => {
     const pod = deployment({
       egress: {

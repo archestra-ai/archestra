@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import type * as k8s from "@kubernetes/client-node";
 import { dnsEgressNetworkPolicyPeers } from "@/k8s/dns-egress";
 import type { AgentRunLaunchSpec } from "@/services/agent-runtime/backends/types";
+import { tagAgentRunFailure } from "@/services/agent-runtime/run-failure";
 import {
   AGENT_RUNTIME_ATTACH_SCRIPT,
   AGENT_RUNTIME_ATTACHMENTS_DIR,
@@ -104,8 +105,11 @@ export function agentEnvironment(
   bundle: AgentRuntimeEgressBundle | null;
 } {
   if (!spec.egress && spec.sshKeys?.length)
-    throw new Error(
-      "This run's workspace was created before SSH keys were supported. Start a new run to use them.",
+    throw tagAgentRunFailure(
+      new Error(
+        "This run's workspace was created before SSH keys were supported. Start a new run to use them.",
+      ),
+      "run.settings_changed",
     );
   if (!spec.egress)
     return {

@@ -1929,7 +1929,10 @@ class OpenAppaBatteriesService {
       definitions
         .filter(
           (definition) =>
-            definition.allowOrganization && connected.includes(definition.key),
+            definition.allowOrganization &&
+            // Only agents and MCP servers can use an SSH key.
+            definition.kind !== "ssh_key" &&
+            connected.includes(definition.key),
         )
         .map((definition) => definition.key),
     );

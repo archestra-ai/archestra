@@ -9,6 +9,7 @@ import {
   hostCredentialBinding,
 } from "@/services/agent-runtime/credential-hosts";
 import {
+  assertSshPrivateKey,
   deleteRuntimeCredentialConnection,
   setRuntimeCredentialConnection,
 } from "@/services/agent-runtime/runtime-credentials";
@@ -755,7 +756,12 @@ function sidecarCredentialsOf(
   for (const key of Object.keys(env)) {
     const credentialId = credentialIds.get(key);
     const definition = credentialId ? batch.definition(credentialId) : null;
-    if (definition?.kind === "ssh_key") sshKeys.push(key);
+    if (definition?.kind === "ssh_key") {
+      // A saved value was checked when it was saved; one passed for this run
+      // was not.
+      assertSshPrivateKey(env[key]);
+      sshKeys.push(key);
+    }
     const binding = hostCredentialBinding(definition);
     if (binding) hostBindings[key] = binding;
   }

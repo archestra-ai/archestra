@@ -24,6 +24,10 @@ const RSA_SHA2_512 = 4;
 const USERAUTH_REQUEST = 50;
 // A sign request holds a public key and a sign-in request: a few kilobytes.
 const MAX_MESSAGE_BYTES = 64 * 1024;
+// The sidecar also serves the run's proxy, so clients of the agent must not be
+// able to use up its memory.
+const MAX_CONNECTIONS = 64;
+const IDLE_TIMEOUT_MS = 120_000;
 
 const ECDSA_DIGESTS = {
   "ecdsa-sha2-nistp256": "sha256",
@@ -156,9 +160,9 @@ export function serveSshAgent({ socketPath, readKeys, onError }) {
   rmSync(socketPath, { force: true });
   const server = createServer((socket) => {
     let pending = Buffer.alloc(0);
+    socket.setTimeout(IDLE_TIMEOUT_MS, () => socket.destroy());
     socket.on("error", () => socket.destroy());
-    socket.on("data", (chunk) => {
-      pending = Buffer.concat([pending, chunk]);
+    const answerPending = () => {
       while (pending.length >= 4) {
         const length = pending.readUInt32BE(0);
         if (length === 0 || length > MAX_MESSAGE_BYTES) return socket.destroy();
@@ -172,10 +176,23 @@ export function serveSshAgent({ socketPath, readKeys, onError }) {
           onError(error);
           answer = Buffer.from([FAILURE]);
         }
-        socket.write(sshString(answer));
+        // A client that does not read its answers gets no more of them.
+        if (!socket.write(sshString(answer))) {
+          socket.pause();
+          socket.once("drain", () => {
+            socket.resume();
+            answerPending();
+          });
+          return;
+        }
       }
+    };
+    socket.on("data", (chunk) => {
+      pending = Buffer.concat([pending, chunk]);
+      answerPending();
     });
   });
+  server.maxConnections = MAX_CONNECTIONS;
   server.on("error", onError);
   server.listen(socketPath, () => {
     // The workload runs as another user; only this Pod mounts the directory.

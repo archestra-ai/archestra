@@ -21,6 +21,7 @@ import {
   type AgentRuntimeEgressBundle,
   buildEgressSidecar,
   buildEgressVolumes,
+  EGRESS_PRIVATE_VOLUMES,
   EGRESS_PUBLIC_TRUST_ENV,
   EGRESS_SSH_AGENT_ENV,
   egressProxyEnvironment,
@@ -99,6 +100,7 @@ import {
   shouldUseGkeFqdnNetworkPolicy,
 } from "./network-policy";
 import {
+  findEgressSidecarReferences,
   findPlatformCredentialReferences,
   type PlatformCredentials,
   platformCredentialsFromPodSpec,
@@ -2325,7 +2327,14 @@ export default class K8sDeployment {
   ): k8s.V1Deployment {
     const deployment = this.buildDeploymentSpec(...args);
     // Checked before the egress sidecar, which the platform adds itself.
-    const violations = this.platformCredentialReferences(deployment);
+    const violations = [
+      ...this.platformCredentialReferences(deployment),
+      ...findEgressSidecarReferences({
+        podSpec: deployment.spec?.template?.spec,
+        egressSecretName: this.getEgressSecretName(),
+        sidecarVolumes: EGRESS_PRIVATE_VOLUMES,
+      }),
+    ];
     if (violations.length > 0) {
       logger.error(
         {
@@ -2333,10 +2342,10 @@ export default class K8sDeployment {
           catalogId: this.mcpServer.catalogId,
           violations,
         },
-        "Refusing to deploy MCP server: its deployment settings reference Archestra platform credentials",
+        "Refusing to deploy MCP server: its deployment settings reference credentials it cannot have",
       );
       throw new McpServerDeploymentFailedError(
-        `Deployment ${this.deploymentName} failed: its deployment settings reference Archestra platform credentials. ${violations.join(" ")}`,
+        `Deployment ${this.deploymentName} failed: its deployment settings reference credentials the server cannot have. ${violations.join(" ")}`,
       );
     }
     return this.withEgressSidecar(deployment);
@@ -2357,8 +2366,8 @@ export default class K8sDeployment {
    * Add the egress sidecar to a Deployment, generated or written as YAML: the
    * sidecar container and its volumes, and in every container the proxy
    * variables and the roots that trust the sidecar's authority, or its SSH
-   * agent's socket (custom YAML may hand the server's Secret to any of them). Leaves a server without
-   * credentials bound to hosts alone.
+   * agent's socket (custom YAML may hand the server's Secret to any of them).
+   * Leaves a server whose credentials need no sidecar alone.
    */
   private withEgressSidecar(deployment: k8s.V1Deployment): k8s.V1Deployment {
     const pod = deployment.spec?.template.spec;
@@ -3441,7 +3450,15 @@ export default class K8sDeployment {
         const hasEgressSidecar = podSpecHasEgressSidecar(
           existingDeployment.spec?.template?.spec,
         );
-        const egressMismatch = hasEgressSidecar !== Boolean(this.egress);
+        // One whose sidecar gained SSH keys needs its containers pointed at
+        // the sidecar's SSH agent.
+        const lacksSshAgent =
+          Boolean(this.egress?.bundle.sshKeys?.length) &&
+          !existingDeployment.spec?.template?.spec?.containers.every(
+            ({ env }) => env?.some(({ name }) => name in EGRESS_SSH_AGENT_ENV),
+          );
+        const egressMismatch =
+          hasEgressSidecar !== Boolean(this.egress) || lacksSshAgent;
         if (credentialReferences.length > 0 || egressMismatch) {
           if (credentialReferences.length > 0) {
             logger.warn(
@@ -3453,8 +3470,12 @@ export default class K8sDeployment {
             );
           } else {
             logger.info(
-              { deploymentName: this.deploymentName, hasEgressSidecar },
-              `Deployment ${this.deploymentName} needs ${hasEgressSidecar ? "no" : "an"} egress sidecar; recreating it`,
+              {
+                deploymentName: this.deploymentName,
+                hasEgressSidecar,
+                lacksSshAgent,
+              },
+              `Deployment ${this.deploymentName} does not match the egress sidecar its credentials need; recreating it`,
             );
           }
           // SPDX-SnippetBegin

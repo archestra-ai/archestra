@@ -317,7 +317,9 @@ export function holdSshKeys(
     const value = values[name];
     if (!value) continue;
     const { publicKey, privateKey } = parseSshPrivateKey(value);
-    values[name] = publicKey;
+    // Under every name that holds it (GH_TOKEN is an alias of GITHUB_TOKEN).
+    for (const [alias, current] of Object.entries(values))
+      if (current === value) values[alias] = publicKey;
     held.set(publicKey, privateKey);
   }
   return [...held];
@@ -497,6 +499,9 @@ export function buildEgressSidecar(params: {
     ],
   };
 }
+
+/** The volumes that hold real credentials; only the sidecar mounts them. */
+export const EGRESS_PRIVATE_VOLUMES = [LIVE_VOLUME, SECRET_VOLUME];
 
 /**
  * The sidecar's volumes. The agent container mounts only the authority's

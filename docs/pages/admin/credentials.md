@@ -61,7 +61,9 @@ It covers HTTPS on port 443 through `HTTPS_PROXY`, which Archestra sets. It does
 Choose the type **SSH key** and connect a private key without a passphrase: Ed25519, ECDSA, or RSA of at least 2048 bits. The key stays in the sidecar, which acts as the SSH agent, so `git` and `ssh` work as usual and the workload can't read or copy it.
 
 - The variable you bind holds the **public** key. With one key, ignore it. With several, save it to a file and pass that to `ssh -i` with `-o IdentitiesOnly=yes`, so each host gets the right key.
-- The key signs in to SSH servers and nothing else: it can't sign commits or files.
+- The key signs in to SSH servers and nothing else: it can't sign commits or files. While it runs, the workload can sign in with it to any SSH server it can reach.
+- When a run also has a GitHub token, the built-in agent images send `github.com` SSH URLs over HTTPS with that token. To use a deploy key instead, name the host differently: `ssh -o Hostname=github.com -o HostKeyAlias=github.com`, with a URL such as `ssh://git@github-deploy/org/repo.git`.
+- Unattended runs can't confirm a new server's host key. Put it in a `known_hosts` file in the image or the repository.
 - The image needs an OpenSSH client, and the environment's [egress policy](/docs/admin/environments#network-egress-policies) must allow the server's SSH port.
 
 <span id="who-can-manage-a-credential"></span>

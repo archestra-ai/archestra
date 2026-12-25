@@ -34,6 +34,7 @@ import type {
   TrustedImageRegistries,
 } from "@/types";
 import modelsTable from "./model";
+import modelPoolsTable from "./model-pool";
 
 const organizationsTable = pgTable("organization", {
   id: text("id").primaryKey(),
@@ -245,6 +246,17 @@ const organizationsTable = pgTable("organization", {
    * FK to auto_routers(id) ON DELETE SET NULL — enforced by migration only (same circular issue).
    */
   defaultAutoRouterId: uuid("default_auto_router_id"),
+
+  /**
+   * The model pool the organization default runs on. `defaultModelId` and
+   * `defaultLlmApiKeyId` then hold one of its members, for everything that
+   * needs a single model; calls on the default fail over across the pool.
+   * Never set together with `defaultAutoRouterId`.
+   */
+  defaultModelPoolId: uuid("default_model_pool_id").references(
+    () => modelPoolsTable.id,
+    { onDelete: "set null" },
+  ),
 
   /** Auto routers route sessions. Off: each runs on its normal tier. */
   autoRoutingEnabled: boolean("auto_routing_enabled").notNull().default(false),

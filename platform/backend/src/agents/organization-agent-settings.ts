@@ -14,6 +14,7 @@ import {
 import AutoRouterModel from "@/models/auto-router";
 import { assertRuntimeAgentsSupportOrganizationDefault } from "@/services/agent-runtime/model-compatibility";
 import { prepareAgentRuntimeTierChange } from "@/services/agent-runtime/runtime-tier-settings";
+import { resolveChatModelPool } from "@/services/chat-model-pools";
 import type { UpdateAgentSettingsSchema } from "@/types";
 import { ApiError } from "@/types";
 
@@ -46,13 +47,35 @@ async function assertOrganizationDefaultModelSelection(params: {
   }
 }
 
-/** The agent settings group: default models or auto routing, default agent, slash commands, Agent Runtime tiers. */
+/** The agent settings group: default models, a model pool or auto routing, default agent, slash commands, Agent Runtime tiers. */
 export async function updateAgentSettings(params: {
   organizationId: string;
   userId: string;
   body: z.infer<typeof UpdateAgentSettingsSchema>;
 }) {
-  const { organizationId, userId, body } = params;
+  const { organizationId, userId } = params;
+  const body = { ...params.body };
+  // A pool replaces the default model and key with one of its members, and
+  // the auto router; picking a key, model or router leaves the pool.
+  let pooledDefault = false;
+  if (body.defaultModelPoolId) {
+    const pooled = await resolveChatModelPool({
+      organizationId,
+      userId,
+      modelPoolId: body.defaultModelPoolId,
+    });
+    body.defaultModelId = pooled.modelId;
+    body.defaultLlmApiKeyId = pooled.chatApiKeyId;
+    body.defaultAutoRouterId = null;
+    pooledDefault = true;
+  } else if (
+    body.defaultModelPoolId === undefined &&
+    (body.defaultModelId !== undefined ||
+      body.defaultLlmApiKeyId !== undefined ||
+      body.defaultAutoRouterId)
+  ) {
+    body.defaultModelPoolId = null;
+  }
   // Tier changes are checked here and written with the patch below, in
   // its transaction: renamed tiers are followed by the agents that name
   // them, and a tier still in use cannot go.
@@ -119,11 +142,14 @@ export async function updateAgentSettings(params: {
         "The default model and API key must be set together",
       );
     }
-    await assertOrganizationDefaultModelSelection({
-      organizationId,
-      modelId: merged.modelId,
-      apiKeyId: merged.apiKeyId,
-    });
+    // A pool's member is checked by the pool itself, not by key links.
+    if (!pooledDefault) {
+      await assertOrganizationDefaultModelSelection({
+        organizationId,
+        modelId: merged.modelId,
+        apiKeyId: merged.apiKeyId,
+      });
+    }
     await assertRuntimeAgentsSupportOrganizationDefault({
       organizationId,
       userId: userId,

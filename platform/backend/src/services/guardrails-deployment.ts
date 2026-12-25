@@ -68,8 +68,10 @@ export async function getGuardrailsDeploymentFromSnapshot(
     environmentOverrides: pinnedSettings(),
     annotatorModelId: row.annotatorModelId,
     annotatorLlmApiKeyId: row.annotatorLlmApiKeyId,
+    annotatorModelPoolId: row.annotatorModelPoolId,
     reviewSummaryModelId: row.reviewSummaryModelId,
     reviewSummaryLlmApiKeyId: row.reviewSummaryLlmApiKeyId,
+    reviewSummaryModelPoolId: row.reviewSummaryModelPoolId,
     featureEnabled: enterpriseTier.isOpenappaActive(),
     active: enterpriseTier.isOpenappaActive() && mode !== "off",
   };
@@ -141,9 +143,16 @@ export async function setGuardrailsDeployment(
   update: GuardrailsDeploymentUpdate,
   actor?: { userId: string; organizationId?: string },
 ) {
+  // A picked pool's member, set by `applySharedModelPoolSelection`, is checked
+  // by the pool, not by key links.
+  const pooled = {
+    annotator: !!update.annotatorModelPoolId,
+    reviewSummary: !!update.reviewSummaryModelPoolId,
+  };
   if (
-    update.annotatorModelId !== undefined ||
-    update.annotatorLlmApiKeyId !== undefined
+    !pooled.annotator &&
+    (update.annotatorModelId !== undefined ||
+      update.annotatorLlmApiKeyId !== undefined)
   )
     await assertModelSelection({
       label: "annotator",
@@ -152,8 +161,9 @@ export async function setGuardrailsDeployment(
       apiKeyId: update.annotatorLlmApiKeyId ?? null,
     });
   if (
-    update.reviewSummaryModelId !== undefined ||
-    update.reviewSummaryLlmApiKeyId !== undefined
+    !pooled.reviewSummary &&
+    (update.reviewSummaryModelId !== undefined ||
+      update.reviewSummaryLlmApiKeyId !== undefined)
   )
     await assertModelSelection({
       label: "review summary",

@@ -35,6 +35,7 @@ import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-defaul
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useAvailableModelPools } from "@/lib/model-pools.query";
 import {
   useDefaultModelRuntimeDependents,
   useIsGlobalAdmin,
@@ -71,6 +72,9 @@ export default function AgentSettingsPage() {
   const [defaultAutoRouterId, setDefaultAutoRouterId] = useState<string | null>(
     null,
   );
+  const [defaultModelPoolId, setDefaultModelPoolId] = useState<string | null>(
+    null,
+  );
   const [defaultAgentId, setDefaultAgentId] = useState<string>("");
   const [playwrightEnabled, setPlaywrightEnabled] = useState(true);
   const savedPlaywrightRef = useRef(true);
@@ -81,6 +85,7 @@ export default function AgentSettingsPage() {
     defaultModel: "",
     tiers: EMPTY_MODEL_TIERS,
     defaultAutoRouterId: null,
+    defaultModelPoolId: null,
     defaultAgentId: "",
   });
 
@@ -120,6 +125,7 @@ export default function AgentSettingsPage() {
     setDefaultModel(state.defaultModel);
     setTiers(state.tiers);
     setDefaultAutoRouterId(state.defaultAutoRouterId);
+    setDefaultModelPoolId(state.defaultModelPoolId);
     setDefaultAgentId(state.defaultAgentId);
     setPlaywrightEnabled(organization.playwrightMcpEnabled);
     savedPlaywrightRef.current = organization.playwrightMcpEnabled;
@@ -139,6 +145,7 @@ export default function AgentSettingsPage() {
     defaultModel,
     tiers,
     defaultAutoRouterId,
+    defaultModelPoolId,
     defaultAgentId,
   };
 
@@ -174,6 +181,7 @@ export default function AgentSettingsPage() {
     setDefaultModel(saved.defaultModel);
     setTiers(saved.tiers);
     setDefaultAutoRouterId(saved.defaultAutoRouterId);
+    setDefaultModelPoolId(saved.defaultModelPoolId);
     setDefaultAgentId(saved.defaultAgentId);
     setPlaywrightEnabled(savedPlaywrightRef.current);
   };
@@ -249,6 +257,10 @@ export default function AgentSettingsPage() {
   const blocked = selectedModel ? blockedBy(selectedModel) : null;
 
   const organizationDefaultModel = useOrganizationDefaultModel();
+  const { data: modelPools = [] } = useAvailableModelPools();
+  const defaultModelPoolName =
+    modelPools.find((pool) => pool.id === defaultModelPoolId)?.name ??
+    organizationDefaultModel.modelPool?.name;
   // Undefined while the chosen router is no longer offered (auto routing
   // off, or a tier missing); it then reads as the plain "Auto".
   const defaultAutoRouter = organizationDefaultModel.autoRouters.find(
@@ -275,6 +287,7 @@ export default function AgentSettingsPage() {
     setDefaultModel("");
     setTiers(EMPTY_MODEL_TIERS);
     setDefaultAutoRouterId(null);
+    setDefaultModelPoolId(null);
   }, []);
 
   const isSaving =
@@ -327,6 +340,7 @@ export default function AgentSettingsPage() {
                     onOpenChange={setApiKeySelectorOpen}
                     onSelectKey={(value) => {
                       setDefaultAutoRouterId(null);
+                      setDefaultModelPoolId(null);
                       // Back from Auto to the key it kept: the model stays.
                       if (value !== selectedApiKeyId) {
                         setSelectedApiKeyId(value);
@@ -354,15 +368,31 @@ export default function AgentSettingsPage() {
                       selected: router.id === defaultAutoRouterId,
                       onSelect: () => {
                         setDefaultAutoRouterId(router.id);
+                        setDefaultModelPoolId(null);
                         setApiKeySelectorOpen(false);
                       },
                     }))}
+                    pools={modelPools}
+                    selectedPoolId={defaultModelPoolId}
+                    onSelectPool={(poolId) => {
+                      setDefaultModelPoolId(poolId);
+                      setDefaultAutoRouterId(null);
+                      setSelectedApiKeyId("");
+                      setDefaultModel("");
+                      setApiKeySelectorOpen(false);
+                    }}
                     triggerVariant="select"
                     triggerClassName="w-full"
                     popoverClassName="w-80"
                     emptyTriggerLabel="Select provider key..."
                   />
-                  {defaultAutoRouterId ? (
+                  {defaultModelPoolId ? (
+                    <p className="text-xs text-muted-foreground">
+                      <span>
+                        {`New chats, agents and built-in agents on the default use ${defaultModelPoolName ? `the ${defaultModelPoolName} pool` : "this pool"}, failing over across its members.`}
+                      </span>
+                    </p>
+                  ) : defaultAutoRouterId ? (
                     <p className="text-xs text-muted-foreground">
                       <span>
                         {defaultModelName
@@ -406,13 +436,15 @@ export default function AgentSettingsPage() {
                       modelName={selectedModel.displayName ?? selectedModel.id}
                     />
                   )}
-                  {!defaultAutoRouterId && selectedApiKey && defaultModel && (
-                    <ModelTierPickers
-                      value={tiers}
-                      onChange={setTiers}
-                      disabled={isSaving || !hasPermission}
-                    />
-                  )}
+                  {!defaultAutoRouterId &&
+                    ((selectedApiKey && defaultModel) ||
+                      defaultModelPoolId) && (
+                      <ModelTierPickers
+                        value={tiers}
+                        onChange={setTiers}
+                        disabled={isSaving || !hasPermission}
+                      />
+                    )}
                   {selectedApiKeyIsSubscription && (
                     <Alert>
                       <AlertDescription>
@@ -432,7 +464,8 @@ export default function AgentSettingsPage() {
                       !hasPermission ||
                       (!selectedApiKeyId &&
                         !defaultModel &&
-                        !defaultAutoRouterId)
+                        !defaultAutoRouterId &&
+                        !defaultModelPoolId)
                     }
                   >
                     Reset

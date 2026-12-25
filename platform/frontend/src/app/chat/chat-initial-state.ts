@@ -244,10 +244,19 @@ export function inheritedChatModelChoice(
   organizationDefault: {
     defaultAutoRouterId: string | null;
     autoRouters: { id: string }[];
+    /** The model pool the organization default runs on, when it is one. */
+    modelPool?: { id: string } | null;
   },
 ): string | null {
   if (!agent || agent.runtime != null) return null;
   if (agent.modelPoolId) return agent.modelPoolId;
+  if (
+    !agent.modelId &&
+    !agent.llmApiKeyId &&
+    !agent.autoRouterId &&
+    organizationDefault.modelPool
+  )
+    return organizationDefault.modelPool.id;
   const routerId =
     agent.autoRouterId ??
     (!agent.modelId && !agent.llmApiKeyId

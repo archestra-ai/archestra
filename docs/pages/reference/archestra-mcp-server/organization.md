@@ -17,7 +17,7 @@ order: 7
 | [`update_connection_settings`](#update_connection_settings) | Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills, the LLM proxy and (beta) the desktop app are offered. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_knowledge_settings`](#update_knowledge_settings) | Change the knowledge settings: the embedding, reranker and OCR models and their provider keys, and sync schedules. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_mcp_settings`](#update_mcp_settings) | Change the MCP settings: whether the online MCP catalog is available, and whether idle MCP servers scale to zero (enterprise). | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
-| [`update_agent_settings`](#update_agent_settings) | Change the agent settings: the default model with its provider key, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
+| [`update_agent_settings`](#update_agent_settings) | Change the agent settings: the default model with its provider key, a model pool, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_integration_settings`](#update_integration_settings) | Hide or relabel built-in integrations: model providers, messaging channels (a hidden channel stops answering), knowledge connectors and coding agent templates. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_default_environment`](#update_default_environment) | Change the implicit default environment MCP servers deploy to: name, description, namespace, network policy, image validation and trusted registries. | [`environment:update`](/docs/reference/permissions#environment:update) |
 | [`update_security_settings`](#update_security_settings) | Change the security settings: default tool guardrails, chat file uploads, and the built-in browser (which only a built-in administrator may switch). | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
@@ -152,6 +152,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `defaultFastModelId` | `string \| null` | No |  |
 | `defaultSmartModelId` | `string \| null` | No |  |
 | `defaultAutoRouterId` | `string \| null` | No |  |
+| `defaultModelPoolId` | `string \| null` | No |  |
 
 
 ### update_integration_settings

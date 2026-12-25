@@ -8,6 +8,7 @@ import type {
 } from "@/types/guardrails-policy";
 import llmProviderApiKeysTable from "./llm-provider-api-key";
 import modelsTable from "./model";
+import modelPoolsTable from "./model-pool";
 
 // One row for the deployment; deliberately not owned by an organization.
 const guardrailsDeploymentTable = pgTable("guardrails_deployment", {
@@ -59,6 +60,12 @@ const guardrailsDeploymentTable = pgTable("guardrails_deployment", {
     () => llmProviderApiKeysTable.id,
     { onDelete: "set null" },
   ),
+  // A model pool the annotators answer with instead: the model and key then
+  // hold one of its members, and calls fail over across the pool.
+  annotatorModelPoolId: uuid("annotator_model_pool_id").references(
+    () => modelPoolsTable.id,
+    { onDelete: "set null" },
+  ),
   // The model and key that write review summaries on approval cards, set
   // together. Both null: no summaries. Never the organization's default model,
   // because a summary sends the call's arguments to the model.
@@ -68,6 +75,11 @@ const guardrailsDeploymentTable = pgTable("guardrails_deployment", {
   ),
   reviewSummaryLlmApiKeyId: uuid("review_summary_llm_api_key_id").references(
     () => llmProviderApiKeysTable.id,
+    { onDelete: "set null" },
+  ),
+  // A model pool review summaries are written with, as for the annotators.
+  reviewSummaryModelPoolId: uuid("review_summary_model_pool_id").references(
+    () => modelPoolsTable.id,
     { onDelete: "set null" },
   ),
 });

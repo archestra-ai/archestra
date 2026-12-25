@@ -204,6 +204,7 @@ A handoff to a human that only asks them to decide, with no decision recommended
 A handoff with policy rules was replayed when it was made, and the policy let the risk through then. Withdraw it only when submit_proposal rejected the same risk because the policy as it is already stops it; reading the policy is not enough.
 Or submit a better one, when seeing it shows you a fix.
 A proposal of the same kind as the open one is held once and shows it to you too. Replace it only when yours gives people something more, and say what in beyond_open; the same fix in other words is pending_stands.
+A proposal for an insight whose earlier proposal a run has hidden is held once too, with the reason it was hidden for. Check that reason against the code as it is now: if it holds, skip the insight; if not, say in beyond_open why it does not settle yours.
 
 WHEN THE SETUP ALREADY STATES IT
 Compare when the guidance landed with the newest failure of the insight (its newest `day=` in the evidence). Dates come from git_log on the file and from `merged_proposals`; the checkout is shallow, so a commit older than its history is unknown.

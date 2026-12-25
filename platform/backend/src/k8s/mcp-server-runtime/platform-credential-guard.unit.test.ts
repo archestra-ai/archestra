@@ -35,12 +35,10 @@ const PLATFORM_POD_SPEC: k8s.V1PodSpec = {
   ],
 };
 
-const PLATFORM = platformCredentialsFromPodSpec(PLATFORM_POD_SPEC, {
-  allowedSecrets: ["shared-keys"],
-});
+const PLATFORM = platformCredentialsFromPodSpec(PLATFORM_POD_SPEC);
 
 describe("platformCredentialsFromPodSpec", () => {
-  test("collects every credential the platform pod reads, minus allowed Secrets", () => {
+  test("collects every credential the platform pod reads", () => {
     expect([...PLATFORM.serviceAccounts].sort()).toEqual([
       "archestra-platform",
       "archestra-platform-migrate",
@@ -49,15 +47,15 @@ describe("platformCredentialsFromPodSpec", () => {
       "archestra-platform-auth",
       "platform-env",
       "platform-tls",
+      "shared-keys",
     ]);
     expect([...PLATFORM.persistentVolumeClaims]).toEqual(["platform-files"]);
   });
 
   test("does not deny the namespace default service account", () => {
-    const platform = platformCredentialsFromPodSpec(
-      { containers: [{ name: "app" }] },
-      { allowedSecrets: [] },
-    );
+    const platform = platformCredentialsFromPodSpec({
+      containers: [{ name: "app" }],
+    });
     expect(platform.serviceAccounts.size).toBe(0);
   });
 });
@@ -179,10 +177,6 @@ describe("findPlatformCredentialReferences", () => {
               valueFrom: {
                 secretKeyRef: { name: `\${archestra.secret_name}`, key: "k" },
               },
-            },
-            {
-              name: "SHARED",
-              valueFrom: { secretKeyRef: { name: "shared-keys", key: "k" } },
             },
           ],
           envFrom: [{ secretRef: { name: "external-secret" } }],

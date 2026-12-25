@@ -515,11 +515,7 @@ export async function fetchPlatformCredentials(
 
 function getCachedPlatformCredentials(): PlatformCredentials | null {
   const spec = platformPodSpecCache.spec;
-  return spec
-    ? platformCredentialsFromPodSpec(spec, {
-        allowedSecrets: config.orchestrator.mcpAllowedPlatformSecrets,
-      })
-    : null;
+  return spec ? platformCredentialsFromPodSpec(spec) : null;
 }
 
 interface PlatformPodSpecFetcher<T> {

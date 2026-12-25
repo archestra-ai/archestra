@@ -22,15 +22,10 @@ export interface PlatformCredentials {
   persistentVolumeClaims: ReadonlySet<string>;
 }
 
-/**
- * Collect the platform's credentials from its pod spec. Secrets named in
- * `allowedSecrets` (an operator's explicit opt-in) are left out.
- */
+/** Collect the platform's credentials from its pod spec. */
 export function platformCredentialsFromPodSpec(
   spec: k8s.V1PodSpec,
-  options: { allowedSecrets: readonly string[] },
 ): PlatformCredentials {
-  const allowed = new Set(options.allowedSecrets);
   const serviceAccounts = new Set<string>();
   const serviceAccount = spec.serviceAccountName || spec.serviceAccount;
   // A platform running as the namespace's "default" account shares it with
@@ -45,11 +40,7 @@ export function platformCredentialsFromPodSpec(
   const references = collectPodSpecReferences(spec);
   return {
     serviceAccounts,
-    secrets: new Set(
-      references.secrets
-        .map((reference) => reference.name)
-        .filter((name) => !allowed.has(name)),
-    ),
+    secrets: new Set(references.secrets.map((reference) => reference.name)),
     persistentVolumeClaims: new Set(
       references.persistentVolumeClaims.map((reference) => reference.name),
     ),

@@ -1,6 +1,9 @@
 "use client";
 
-import { defaultCredentialGrants } from "@archestra/shared";
+import {
+  CREDENTIAL_ALLOWED_HOST_PATTERN,
+  defaultCredentialGrants,
+} from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
@@ -652,7 +655,7 @@ const DefinitionFormSchema = z
   })
   .superRefine((value, ctx) => {
     const invalid = parseAllowedHosts(value.allowedHosts).find(
-      (host) => !ALLOWED_HOST.test(host),
+      (host) => !CREDENTIAL_ALLOWED_HOST_PATTERN.test(host),
     );
     if (invalid)
       ctx.addIssue({
@@ -686,9 +689,6 @@ const DefinitionFormSchema = z
   });
 
 type DefinitionFormValues = z.infer<typeof DefinitionFormSchema>;
-
-const ALLOWED_HOST =
-  /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** Hosts typed one per line or separated by commas, lowercased. */
 function parseAllowedHosts(text: string): string[] {

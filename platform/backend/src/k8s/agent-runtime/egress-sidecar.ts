@@ -87,7 +87,8 @@ const CREDENTIAL_HEADERS: Record<CredentialKind, string[]> = {
 
 export type AgentRuntimeEgressBundle = {
   taskId: string;
-  upstream: string;
+  /** The platform; absent for an MCP server, which sends nothing there through the sidecar. */
+  upstream?: string;
   replacements: Array<
     [placeholder: string, value: string, paths: string[], headers: string[]]
   >;
@@ -97,6 +98,8 @@ export type AgentRuntimeEgressBundle = {
   >;
   /** The HTTP proxy the run's environment names, which the sidecar uses. */
   proxy?: string;
+  /** Extra CA certificates (PEM) the sidecar trusts for those hosts. */
+  ca?: string;
 };
 
 /** The proxy variables a client may read, in both spellings. */
@@ -219,12 +222,25 @@ export function applyEgressSidecar(
     env[name] = `${EGRESS_ORIGIN}${value.slice(egress.upstream.length)}`;
     endpointPaths[endpoint].add(new URL(value).pathname.replace(/\/+$/, ""));
   }
-  const { env: proxyEnv, proxy } = egressProxyEnvironment({
-    ...env,
-    ...secretEnv,
-  });
-  for (const name of EGRESS_PROXY_ENV_NAMES) delete secretEnv[name];
-  Object.assign(env, proxyEnv);
+  const hosts = [...hostBindings].map(
+    ([value, binding]): [string, string, string[], string[]] => [
+      placeholders.get(value) as string,
+      value,
+      binding.hosts,
+      binding.headers,
+    ],
+  );
+  // Only a turn that holds a third-party credential goes through the proxy.
+  let proxy: string | null = null;
+  if (hosts.length) {
+    const proxied = egressProxyEnvironment(
+      { ...env, ...secretEnv },
+      hosts.flatMap(([, , names]) => names),
+    );
+    proxy = proxied.proxy;
+    for (const name of EGRESS_PROXY_ENV_NAMES) delete secretEnv[name];
+    Object.assign(env, proxied.env);
+  }
 
   const visible = [
     ...Object.values(env),
@@ -237,14 +253,6 @@ export function applyEgressSidecar(
         "A run credential would reach the agent outside the egress sidecar",
       );
 
-  const hosts = [...hostBindings].map(
-    ([value, binding]): [string, string, string[], string[]] => [
-      placeholders.get(value) as string,
-      value,
-      binding.hosts,
-      binding.headers,
-    ],
-  );
   return {
     env,
     secretEnv,
@@ -265,6 +273,7 @@ export function applyEgressSidecar(
       }),
       ...(hosts.length ? { hosts } : {}),
       ...(proxy ? { proxy } : {}),
+      ...(hosts.length && egress.ca ? { ca: egress.ca } : {}),
     },
   };
 }
@@ -278,10 +287,14 @@ const EGRESS_PROXY_ENV_NAMES = [
 
 /**
  * A workload's proxy variables, pointing every HTTPS request at the sidecar
- * and keeping the hosts the workload already reached directly, and the HTTP
- * proxy the workload's own environment named, which the sidecar then uses.
+ * and keeping the hosts the workload already reached directly, except those
+ * of its credentials (`credentialHosts`), and the HTTP proxy the workload's
+ * own environment named, which the sidecar then uses.
  */
-export function egressProxyEnvironment(existing: Record<string, string>): {
+export function egressProxyEnvironment(
+  existing: Record<string, string>,
+  credentialHosts: string[],
+): {
   env: Record<string, string>;
   proxy: string | null;
 } {
@@ -291,7 +304,11 @@ export function egressProxyEnvironment(existing: Record<string, string>): {
         (existing[name] ?? "")
           .split(",")
           .map((entry) => entry.trim())
-          .filter(Boolean),
+          .filter(
+            (entry) =>
+              entry &&
+              !credentialHosts.some((host) => noProxyCovers(entry, host)),
+          ),
       ),
       ...LOOPBACK,
     ]),
@@ -310,17 +327,44 @@ export function egressProxyEnvironment(existing: Record<string, string>): {
 }
 
 /**
+ * Whether a NO_PROXY entry would send requests to a credential's host (or,
+ * for `*.example.com`, to some name under it) past the sidecar.
+ */
+function noProxyCovers(entry: string, credentialHost: string): boolean {
+  if (entry === "*") return true;
+  const name = entry
+    .toLowerCase()
+    .replace(/:\d+$/, "")
+    .replace(/^\*?\./, "");
+  const host = credentialHost.replace(/^\*\./, "");
+  return (
+    host === name ||
+    host.endsWith(`.${name}`) ||
+    (credentialHost.startsWith("*.") && name.endsWith(`.${host}`))
+  );
+}
+
+/** The variables a TLS client reads its trusted roots from. */
+const TRUST_ENV = [
+  "SSL_CERT_FILE",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+  "GIT_SSL_CAINFO",
+  "NODE_EXTRA_CA_CERTS",
+] as const;
+
+/**
  * The CA variables for a workload that cannot build its own root bundle (it
  * has no shell at start): the sidecar's public roots plus its authority, and
  * for Node, which adds to its own roots, the authority alone.
  */
-export const EGRESS_PUBLIC_TRUST_ENV: Record<string, string> = {
-  SSL_CERT_FILE: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
-  REQUESTS_CA_BUNDLE: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
-  CURL_CA_BUNDLE: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
-  GIT_SSL_CAINFO: `${AGENT_RUNTIME_EGRESS_CA_DIR}/roots.pem`,
-  NODE_EXTRA_CA_CERTS: `${AGENT_RUNTIME_EGRESS_CA_DIR}/ca.pem`,
-};
+export const EGRESS_PUBLIC_TRUST_ENV: Record<string, string> =
+  Object.fromEntries(
+    TRUST_ENV.map((name) => [
+      name,
+      `${AGENT_RUNTIME_EGRESS_CA_DIR}/${name === "NODE_EXTRA_CA_CERTS" ? "ca" : "roots"}.pem`,
+    ]),
+  );
 
 /**
  * The HTTP proxy the run's own environment names (a company proxy the agent
@@ -348,6 +392,12 @@ export function emptyEgressBundle(
 
 /** Exec command that hands the sidecar a bundle on stdin. */
 export const WRITE_EGRESS_BUNDLE_COMMAND = [...EGRESS_COMMAND, "write-bundle"];
+
+/** The same, for a renewal: refused unless the sidecar holds that turn. */
+export const RENEW_EGRESS_BUNDLE_COMMAND = [
+  ...WRITE_EGRESS_BUNDLE_COMMAND,
+  "--renew",
+];
 
 /**
  * The sidecar, as a native sidecar: an init container that keeps running.
@@ -464,20 +514,18 @@ export function podSpecHasEgressSidecar(
 
 const EGRESS_TRUST_BUNDLE = `${AGENT_RUNTIME_EGRESS_CA_DIR}/bundle.pem`;
 
+/** True in a shell whose HTTPS goes through the sidecar. */
+const EGRESS_PROXIED = `[ "\${HTTPS_PROXY:-}" = "http://127.0.0.1:${EGRESS_PROXY_PORT}" ]`;
+
 /**
- * Points every common TLS client at the bundle, once it exists. Also run by
- * interactive shells, which do not inherit the bootstrap's environment. No
- * single quotes: it is embedded in a single-quoted shell word.
+ * Points every common TLS client at the bundle, once it exists, in a shell
+ * whose HTTPS goes through the sidecar. Also run by interactive shells, which
+ * do not inherit the bootstrap's environment. No single quotes: it is
+ * embedded in a single-quoted shell word.
  */
-export const EGRESS_TRUST_EXPORTS = `if [ -s ${EGRESS_TRUST_BUNDLE} ]; then export ${[
-  "SSL_CERT_FILE",
-  "REQUESTS_CA_BUNDLE",
-  "CURL_CA_BUNDLE",
-  "GIT_SSL_CAINFO",
-  "NODE_EXTRA_CA_CERTS",
-]
-  .map((name) => `${name}=${EGRESS_TRUST_BUNDLE}`)
-  .join(" ")}; fi`;
+export const EGRESS_TRUST_EXPORTS = `if ${EGRESS_PROXIED} && [ -s ${EGRESS_TRUST_BUNDLE} ]; then export ${TRUST_ENV.map(
+  (name) => `${name}=${EGRESS_TRUST_BUNDLE}`,
+).join(" ")}; fi`;
 
 /**
  * Shell run in the agent container, by the bootstrap and before each turn:
@@ -486,14 +534,14 @@ export const EGRESS_TRUST_EXPORTS = `if [ -s ${EGRESS_TRUST_BUNDLE} ]; then expo
  * it. The bootstrap's first pass saves the image's own roots, before its
  * variables point at the bundle; each turn adds the CA files the run's
  * environment names. Needs only /bin/sh and cat, which every image has.
- * Does nothing in a Pod without the sidecar.
+ * Does nothing in a Pod without the sidecar, or for a turn that does not go
+ * through its proxy. An image whose roots are not found gets the sidecar's
+ * public roots instead.
  */
 export function buildEgressTrustScript(): string {
   const dir = AGENT_RUNTIME_EGRESS_CA_DIR;
   const imageRoots = `${dir}/image-roots.pem`;
-  const variables =
-    // oxlint-disable-next-line no-template-curly-in-string -- POSIX shell parameter expansion.
-    '"${SSL_CERT_FILE:-}" "${REQUESTS_CA_BUNDLE:-}" "${CURL_CA_BUNDLE:-}" "${GIT_SSL_CAINFO:-}" "${NODE_EXTRA_CA_CERTS:-}"';
+  const variables = TRUST_ENV.map((name) => `"\${${name}:-}"`).join(" ");
   const collect = (sources: string, target: string) => [
     `  egress_seen=" "; for egress_file in ${sources}; do`,
     // The CA directory's own files are never a source.
@@ -504,13 +552,14 @@ export function buildEgressTrustScript(): string {
     "  done",
   ];
   return [
-    `if [ -s ${dir}/ca.pem ]; then`,
+    `if ${EGRESS_PROXIED} && [ -s ${dir}/ca.pem ]; then`,
     `  if [ ! -f ${imageRoots} ]; then`,
     `    : > ${imageRoots}.$$`,
     ...collect(
       `${variables} /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem`,
       `${imageRoots}.$$`,
     ).map((line) => `  ${line}`),
+    `    if [ ! -s ${imageRoots}.$$ ]; then cat ${dir}/roots.pem > ${imageRoots}.$$; fi`,
     `    mv ${imageRoots}.$$ ${imageRoots}`,
     "  fi",
     `  cat ${imageRoots} > ${EGRESS_TRUST_BUNDLE}.$$`,

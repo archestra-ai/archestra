@@ -443,6 +443,32 @@ describe("writeBundle", () => {
     assert.equal(statSync(join(liveDir, "bundle.json")).mode & 0o777, 0o600);
   });
 
+  test("takes an MCP server's bundle, which has no platform address", () => {
+    const liveDir = join(mkdtempSync(join(tmpdir(), "egress-")), "live");
+    writeBundle(
+      JSON.stringify({ taskId: "server-1", replacements: [], hosts: [["p", "v", ["api.example.com"], ["x-api-key"]]] }),
+      { liveDir },
+    );
+    assert.equal(statSync(join(liveDir, "bundle.json")).isFile(), true);
+  });
+
+  test("refuses a renewal once another turn holds the Pod", () => {
+    const base = mkdtempSync(join(tmpdir(), "egress-"));
+    const dirs = { liveDir: join(base, "live"), secretDir: join(base, "secret") };
+    const turn = (taskId, value) =>
+      JSON.stringify({ taskId, upstream: "http://p", replacements: [], hosts: [["p", value, ["api.example.com"], ["x-api-key"]]] });
+    writeBundle(turn("turn-1", "first"), dirs);
+    writeBundle(turn("turn-1", "renewed"), { ...dirs, renew: true });
+    writeBundle(turn("turn-2", "next"), dirs);
+    assert.throws(() => writeBundle(turn("turn-1", "late"), { ...dirs, renew: true }), /no longer holds this Pod/);
+    // With nothing stored yet, a renewal has no turn to renew.
+    const empty = mkdtempSync(join(tmpdir(), "egress-"));
+    assert.throws(
+      () => writeBundle(turn("turn-1", "x"), { liveDir: join(empty, "live"), secretDir: join(empty, "secret"), renew: true }),
+      /no longer holds this Pod/,
+    );
+  });
+
   for (const [name, text] of [
     ["not JSON", "nope"],
     ["no taskId", JSON.stringify({ upstream: "http://p", replacements: [] })],
@@ -457,6 +483,11 @@ describe("writeBundle", () => {
     [
       "a header that is not an authentication header",
       JSON.stringify({ taskId: "t", upstream: "http://p", replacements: [["a", "b", ["/v1"], ["anthropic-beta"]]] }),
+    ],
+    ["platform credentials without a platform address", JSON.stringify({ taskId: "t", replacements: [["a", "b", ["/v1"], ["authorization"]]] })],
+    [
+      "CA certificates that are not PEM",
+      JSON.stringify({ taskId: "t", replacements: [], hosts: [["p", "v", ["a.example.com"], ["x-api-key"]]], ca: "not a certificate" }),
     ],
     [
       "a value with a line break",

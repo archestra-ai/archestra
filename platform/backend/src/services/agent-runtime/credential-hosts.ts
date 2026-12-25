@@ -28,14 +28,36 @@ const CREDENTIAL_HEADERS = [
 type CredentialHeader = (typeof CREDENTIAL_HEADERS)[number];
 
 /**
- * github.com as `gh` and git use it: the API, git over HTTPS, release uploads,
- * and raw files of private repositories.
+ * github.com as `gh`, git and package managers use it: the API, git over
+ * HTTPS, release uploads, raw files of private repositories, and GitHub
+ * Packages (the container registry and the npm, Maven, NuGet and RubyGems
+ * registries).
  */
 const GITHUB_COM_HOSTS = [
   "api.github.com",
   "github.com",
   "uploads.github.com",
   "raw.githubusercontent.com",
+  "ghcr.io",
+  "npm.pkg.github.com",
+  "maven.pkg.github.com",
+  "nuget.pkg.github.com",
+  "rubygems.pkg.github.com",
+];
+
+/**
+ * The names GitHub Enterprise Server serves beside its own with subdomain
+ * isolation on: uploads, raw files and its package registries.
+ */
+const GITHUB_ENTERPRISE_SUBDOMAINS = [
+  "uploads",
+  "raw",
+  "containers",
+  "docker",
+  "npm",
+  "maven",
+  "nuget",
+  "rubygems",
 ];
 
 /**
@@ -71,11 +93,21 @@ function serviceHosts(
         return GITHUB_COM_HOSTS;
       // GitHub Enterprise Server serves its API and git from one host.
       const host = httpsHost(definition.githubUrl);
-      return host ? [host] : [];
+      return host
+        ? [
+            host,
+            ...GITHUB_ENTERPRISE_SUBDOMAINS.map(
+              (subdomain) => `${subdomain}.${host}`,
+            ),
+          ]
+        : [];
     }
     case "gitlab_token": {
       const host = httpsHost(definition.gitlabUrl);
-      return host ? [host] : [];
+      if (!host) return [];
+      // GitLab.com's container registry has a name of its own; a
+      // self-managed instance's registry is wherever its admin put it.
+      return host === "gitlab.com" ? [host, "registry.gitlab.com"] : [host];
     }
     default:
       return [];

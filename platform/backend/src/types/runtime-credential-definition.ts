@@ -1,3 +1,4 @@
+import { CREDENTIAL_ALLOWED_HOST_PATTERN } from "@archestra/shared";
 import {
   createInsertSchema,
   createSelectSchema,
@@ -27,7 +28,7 @@ export const CredentialAllowedHostsSchema = z
       .toLowerCase()
       .max(253)
       .regex(
-        /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/,
+        CREDENTIAL_ALLOWED_HOST_PATTERN,
         "Enter a host name such as api.example.com or *.example.com, without a scheme, port or path",
       ),
   )

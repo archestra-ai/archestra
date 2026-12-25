@@ -9,7 +9,6 @@ const egress: McpServerEgress = {
   image: "ghcr.io/archestra-ai/runtime-egress:1.6.0",
   bundle: {
     taskId: "server-1",
-    upstream: "http://archestra-platform:9000",
     replacements: [],
     hosts: [[placeholder, "ghs_real", ["api.github.com"], ["authorization"]]],
   },
@@ -70,7 +69,12 @@ describe("an MCP server holding credentials bound to hosts", () => {
       egress,
       environment: [
         { key: "GITHUB_TOKEN", type: "secret" },
-        { key: "NO_PROXY", type: "plain_text", value: "internal.example.com" },
+        {
+          key: "NO_PROXY",
+          type: "plain_text",
+          // The credential's host must not bypass the sidecar.
+          value: "internal.example.com,.github.com",
+        },
       ],
     }).spec?.template.spec;
 
@@ -114,7 +118,7 @@ describe("an MCP server holding credentials bound to hosts", () => {
     expect(JSON.stringify(pod)).not.toContain("ghs_real");
   });
 
-  test("adds the sidecar to a Deployment written as YAML", () => {
+  test("adds the sidecar to a Deployment written as YAML, for every container", () => {
     const pod = deployment({
       egress,
       yaml: `
@@ -124,14 +128,19 @@ spec:
   template:
     spec:
       containers:
+        - name: worker
+          image: test:latest
         - name: mcp-server
           image: test:latest
 `,
     }).spec?.template.spec;
     expect(pod?.initContainers?.[0]?.name).toBe("runtime-egress");
-    expect(envOf(pod?.containers[0]).HTTPS_PROXY).toBe(
-      "http://127.0.0.1:39392",
-    );
+    // Custom YAML may hand the server's Secret to any container.
+    for (const container of pod?.containers ?? [])
+      expect(envOf(container)).toMatchObject({
+        HTTPS_PROXY: "http://127.0.0.1:39392",
+        SSL_CERT_FILE: "/var/run/archestra-egress/ca/roots.pem",
+      });
   });
 
   test("leaves a server without such credentials as it was", () => {

@@ -23,6 +23,7 @@ import {
   buildEgressVolumes,
   EGRESS_PUBLIC_TRUST_ENV,
   egressProxyEnvironment,
+  podSpecHasEgressSidecar,
 } from "@/k8s/agent-runtime/egress-sidecar";
 import { clusterDnsResolver } from "@/k8s/cluster-dns";
 import { clusterIpFamilyResolver } from "@/k8s/cluster-ip-families";
@@ -1754,15 +1755,44 @@ export default class K8sDeployment {
 
   /**
    * Write the egress sidecar's bundle, with the proxy the server's own
-   * environment names; the Deployment must already be generated.
+   * environment names.
    */
-  private async createEgressSecret(egress: McpServerEgress): Promise<void> {
+  private async writeEgressSecret(
+    egress: McpServerEgress,
+    proxy: string | null,
+  ): Promise<void> {
     await this.upsertSecret(this.getEgressSecretName(), {
       [AGENT_RUNTIME_EGRESS_SECRET_KEY]: JSON.stringify({
         ...egress.bundle,
-        ...(this.egressProxy ? { proxy: this.egressProxy } : {}),
+        ...(proxy ? { proxy } : {}),
       }),
     });
+  }
+
+  /**
+   * Keep a running sidecar's stored bundle current, so a restarted pod gets
+   * the credentials its Secret's placeholders stand for. The proxy was read
+   * from the Deployment's spec when it was created, and stays.
+   */
+  private async refreshEgressSecret(egress: McpServerEgress): Promise<void> {
+    const current = await this.k8sApi
+      .readNamespacedSecret({
+        name: this.getEgressSecretName(),
+        namespace: this.namespace,
+      })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    const stored = current?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    const proxy = stored
+      ? ((
+          JSON.parse(Buffer.from(stored, "base64").toString("utf8")) as {
+            proxy?: string;
+          }
+        ).proxy ?? null)
+      : null;
+    await this.writeEgressSecret(egress, proxy);
   }
 
   private async upsertSecret(
@@ -2253,37 +2283,49 @@ export default class K8sDeployment {
 
   /**
    * Add the egress sidecar to a Deployment, generated or written as YAML: the
-   * sidecar container and its volumes, and in the server's container the
-   * proxy variables and the roots that trust the sidecar's authority. Leaves
-   * a server without credentials bound to hosts alone.
+   * sidecar container and its volumes, and in every container the proxy
+   * variables and the roots that trust the sidecar's authority (custom YAML
+   * may hand the server's Secret to any of them). Leaves a server without
+   * credentials bound to hosts alone.
    */
   private withEgressSidecar(deployment: k8s.V1Deployment): k8s.V1Deployment {
     const pod = deployment.spec?.template.spec;
-    if (!this.egress || !pod) return deployment;
-    const container =
-      pod.containers.find(({ name }) => name === "mcp-server") ??
-      pod.containers[0];
-    if (!container) return deployment;
-    const plain = Object.fromEntries(
-      (container.env ?? []).flatMap(({ name, value }) =>
-        value === undefined ? [] : [[name, value]],
-      ),
+    if (!this.egress || !pod?.containers.length) return deployment;
+    const credentialHosts = (this.egress.bundle.hosts ?? []).flatMap(
+      ([, , hosts]) => hosts,
     );
-    const { env: proxyEnv, proxy } = egressProxyEnvironment(plain);
-    this.egressProxy = proxy;
-    const egressEnv = { ...proxyEnv, ...EGRESS_PUBLIC_TRUST_ENV };
-    container.env = [
-      ...(container.env ?? []).filter(({ name }) => !(name in egressEnv)),
-      ...Object.entries(egressEnv).map(([name, value]) => ({ name, value })),
-    ];
-    container.volumeMounts = [
-      ...(container.volumeMounts ?? []),
-      {
-        name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
-        mountPath: AGENT_RUNTIME_EGRESS_CA_DIR,
-        readOnly: true,
-      },
-    ];
+    this.egressProxy = null;
+    pod.containers.forEach((container, index) => {
+      // A proxy variable may come from the server's Secret: its value is
+      // among the server's environment values.
+      const existing = {
+        ...this.environmentValues,
+        ...Object.fromEntries(
+          (container.env ?? []).flatMap(({ name, value }) =>
+            value === undefined ? [] : [[name, value]],
+          ),
+        ),
+      };
+      const { env: proxyEnv, proxy } = egressProxyEnvironment(
+        existing,
+        credentialHosts,
+      );
+      // The first container is the server, whose proxy the sidecar uses.
+      if (index === 0) this.egressProxy = proxy;
+      const egressEnv = { ...proxyEnv, ...EGRESS_PUBLIC_TRUST_ENV };
+      container.env = [
+        ...(container.env ?? []).filter(({ name }) => !(name in egressEnv)),
+        ...Object.entries(egressEnv).map(([name, value]) => ({ name, value })),
+      ];
+      container.volumeMounts = [
+        ...(container.volumeMounts ?? []),
+        {
+          name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
+          mountPath: AGENT_RUNTIME_EGRESS_CA_DIR,
+          readOnly: true,
+        },
+      ];
+    });
     pod.initContainers = [
       buildEgressSidecar({ image: this.egress.image, credentialsSecret: true }),
       ...(pod.initContainers ?? []),
@@ -3296,6 +3338,40 @@ export default class K8sDeployment {
           );
         }
 
+        // EGRESS SIDECAR: the server's Secret holds placeholders exactly when
+        // its credentials are bound to hosts, and only a pod with the sidecar
+        // can use them. A Deployment from before a credential gained hosts (or
+        // from before the sidecar existed), or one that still runs the sidecar
+        // after losing them, is recreated with the pod it now needs.
+        const hasEgressSidecar = podSpecHasEgressSidecar(
+          existingDeployment.spec?.template?.spec,
+        );
+        if (hasEgressSidecar !== Boolean(this.egress)) {
+          logger.info(
+            { deploymentName: this.deploymentName, hasEgressSidecar },
+            `Deployment ${this.deploymentName} needs ${hasEgressSidecar ? "no" : "an"} egress sidecar; recreating it`,
+          );
+          await lifecycle?.assertOwned?.();
+          await mutate(() =>
+            this.stopDeployment({
+              uidPrecondition: existingDeployment.metadata?.uid ?? true,
+            }),
+          );
+          await this.waitForDeploymentAbsent();
+          // A credential that lost its hosts leaves no copy behind.
+          if (hasEgressSidecar)
+            await mutate(() => this.deleteSecret(this.getEgressSecretName()));
+          return this.startOrCreateDeployment(
+            resolvedImagePullSecretNames,
+            lifecycle,
+          );
+        }
+        const egress = this.egress;
+        if (egress) {
+          await lifecycle?.assertOwned?.();
+          await mutate(() => this.refreshEgressSecret(egress));
+        }
+
         // FOLLOW THE BASE IMAGE: a server on the default base image moves to
         // the one this platform is configured with now, whatever state it is
         // in. A hibernated deployment is patched at zero replicas, so it wakes
@@ -3505,7 +3581,8 @@ export default class K8sDeployment {
         );
         await lifecycle?.assertOwned?.();
         const egress = this.egress;
-        if (egress) await mutate(() => this.createEgressSecret(egress));
+        if (egress)
+          await mutate(() => this.writeEgressSecret(egress, this.egressProxy));
         await lifecycle?.assertOwned?.();
         if (this.hasCredentialBindings) {
           deploymentSpec.metadata ??= {};

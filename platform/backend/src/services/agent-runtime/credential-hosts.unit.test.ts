@@ -6,6 +6,11 @@ const GITHUB_COM = [
   "github.com",
   "uploads.github.com",
   "raw.githubusercontent.com",
+  "ghcr.io",
+  "npm.pkg.github.com",
+  "maven.pkg.github.com",
+  "nuget.pkg.github.com",
+  "rubygems.pkg.github.com",
 ];
 
 function definition(
@@ -68,7 +73,7 @@ describe("hostCredentialBinding", () => {
     },
   );
 
-  it("binds a GitHub Enterprise Server App to its own host", () => {
+  it("binds a GitHub Enterprise Server App to its host and its isolated subdomains", () => {
     expect(
       hostsOf(
         definition({
@@ -76,7 +81,17 @@ describe("hostCredentialBinding", () => {
           githubUrl: "https://GHE.example.com/api/v3",
         }),
       ),
-    ).toEqual(["ghe.example.com"]);
+    ).toEqual([
+      "ghe.example.com",
+      "uploads.ghe.example.com",
+      "raw.ghe.example.com",
+      "containers.ghe.example.com",
+      "docker.ghe.example.com",
+      "npm.ghe.example.com",
+      "maven.ghe.example.com",
+      "nuget.ghe.example.com",
+      "rubygems.ghe.example.com",
+    ]);
   });
 
   it("binds a GitLab token to its instance", () => {
@@ -90,6 +105,14 @@ describe("hostCredentialBinding", () => {
     ).toEqual(["gitlab.example.com"]);
   });
 
+  it("binds a GitLab.com token to GitLab.com and its container registry", () => {
+    expect(
+      hostsOf(
+        definition({ kind: "gitlab_token", gitlabUrl: "https://gitlab.com" }),
+      ),
+    ).toEqual(["gitlab.com", "registry.gitlab.com"]);
+  });
+
   it("adds a definition's own hosts to its service's", () => {
     expect(
       hostsOf(
@@ -101,9 +124,7 @@ describe("hostCredentialBinding", () => {
     ).toEqual([
       "copilot-proxy.githubusercontent.com",
       "github.com",
-      "api.github.com",
-      "uploads.github.com",
-      "raw.githubusercontent.com",
+      ...GITHUB_COM.filter((host) => host !== "github.com"),
     ]);
   });
 

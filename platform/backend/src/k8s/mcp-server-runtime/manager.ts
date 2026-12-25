@@ -5,7 +5,6 @@ import {
 import type * as k8s from "@kubernetes/client-node";
 import { Watch } from "@kubernetes/client-node";
 import config from "@/config";
-// SPDX-SnippetEnd
 import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
   type AgentRuntimeEgressBundle,
@@ -92,6 +91,7 @@ import {
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { McpImagePrepuller } from "./image-prepuller.ee";
+// SPDX-SnippetEnd
 import K8sDeployment, {
   fetchPlatformPodNodeSelector,
   fetchPlatformPodTolerations,
@@ -1013,7 +1013,10 @@ export class McpServerRuntimeManager {
             environment: credentialBindings,
           }));
         const { credentials, egressBundle } = holdCredentialsInSidecar(
-          mcpServer.id,
+          // One pod serves every install of a multitenant catalog.
+          catalogItem?.multitenant && mcpServer.catalogId
+            ? mcpServer.catalogId
+            : mcpServer.id,
           resolvedCredentials,
         );
         if (egressBundle)
@@ -5043,7 +5046,8 @@ export default new McpServerRuntimeManager();
  * the real values, each for the hosts its credential allows.
  */
 function holdCredentialsInSidecar(
-  mcpServerId: string,
+  /** The Deployment's server: the install, or a multitenant catalog. */
+  serverId: string,
   resolved: Awaited<ReturnType<typeof resolveMcpCredentials>>,
 ): {
   credentials: Record<string, string>;
@@ -5054,19 +5058,20 @@ function holdCredentialsInSidecar(
   for (const [key, binding] of Object.entries(resolved.hostBindings)) {
     const value = credentials[key];
     if (!value) continue;
-    const placeholder = hostPlaceholder(key, mcpServerId);
+    const placeholder = hostPlaceholder(key, serverId);
     credentials[key] = placeholder;
     hosts.push([placeholder, value, binding.hosts, binding.headers]);
   }
   if (hosts.length === 0) return { credentials, egressBundle: null };
+  const { ca } = resolveAgentRunEgress();
   return {
     credentials,
     egressBundle: {
-      taskId: mcpServerId,
-      upstream: resolveAgentRunEgress().upstream,
+      taskId: serverId,
       // An MCP server reaches the platform with its own credentials.
       replacements: [],
       hosts,
+      ...(ca ? { ca } : {}),
     },
   };
 }

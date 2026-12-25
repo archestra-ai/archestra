@@ -35,20 +35,25 @@
 // container does, keeps the copy in its own volume across restarts, and
 // resolves every name only from that copy.
 //
-// The bundle `{taskId, upstream, replacements: [[placeholder, value, paths, headers]],
-// hosts?: [[placeholder, value, hostnames, headers]], proxy?}` arrives two ways:
+// The bundle `{taskId, upstream?, replacements: [[placeholder, value, paths, headers]],
+// hosts?: [[placeholder, value, hostnames, headers]], proxy?, ca?}` arrives two ways:
 // - a Secret volume, present when a Pod is created for a run (its first turn);
 // - `write-bundle`, run by the platform over exec for every later turn, when a
 //   renewable credential changes, and for warm Pods. That file wins whenever
 //   it exists, so no clock decides between them.
 // `proxy` is the HTTP proxy the run's environment names, if any: the sidecar
-// connects through it, as the agent would have.
+// connects through it, as the agent would have. `ca` holds extra CA
+// certificates the platform trusts, which the sidecar trusts too for the hosts
+// it adds credentials for. An MCP server's bundle has no `upstream`: it sends
+// nothing to the platform through the sidecar.
 // A bundle with no credentials releases its turn: from then on this Pod
 // refuses that turn's credentials, whichever write arrives last. Releasing an
 // earlier turn leaves a later turn's credentials in place.
 //
 // Subcommands: `serve` (default), `healthcheck` (startup probe),
-// `write-bundle` (reads a bundle on stdin and writes it atomically).
+// `write-bundle` (reads a bundle on stdin and writes it atomically; with
+// `--renew`, only over the same turn's bundle, so a late renewal never
+// replaces a newer turn's).
 
 import {
   existsSync,
@@ -80,7 +85,10 @@ const AUTHORITY_CERT_FILE = "ca.pem";
 const AUTHORITY_KEY_FILE = "ca-key.pem";
 const PUBLIC_ROOTS_FILE = "roots.pem";
 const HEALTH_PATH = "/.archestra-egress/healthz";
-const MAX_BUNDLE_BYTES = 64 * 1024;
+// Room for a company's CA certificates.
+const MAX_BUNDLE_BYTES = 512 * 1024;
+// Leaf certificates kept for reuse.
+const MAX_CERTIFICATES = 256;
 
 // RFC 9110 hop-by-hop headers, plus Host, which is set for the upstream.
 const HOP_BY_HOP = new Set([
@@ -104,8 +112,6 @@ const CREDENTIAL_HEADERS = new Set([
   "x-archestra-virtual-key",
   "x-archestra-runtime-binding",
 ]);
-// The headers a third-party credential may be put into: Authorization in its
-// Bearer, token and Basic forms, and GitLab's own token header.
 // The headers APIs read a credential from: `authorization` after any scheme
 // (or inside Basic), the others as their whole value.
 const HOST_CREDENTIAL_HEADERS = new Set(["authorization", "x-api-key", "api-key", "x-goog-api-key", "private-token"]);
@@ -142,15 +148,18 @@ export function parseBundle(text) {
     throw new Error("bundle must be an object");
   if (typeof bundle.taskId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(bundle.taskId))
     throw new Error("bundle.taskId must be 1-128 letters, digits, dots, dashes or underscores");
-  if (typeof bundle.upstream !== "string")
-    throw new Error("bundle.upstream must be a string");
-  const upstream = new URL(bundle.upstream);
-  if (upstream.protocol !== "http:" && upstream.protocol !== "https:")
-    throw new Error("bundle.upstream must be an http or https URL");
-  if (upstream.search || upstream.hash || upstream.username || upstream.password)
-    throw new Error("bundle.upstream must not carry a query, fragment or user info");
   if (!Array.isArray(bundle.replacements))
     throw new Error("bundle.replacements must be an array");
+  let upstream = null;
+  if (bundle.upstream !== undefined || bundle.replacements.length > 0) {
+    if (typeof bundle.upstream !== "string")
+      throw new Error("bundle.upstream must be a string");
+    upstream = new URL(bundle.upstream);
+    if (upstream.protocol !== "http:" && upstream.protocol !== "https:")
+      throw new Error("bundle.upstream must be an http or https URL");
+    if (upstream.search || upstream.hash || upstream.username || upstream.password)
+      throw new Error("bundle.upstream must not carry a query, fragment or user info");
+  }
   for (const entry of bundle.replacements) {
     if (
       !Array.isArray(entry) ||
@@ -193,7 +202,16 @@ export function parseBundle(text) {
     if (proxy.protocol !== "http:" || proxy.pathname.replace(/\/+$/, "") || proxy.search || proxy.hash)
       throw new Error("bundle.proxy must be an http://host:port URL");
   }
-  return { taskId: bundle.taskId, upstream, replacements: bundle.replacements, hosts, proxy };
+  let ca = null;
+  if (bundle.ca !== undefined && bundle.ca !== null) {
+    if (
+      typeof bundle.ca !== "string" ||
+      !/^(?:\s*-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----)+\s*$/.test(bundle.ca)
+    )
+      throw new Error("bundle.ca must hold PEM certificates");
+    ca = bundle.ca;
+  }
+  return { taskId: bundle.taskId, upstream, replacements: bundle.replacements, hosts, proxy, ca };
 }
 
 /**
@@ -226,8 +244,10 @@ function releasedMarker(liveDir, taskId) {
  * touches another turn's bundle and a late delivery of the released turn
  * forwards nothing in either order.
  */
-export function writeBundle(text, { liveDir = LIVE_DIR } = {}) {
+export function writeBundle(text, { liveDir = LIVE_DIR, secretDir = SECRET_DIR, renew = false } = {}) {
   const bundle = parseBundle(text);
+  if (renew && readStoredBundle({ liveDir, secretDir })?.taskId !== bundle.taskId)
+    throw new Error(`turn ${bundle.taskId} no longer holds this Pod; its renewal is refused`);
   mkdirSync(liveDir, { recursive: true, mode: 0o700 });
   const released = releasedMarker(liveDir, bundle.taskId);
   if (bundle.replacements.length === 0 && bundle.hosts.length === 0) {
@@ -404,7 +424,7 @@ function snapshotLookup(snapshot) {
  * agent's trust, set up once, stays valid. Its certificate is written to the
  * shared directory on every start, in case the agent replaced it.
  */
-export function loadAuthority({ liveDir = LIVE_DIR, caDir = CA_DIR } = {}) {
+export function loadAuthority({ liveDir = LIVE_DIR, caDir = CA_DIR, extraCa = null } = {}) {
   const certFile = join(liveDir, AUTHORITY_CERT_FILE);
   const keyFile = join(liveDir, AUTHORITY_KEY_FILE);
   let authority;
@@ -425,8 +445,11 @@ export function loadAuthority({ liveDir = LIVE_DIR, caDir = CA_DIR } = {}) {
   };
   publish(AUTHORITY_CERT_FILE, authority.cert);
   // For a workload that cannot build its own bundle (no shell at start):
-  // the public roots Node ships, and the authority.
-  publish(PUBLIC_ROOTS_FILE, `${[...rootCertificates, authority.cert.trim()].join("\n")}\n`);
+  // the public roots Node ships, the platform's extra CAs, and the authority.
+  publish(
+    PUBLIC_ROOTS_FILE,
+    `${[...rootCertificates, ...(extraCa ? [extraCa.trim()] : []), authority.cert.trim()].join("\n")}\n`,
+  );
   return authority;
 }
 
@@ -620,22 +643,33 @@ export function createProxyServer({
   upstreamPort = 443,
 } = {}) {
   const lookup = snapshotLookup(resolverSnapshot({ liveDir, hostsFile, resolvFile }));
-  const authority = loadAuthority({ liveDir, caDir });
+  let startBundle = null;
+  try {
+    startBundle = readBundle({ liveDir, secretDir });
+  } catch (error) {
+    // Each request reads the bundle again and answers its error.
+    logError("the credential bundle could not be read", error);
+  }
+  const authority = loadAuthority({ liveDir, caDir, extraCa: startBundle?.ca ?? null });
   const certificates = new Map();
   const contextFor = (host) => {
     const cached = certificates.get(host);
     if (cached && cached.notAfter.getTime() - Date.now() > 60 * 60 * 1000) return cached.context;
     const issued = issueServerCertificate(authority, host);
     const context = createSecureContext({ cert: issued.cert, key: issued.key });
+    // Bounded: a wildcard host allows any number of names.
+    certificates.delete(host);
+    if (certificates.size >= MAX_CERTIFICATES) certificates.delete(certificates.keys().next().value);
     certificates.set(host, { context, notAfter: issued.notAfter });
     return context;
   };
   const agents = new Map();
-  const agentFor = (proxy) => {
-    const key = proxy?.href ?? "";
+  const agentFor = (proxy, ca) => {
+    const key = `${proxy?.href ?? ""}\n${ca ?? ""}`;
     let agent = agents.get(key);
     if (!agent) {
-      agent = new DialingAgent({ proxy, lookup, ca: upstreamCa });
+      const trust = upstreamCa ?? (ca ? [...rootCertificates, ca] : undefined);
+      agent = new DialingAgent({ proxy, lookup, ca: trust });
       agents.set(key, agent);
     }
     return agent;
@@ -649,6 +683,10 @@ export function createProxyServer({
       return sendJson(response, 400, { error: "Requests through this proxy must name a path." });
     if (request.headers.upgrade)
       return sendJson(response, 501, { error: "Protocol upgrades are not forwarded." });
+    // TRACE would echo the request, credential included, back to the
+    // workload. (Node's parser already refuses TRACK, which it does not know.)
+    if (request.method === "TRACE")
+      return sendJson(response, 405, { error: "TRACE is not forwarded." });
     let bundle;
     try {
       bundle = readBundle({ liveDir, secretDir });
@@ -670,7 +708,7 @@ export function createProxyServer({
       path: request.url,
       method: request.method,
       headers,
-      agent: agentFor(bundle?.proxy ?? null),
+      agent: agentFor(bundle?.proxy ?? null, bundle?.ca ?? null),
     });
     upstreamRequest.on("response", (upstreamResponse) => {
       response.writeHead(
@@ -799,6 +837,10 @@ export function createEgressServer({
       });
 
     const { upstream, replacements } = bundle;
+    if (!upstream)
+      return sendJson(response, 404, {
+        error: "This sidecar forwards nothing to the Archestra platform.",
+      });
     const basePath = upstream.pathname.replace(/\/+$/, "");
     const target = new URL(`${upstream.origin}${basePath}${request.url}`);
     if (target.origin !== upstream.origin)
@@ -908,7 +950,7 @@ async function main(command = "serve") {
   if (command === "healthcheck") return healthcheck();
   if (command === "write-bundle") {
     try {
-      writeBundle(await readStdin());
+      writeBundle(await readStdin(), { renew: process.argv.includes("--renew") });
     } catch (error) {
       logError("the credential bundle was not written", error);
       process.exit(1);

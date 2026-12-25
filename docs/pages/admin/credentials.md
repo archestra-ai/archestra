@@ -49,7 +49,9 @@ An agent or MCP server that holds a token can send it anywhere. A buggy library,
 - Their HTTPS requests go through a sidecar in the same pod. It puts the real value in place of the placeholder only on requests to an allowed host, in `Authorization` or an API key header (`x-api-key`, `api-key`, `x-goog-api-key`, `private-token`).
 - A request to any other host carries only the placeholder.
 
-GitHub App, GitHub user, and GitLab credentials always include their own service's hosts, so they are protected without a setting. Enter hosts one per line, such as `api.openai.com`. `*.example.com` matches any name under `example.com`. Leave the field empty to give workloads the value itself. A change applies to the next agent run and the next MCP server start.
+GitHub App, GitHub user, and GitLab credentials always include their own service's hosts, so they are protected without a setting. Enter hosts one per line, such as `api.openai.com`. `*.example.com` matches any name under `example.com`. Leave the field empty to give workloads the value itself. A change applies to the next agent run, and to an MCP server when it or the platform restarts.
+
+If a host uses a private CA, or your network inspects TLS, add its CA to the platform's `NODE_EXTRA_CA_CERTS`: the sidecar trusts the same certificates the platform does.
 
 This protects tokens sent over HTTPS on port 443 by clients that use `HTTPS_PROXY`, which Archestra sets for you. It cannot protect a database password, AWS keys (clients sign with them rather than send them), SSH keys, or values typed into an MCP installation instead of saved as a credential. A client that ignores the proxy, pins certificates, or brings its own CA store gets a refusal from the service, never the real value.
 

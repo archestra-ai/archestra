@@ -141,6 +141,7 @@ describe("the HTTPS proxy", () => {
   let proxyPort;
   let echo;
   let echoPort;
+  let names;
 
   before(async () => {
     seen = [];
@@ -191,8 +192,9 @@ describe("the HTTPS proxy", () => {
     writeFileSync(hostsFile, "127.0.0.1 api.github.test github.test gitlab.test other.test\n");
     const resolvFile = join(base, "resolv.conf");
     writeFileSync(resolvFile, "nameserver 127.0.0.1\n");
+    names = { hostsFile, resolvFile };
     writeBundle(JSON.stringify({ taskId: TASK, upstream: "http://127.0.0.1:1", replacements: PLATFORM, hosts: HOSTS }), dirs);
-    proxy = createProxyServer({ ...dirs, hostsFile, resolvFile, upstreamCa: upstreamAuthority.cert, upstreamPort });
+    proxy = createProxyServer({ ...dirs, ...names, upstreamCa: upstreamAuthority.cert, upstreamPort });
     proxy.listen(0, "127.0.0.1");
     await once(proxy, "listening");
     proxyPort = proxy.address().port;
@@ -274,6 +276,40 @@ describe("the HTTPS proxy", () => {
       400,
     );
     assert.equal(seen.length, 0);
+  });
+
+  test("refuses TRACE and TRACK, which would echo the credential back", async () => {
+    for (const [method, status] of [
+      ["TRACE", 405],
+      ["TRACK", 400],
+    ]) {
+      const response = await viaProxy({
+        host: "api.github.test",
+        raw: `${method} / HTTP/1.1\r\nHost: api.github.test\r\nAuthorization: token ${GITHUB_PLACEHOLDER}\r\nConnection: close\r\n\r\n`,
+      });
+      assert.equal(response.status, status, method);
+    }
+    assert.equal(seen.length, 0);
+  });
+
+  test("trusts the bundle's CA certificates for a host behind a private CA, and only then", async () => {
+    // A sidecar with no test override: the public roots, plus the bundle's CA.
+    const reach = async (bundle) => {
+      writeBundle(JSON.stringify(bundle), dirs);
+      proxy.close();
+      proxy = createProxyServer({ ...dirs, ...names, upstreamPort });
+      proxy.listen(0, "127.0.0.1");
+      await once(proxy, "listening");
+      proxyPort = proxy.address().port;
+      return viaProxy({ host: "api.github.test", headers: { Authorization: `token ${GITHUB_PLACEHOLDER}` } });
+    };
+    const base = { taskId: TASK, upstream: "http://127.0.0.1:1", replacements: PLATFORM, hosts: HOSTS };
+    assert.equal((await reach(base)).status, 502);
+    assert.equal(seen.length, 0);
+    assert.equal((await reach({ ...base, ca: upstreamAuthority.cert })).status, 200);
+    assert.equal(seen.at(-1).authorization, `token ${GITHUB_TOKEN}`);
+    // Workloads without a shell of their own trust it too.
+    assert.ok(readFileSync(join(dirs.caDir, "roots.pem"), "utf8").includes(upstreamAuthority.cert.trim()));
   });
 
   test("passes a redirect back without following it", async () => {

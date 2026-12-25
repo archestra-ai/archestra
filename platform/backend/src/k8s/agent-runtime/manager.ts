@@ -78,6 +78,7 @@ import {
   emptyEgressBundle,
   isEgressPlaceholder,
   podSpecHasEgressSidecar,
+  RENEW_EGRESS_BUNDLE_COMMAND,
   WRITE_EGRESS_BUNDLE_COMMAND,
 } from "./egress-sidecar";
 import {
@@ -839,6 +840,10 @@ class AgentRuntimeManager {
         : [],
     );
     const renewed = new Map<string, string>();
+    // A sidecar-held credential whose entry changes: the sidecar is handed
+    // the stored bundle again even when its value is unchanged, in case an
+    // earlier pass stored it but could not deliver it.
+    let heldChanged = false;
     let changed = false;
     // Personal connections that stopped working on this pass and whose owner
     // has not been told yet.
@@ -889,6 +894,7 @@ class AgentRuntimeManager {
       // of 0 already stops the image's readers from using it.
       if (held !== undefined && next?.value && next.value !== held)
         renewed.set(current.value, next.value);
+      if (held !== undefined) heldChanged = true;
       bundle.credentials[key] = {
         ...current,
         credentialId: current.credentialId,
@@ -905,7 +911,7 @@ class AgentRuntimeManager {
     // The sidecar gets the renewed value before the file announces its
     // expiry; if it cannot, the file keeps the old expiry and the next pass
     // tries again while the old value is still valid.
-    if (renewed.size > 0 && egressBundle)
+    if (heldChanged && egressBundle)
       await this.renewEgressCredentials(session, egressBundle, renewed);
     const patched = await clients.coreApi
       .patchNamespacedSecret(
@@ -2057,17 +2063,23 @@ class AgentRuntimeManager {
       });
   }
 
-  /** Hand the sidecar a bundle. Its own copy wins over the Secret it mounts. */
+  /**
+   * Hand the sidecar a bundle. Its own copy wins over the Secret it mounts.
+   * A renewal is refused by a sidecar that holds another turn by then.
+   */
   private async deliverEgressBundle(params: {
     session: AgentRunRecord;
     podName: string;
     bundle: Buffer;
+    renew?: boolean;
   }): Promise<void> {
     await this.execInPod({
       session: params.session,
       podName: params.podName,
       container: AGENT_RUNTIME_EGRESS_CONTAINER_NAME,
-      command: WRITE_EGRESS_BUNDLE_COMMAND,
+      command: params.renew
+        ? RENEW_EGRESS_BUNDLE_COMMAND
+        : WRITE_EGRESS_BUNDLE_COMMAND,
       stdin: NodeReadable.from([params.bundle]),
     });
   }
@@ -2298,6 +2310,7 @@ class AgentRuntimeManager {
         session,
         podName: pod.metadata.name,
         bundle: Buffer.from(text),
+        renew: true,
       });
   }
 

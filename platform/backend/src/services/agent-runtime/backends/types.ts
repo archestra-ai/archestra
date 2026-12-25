@@ -36,6 +36,11 @@ export type AgentRunEgress = {
   image: string;
   /** Platform base URL, without a trailing slash. */
   upstream: string;
+  /**
+   * The extra CA certificates the platform trusts (PEM), which the sidecar
+   * also trusts for the hosts it adds credentials for.
+   */
+  ca?: string;
 };
 
 export type AgentRunLaunchSpec = {

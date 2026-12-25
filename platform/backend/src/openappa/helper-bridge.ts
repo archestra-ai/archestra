@@ -546,7 +546,8 @@ class OpenAppaHelperBridge {
    * battery on one server always uses that one. On several, a consult about a
    * tool call, or about the result of one, uses the server that carries the
    * tool. A consult about no call, such as who is in an audience, names none
-   * of them: `any`.
+   * of them: `any`. So does a consult of a sanitizer, an authority or a context
+   * provider about a tool that none of them carries.
    */
   private async consultedServer(params: {
     install: {
@@ -571,8 +572,13 @@ class OpenAppaHelperBridge {
         .filter((tool) => parseFullToolName(tool.name).serverName === prefix)
         .map((tool) => tool.catalogId),
     );
-    return carrier && rivals.length === 0
-      ? { kind: "server", catalogId: carrier }
+    if (carrier && rivals.length === 0)
+      return { kind: "server", catalogId: carrier };
+    // A check is asked only about calls that a rule routes to it. Every other
+    // helper is also asked about the tools of other servers, and no connection
+    // to one of the battery's servers is the person's own for those.
+    return !carrier && consultKind(params.request) !== "annotation"
+      ? { kind: "any" }
       : { kind: "unknown" };
   }
 
@@ -700,8 +706,8 @@ function consultToolPrefix(request: string): string | null {
 
 /**
  * Where a consult names the tool. A check of a call is sent the call. A
- * sanitizer of a call or of its result, and an authority, are sent the name of
- * the tool beside what they judge.
+ * sanitizer of a call or of its result, an authority and a context provider
+ * are sent the name of the tool beside what they judge.
  */
 const ConsultedCallSchema = z.object({
   artifact: z.union([

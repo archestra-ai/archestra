@@ -970,18 +970,25 @@ describe("battery helper bridge", () => {
             statusCode: 200,
             own: `key-for-${prefix}`,
           });
-        expect(await ask(result("other"))).toMatchObject({ statusCode: 409 });
-        // A sanitizer of something else names no tool.
+        // A sanitizer of something else names no tool. A sanitizer and an
+        // authority are also asked about the tools of other servers. No
+        // connection is the person's own for those, so the shared key answers.
         const unnamed = {
           version: 1,
           kind: "sanitizer",
           artifact: { body: "" },
         };
-        expect(await ask(unnamed)).toMatchObject({
-          statusCode: 200,
-          own: undefined,
-          shared: "shared-key",
-        });
+        const judged = {
+          version: 1,
+          kind: "authority",
+          artifact: { tool: "mcp/other/own", arguments: {}, requirements: [] },
+        };
+        for (const about of [unnamed, result("other"), judged])
+          expect(await ask(about)).toMatchObject({
+            statusCode: 200,
+            own: undefined,
+            shared: "shared-key",
+          });
       });
 
       test("a question about no call is for the shared key alone", async ({

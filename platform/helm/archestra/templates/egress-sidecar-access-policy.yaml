@@ -1,0 +1,68 @@
+{{- /*
+The runtime-egress sidecar of Agent Runtime and MCP server pods holds the
+credentials their workload only sees as placeholders. This policy keeps people
+out of it: no exec or attach into it, and no debug container that targets it or
+mounts its credential volumes. The platform's ServiceAccount delivers
+credentials over exec, so it is exempt.
+*/}}
+{{- $policy := .Values.archestra.orchestrator.kubernetes.egressSidecarAccessPolicy }}
+{{- if and .Values.archestra.orchestrator.enabled $policy.enabled (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- $name := printf "%s-egress-sidecar-access" (include "archestra-platform.fullname" .) }}
+{{- $namespaces := concat (include "archestra-platform.activeWorkloadNamespaces" . | fromJsonArray) (include "archestra-platform.retiredWorkloadNamespaces" . | fromJsonArray) | uniq }}
+{{- $platform := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "archestra-platform.serviceAccountName" .) }}
+{{- $exemptUsers := prepend ($policy.exemptUsers | default (list)) $platform }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "archestra-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  matchConditions:
+    - name: not-exempt
+      expression: >-
+        !({{ $exemptUsers | toJson }}.exists(u, u == request.userInfo.username)) &&
+        !({{ $policy.exemptGroups | default (list) | toJson }}.exists(g, g in request.userInfo.groups))
+  validations:
+    - expression: >-
+        request.subResource == 'ephemeralcontainers' ||
+        !has(object.container) || object.container != 'runtime-egress'
+      message: The runtime-egress container holds credentials this pod's workload must not see, so exec and attach into it are denied.
+      reason: Forbidden
+    - expression: >-
+        request.subResource != 'ephemeralcontainers' ||
+        !has(object.spec.ephemeralContainers) ||
+        object.spec.ephemeralContainers.all(c,
+          (has(oldObject.spec.ephemeralContainers) && oldObject.spec.ephemeralContainers.exists(o, o.name == c.name)) ||
+          ((!has(c.targetContainerName) || c.targetContainerName != 'runtime-egress') &&
+           (!has(c.volumeMounts) || c.volumeMounts.all(m, !(m.name in ['runtime-egress-credentials', 'runtime-egress-live'])))))
+      message: A debug container may not target the runtime-egress container or mount its credential volumes.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "archestra-platform.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ $namespaces | toJson }}
+{{- end }}

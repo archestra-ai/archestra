@@ -82,6 +82,24 @@ Disabling an existing DNS reader grant does not guarantee Helm removes its Role 
 
 On EKS Auto Mode, check that workload DNS lookups succeed after deployment. If no resolver can be determined, [egress policies](/docs/admin/deployment/networking#enforce-workload-egress) omit the DNS bootstrap exception rather than allowing port 53 to arbitrary destinations.
 
+### Keep People Out of the Credential Sidecar
+
+Agent Runtime and MCP server pods run a `runtime-egress` sidecar that holds credentials their workload only sees as placeholders. On clusters with the `ValidatingAdmissionPolicy` API (Kubernetes 1.30 or later), the chart adds a cluster-scoped policy and binding that deny `kubectl exec` and `kubectl attach` into that container, and debug containers that target it or mount its credential volumes, in every namespace the platform runs workloads in. Only the platform's service account is exempt.
+
+The installer and any GitOps project must be allowed to manage `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` objects. To let a break-glass user or group in, list them; to leave the policy out, turn it off:
+
+```yaml
+archestra:
+  orchestrator:
+    kubernetes:
+      egressSidecarAccessPolicy:
+        enabled: true
+        exemptUsers: []
+        exemptGroups: [] # For example, a break-glass group.
+```
+
+The policy does not stop anyone who can read Secrets in those namespaces, because the sidecar's credentials are in a Secret. Grant exec and Secret access separately.
+
 ### Verify the Installation
 
 Confirm the rollout completes, then forward the service port for a local check before configuring ingress:

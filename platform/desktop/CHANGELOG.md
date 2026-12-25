@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.15](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.14...archestra-desktop-v0.5.15) (2026-12-24)
+
+
+### Features
+
+* **connect:** connect Antigravity with the archestra program on macOS, Linux and Windows ([#12935](https://github.com/archestra-ai/archestra/issues/12935)) ([9cf03ad](https://github.com/archestra-ai/archestra/commit/9cf03ad25e9ccce403d382663fa878b6106a11b4))
+* **nocturne:** decide on idle rule text and attach tested guardrails rules to handoffs ([#12896](https://github.com/archestra-ai/archestra/issues/12896)) ([86f05f3](https://github.com/archestra-ai/archestra/commit/86f05f384bcd9f2078233bf2e2ed6a9560e373dc))
+
+
+### Bug Fixes
+
+* **connect:** set an app up again when its setup ended with a deleted provider key ([#12932](https://github.com/archestra-ai/archestra/issues/12932)) ([ec7efbe](https://github.com/archestra-ai/archestra/commit/ec7efbe0ee6d4a85e7d12adb23bb84d9bc0b39e1))
+* **connect:** stop showing an app as connected when its setup no longer works ([#12946](https://github.com/archestra-ai/archestra/issues/12946)) ([32653c8](https://github.com/archestra-ai/archestra/commit/32653c8643ee89b367498bd12f7f04b388de826a))
+* **desktop:** a settings file deleted during a connect does not come back ([#12852](https://github.com/archestra-ai/archestra/issues/12852)) ([8bad722](https://github.com/archestra-ai/archestra/commit/8bad7221b4eab6626047c4bfcea8bbbe9782fd31))
+* **desktop:** a settings file deleted during the settle stays deleted ([#12851](https://github.com/archestra-ai/archestra/issues/12851)) ([02e5103](https://github.com/archestra-ai/archestra/commit/02e51035c3b2911e52983c71a1ed4650ec88c759))
+* **desktop:** make one macOS Keychain call at a time ([#12883](https://github.com/archestra-ai/archestra/issues/12883)) ([df25834](https://github.com/archestra-ai/archestra/commit/df2583465f8909643bd8d9c36835617d44c5cca7))
+
 ## [0.5.14](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.13...archestra-desktop-v0.5.14) (2026-12-23)
 
 

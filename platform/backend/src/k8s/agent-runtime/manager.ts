@@ -142,6 +142,7 @@ import {
   type AgentRuntimeStartupProgressReporter,
   attachingProgress,
   describeAgentRuntimeStartupProgress,
+  describeSandboxWithoutPod,
   hasAgentRuntimeImagePullFailure,
   isSameAgentRuntimeStartupProgress,
   podHasNotStarted,
@@ -2704,9 +2705,21 @@ done`
       lastProgress = progress;
       await delay(AGENT_RUNTIME_INPUT_STAGING_POLL_MS);
     }
+    // Without a pod there is no pod status to explain the wait; the sandbox
+    // controller that should have created one says why on the sandbox.
+    const noPod = lastPod
+      ? null
+      : describeSandboxWithoutPod(
+          await readWorkspaceSandbox({
+            api: this.requireClients().customObjectsApi,
+            namespace: params.session.runtimeScope,
+            name: agentRuntimeNames(params.session.workloadName).sandbox,
+            bypassCache: true,
+          }).catch(() => null),
+        );
     throw tagAgentRunFailure(
       new Error(
-        `${params.timeoutMessage} within ${config.agentRuntime.podStartTimeoutSeconds} seconds.${lastProgress ? ` Last observed startup step: ${lastProgress.message}.` : ""}`,
+        `${params.timeoutMessage} within ${config.agentRuntime.podStartTimeoutSeconds} seconds.${lastProgress ? ` Last observed startup step: ${lastProgress.message}.` : ""}${noPod ? ` ${noPod}` : ""}`,
       ),
       hasAgentRuntimeImagePullFailure(lastPod)
         ? "pod.image_pull"

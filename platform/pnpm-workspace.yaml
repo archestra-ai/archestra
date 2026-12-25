@@ -82,7 +82,7 @@ overrides:
   # HIGH, fragment slices pinning TCP reads in memory) is fixed by 0.8.2.
   # CVE-2026-144302 (GHSA-pgmr-8h6h-x8vv, data after Close) and CVE-2026-144303
   # (GHSA-mxfr-rg9v-vp3c, data in the headers' TCP chunk) are fixed by 0.8.3.
-  websocket-driver: 0.8.3
+  websocket-driver: '>=0.8.3 <1'
   # Nothing here uses Next.js. better-auth names it as an optional peer, and
   # pnpm would install it for that alone: about 300 MB with its compiler
   # binary. `-` leaves it out of the dependency graph.
@@ -109,13 +109,12 @@ overrides:
   # CVE-2026-77301 (HIGH, excessive memory allocation) fixed in 0.6.1.
   adm-zip: 0.6.1
   # CVE-2026-116689: preserve cross-realm sensitiveHeaders on redirects.
-  # Pin the reviewed security patch while it is inside the 7-day window.
-  follow-redirects: 1.16.2
+  # Fixed in 1.16.2.
+  follow-redirects: '>=1.16.2 <2'
   # CVE-2026-137199 (CRITICAL) and GHSA-w3gc-668g-rf8f: command injection
   # through batch files on Windows. Linux images never take that path, but
-  # the release scan fails on the unfixed version. Pin the reviewed security
-  # patch while it is inside the 7-day window.
-  cross-spawn: 7.1.2
+  # the release scan fails on the unfixed version. Fixed in 7.1.2.
+  cross-spawn: '>=7.1.2 <8'
   mdast-util-to-hast: 13.2.1
   express: 5.2.0
   express-rate-limit: 8.3.1
@@ -343,26 +342,6 @@ verifyDepsBeforeRun: false
 # 10080 minutes = 7 days.
 # https://daniakash.com/posts/simplest-supply-chain-defense/
 minimumReleaseAge: 10080
-# CVE-2026-106445 / CVE-2026-106446: urgent Handlebars security fix.
-# Published 2026-10-05; remove after 2026-10-12 22:38 UTC (7-day window).
-minimumReleaseAgeExclude:
-  # CVE-2026-116689: exact urgent fix published 2026-10-25 21:32:26 UTC.
-  # Remove after 2026-11-01 21:32:26 UTC when the 7-day window clears.
-  - follow-redirects@1.16.2
-  - handlebars@4.7.10
-  # CVE-2026-111181: exact urgent fix published 2026-10-22 11:39:38 UTC.
-  # Remove after 2026-10-29 11:39:38 UTC when the 7-day window clears.
-  - body-parser@2.4.0
-  # CVE-2026-137199: exact urgent fix published 2026-11-29 03:57:00 UTC.
-  # Remove after 2026-12-06 03:57:00 UTC when the 7-day window clears.
-  - cross-spawn@7.1.2
-  # CVE-2026-140001 to CVE-2026-140005: exact urgent fix published 2026-11-26 17:29:02 UTC.
-  # Remove after 2026-12-03 17:29:02 UTC when the 7-day window clears.
-  - websocket-driver@0.8.1
-  # CVE-2026-140000, CVE-2026-144302 and CVE-2026-144303: exact urgent fix
-  # published 2026-12-01 19:39:02 UTC.
-  # Remove after 2026-12-08 19:39:02 UTC when the 7-day window clears.
-  - websocket-driver@0.8.3
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

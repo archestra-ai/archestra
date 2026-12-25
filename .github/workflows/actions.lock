@@ -180,7 +180,7 @@ workflows:
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
-        - 'taiki-e/install-action@v2.90.19'
+        - 'taiki-e/install-action@v2.91.3'
     '.github/workflows/platform-e2e-tests.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'
@@ -264,12 +264,12 @@ workflows:
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
         - 'archestra-ai/.github@v1.50.0'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
-    '.github/workflows/warm-e2e-image-caches.yml':
-        - 'actions/cache@v6.1.0'
-        - 'actions/checkout@v7.0.1'
     '.github/workflows/warm-desktop-check-caches.yml':
         - 'actions/checkout@v7.0.1'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
+    '.github/workflows/warm-e2e-image-caches.yml':
+        - 'actions/cache@v6.1.0'
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/warm-rust-check-caches.yml':
         - 'actions/checkout@v7.0.1'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
@@ -544,8 +544,8 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@v2.90.19':
-        ref: 'v2.90.19'
-        commit: 'sha1-b1bff72f9b577aab3eca17ec2d85fb5926c2c457'
+    'taiki-e/install-action@v2.91.3':
+        ref: 'v2.91.3'
+        commit: 'sha1-501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c'
         owner_id: 43724913
         repo_id: 442947557

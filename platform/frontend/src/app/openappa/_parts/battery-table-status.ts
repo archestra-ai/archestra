@@ -22,8 +22,37 @@ export function batteryTableStatus(
     case "active":
     case "unrouted":
     case "refused":
-      return "configured";
+      // A shared key that can be chosen is a credential the battery waits for.
+      // A battery that names none has nothing to choose, so its status stays.
+      return battery.missingSharedKey?.variable ? "credential" : "configured";
   }
+}
+
+/**
+ * What a battery on more than one MCP server cannot do without its shared key,
+ * and the way out; null when it lacks none. The table sends the reader to the
+ * battery's dialog, and the dialog to the row under the notice.
+ */
+export function missingSharedKeyNote(
+  battery: PolicyBattery | null,
+  place: "table" | "dialog",
+): string | null {
+  const missing = battery?.missingSharedKey;
+  if (!battery || !missing) return null;
+  if (missing.variable === null)
+    return "This battery reads each person's own key and has no shared key. With more than one MCP server attached, it cannot look up who is in an audience, so changes to data that other people can see can be stopped. No credential fixes this. Keep the battery on one server, or add a shared key to its package.";
+  const label = battery.credentialNotes.find(
+    (note) => note.variable === missing.variable,
+  )?.label;
+  const name = label ? `${label} (${missing.variable})` : missing.variable;
+  const needs = `With more than one MCP server attached, this battery needs the shared key ${name}.`;
+  if (missing.key !== null)
+    return `${needs} The credential ${missing.key} has no value for the organization, so changes to data that other people can see are stopped. ${ADD_VALUE}`;
+  return `${needs} Until it is set, changes to data that other people can see are stopped. ${
+    place === "table"
+      ? "Open the battery and choose a credential for it under Credentials."
+      : "Choose a credential for it below."
+  }`;
 }
 
 const ADD_VALUE = "Add the value in Settings › Credentials.";
@@ -41,6 +70,9 @@ export function batteryStatusHint(params: {
   const { credentials, servers } = battery;
   switch (batteryTableStatus(battery)) {
     case "credential": {
+      // Its own credentials are set: the one it waits for is the shared key.
+      if (battery.status !== "missing_credentials")
+        return missingSharedKeyNote(battery, "table");
       if (credentials.some(({ key, optional }) => key === null && !optional))
         return "Choose a credential for this battery. Open the battery and select one under Credentials.";
       return credentials.length === 1
@@ -64,6 +96,7 @@ export function batteryStatusHint(params: {
         : 'The tools of an attached MCP server have "__" in their prefix. Batteries cannot check these tools.';
     }
     case "configured":
+      return missingSharedKeyNote(battery, "table");
     case "not_configured":
       return null;
   }

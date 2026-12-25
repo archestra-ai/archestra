@@ -28042,6 +28042,202 @@ export type UpdateAgentRunResponses = {
 
 export type UpdateAgentRunResponse = UpdateAgentRunResponses[keyof UpdateAgentRunResponses];
 
+export type GetAgentRunOpenappaReviewData = {
+    body?: never;
+    path: {
+        taskId: string;
+    };
+    query?: never;
+    url: '/api/agent-runs/{taskId}/openappa-review';
+};
+
+export type GetAgentRunOpenappaReviewErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetAgentRunOpenappaReviewError = GetAgentRunOpenappaReviewErrors[keyof GetAgentRunOpenappaReviewErrors];
+
+export type GetAgentRunOpenappaReviewResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        offerId: string;
+        /**
+         * Names the review as shown; an answer must repeat it
+         */
+        digest: string;
+        text: string;
+        tool: string | null;
+        /**
+         * The call's arguments as JSON
+         */
+        arguments: string | null;
+        /**
+         * What approving also accepts; null when only `text` says it
+         */
+        coverage: Array<string> | null;
+        expiresAt: string;
+    } | null;
+};
+
+export type GetAgentRunOpenappaReviewResponse = GetAgentRunOpenappaReviewResponses[keyof GetAgentRunOpenappaReviewResponses];
+
+export type DecideAgentRunOpenappaReviewData = {
+    body: {
+        offerId: string;
+        digest: string;
+        decision: 'approve' | 'deny';
+    };
+    path: {
+        taskId: string;
+    };
+    query?: never;
+    url: '/api/agent-runs/{taskId}/openappa-review';
+};
+
+export type DecideAgentRunOpenappaReviewErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type DecideAgentRunOpenappaReviewError = DecideAgentRunOpenappaReviewErrors[keyof DecideAgentRunOpenappaReviewErrors];
+
+export type DecideAgentRunOpenappaReviewResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        offerId: string;
+        decision: 'approve' | 'deny';
+    };
+};
+
+export type DecideAgentRunOpenappaReviewResponse = DecideAgentRunOpenappaReviewResponses[keyof DecideAgentRunOpenappaReviewResponses];
+
 export type ContinueAgentRunData = {
     body: {
         message?: string;
@@ -127579,7 +127775,7 @@ export type GetMcpOAuthClientMetadataDocumentResponses = {
     200: {
         client_id: string;
         client_name: string;
-        client_uri: string;
+        client_uri?: string;
         redirect_uris: Array<string>;
         grant_types: Array<string>;
         response_types: Array<string>;
@@ -131255,6 +131451,10 @@ export type GetOpenappaPolicyDeclarationsResponses = {
             principalFallbacks: {
                 [key: string]: string;
             };
+            missingSharedKey: {
+                variable: string | null;
+                key: string | null;
+            } | null;
             credentialNotes: Array<{
                 variable: string;
                 label: string;
@@ -131826,6 +132026,10 @@ export type CreateOpenappaBatteryInstallResponses = {
         principalFallbacks: {
             [key: string]: string;
         };
+        missingSharedKey: {
+            variable: string | null;
+            key: string | null;
+        } | null;
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -132133,6 +132337,10 @@ export type UpdateOpenappaBatteryInstallResponses = {
         principalFallbacks: {
             [key: string]: string;
         };
+        missingSharedKey: {
+            variable: string | null;
+            key: string | null;
+        } | null;
         credentialNotes: Array<{
             variable: string;
             label: string;
@@ -132524,6 +132732,10 @@ export type SetOpenappaCredentialBindingResponses = {
             principalFallbacks: {
                 [key: string]: string;
             };
+            missingSharedKey: {
+                variable: string | null;
+                key: string | null;
+            } | null;
             credentialNotes: Array<{
                 variable: string;
                 label: string;

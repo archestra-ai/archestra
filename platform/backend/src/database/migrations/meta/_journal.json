@@ -5048,6 +5048,13 @@
       "when": 1798038078842,
       "tag": "0720_ancient_dagger",
       "breakpoints": true
+    },
+    {
+      "idx": 721,
+      "version": "7",
+      "when": 1798126448139,
+      "tag": "0721_loud_karen_page",
+      "breakpoints": true
     }
   ]
 }

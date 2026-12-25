@@ -173,6 +173,12 @@ pub enum Decision {
         proposal_id: String,
         reason: String,
     },
+    /// An earlier run's open proposal the agent found one of its insights still needs: what the
+    /// run proposes for the others does not replace it.
+    #[serde(rename_all = "camelCase")]
+    Stand {
+        proposal_id: String,
+    },
 }
 
 /// A routed proposal as a host stores it.
@@ -314,8 +320,10 @@ pub fn decisions(
         Some(ScopeOutcome::Done { skipped }) => skipped.as_slice(),
         Some(ScopeOutcome::Failed { .. } | ScopeOutcome::Abstained { .. }) | None => &[],
     };
+    // One already hidden has nothing left to decide.
+    let open: Vec<&PendingProposal> = scope.pending.iter().filter(|p| p.is_open()).collect();
     // Only when each of its insights is done with: one that still needs the fix keeps it open.
-    let withdrawn = scope.pending.iter().filter_map(|p| {
+    let withdrawn = open.iter().filter_map(|p| {
         let left = p.insight_ids.iter().filter(|id| !proposed.contains(id));
         let whys: Option<Vec<&Skipped>> = left
             .map(|id| {
@@ -328,8 +336,17 @@ pub fn decisions(
             reason: whys?.first()?.detail.clone(),
         })
     });
+    let stands = |id: &InsightId| {
+        !proposed.contains(id)
+            && (skipped.iter())
+                .any(|s| s.insight_id == *id && s.category == SkipReason::PendingStands)
+    };
+    let standing =
+        (open.iter().filter(|p| p.insight_ids.iter().any(stands))).map(|p| Decision::Stand {
+            proposal_id: p.proposal_id.clone(),
+        });
     let changes = changes.into_iter().map(|c| Decision::Change(Box::new(c)));
-    changes.chain(why).chain(withdrawn).collect()
+    (changes.chain(why).chain(withdrawn).chain(standing)).collect()
 }
 
 impl CuratedScope {
@@ -570,6 +587,8 @@ mod tests {
                 target: "AGENTS.md".into(),
                 rationale_excerpt: String::new(),
                 text_excerpt: String::new(),
+                has_policy: false,
+                hidden_because: None,
             }],
             outcome: Some(ScopeOutcome::Done {
                 skipped: vec![Skipped {
@@ -586,7 +605,17 @@ mod tests {
                 reason: "fixed since".into(),
             })
         };
-        assert!(withdrawn(&told));
+        let stands = |scope: &CuratedScope| {
+            let all = decisions(&run, scope, &BTreeMap::new());
+            all.contains(&Decision::Stand {
+                proposal_id: "p1".into(),
+            })
+        };
+        assert!(withdrawn(&told) && !stands(&told));
+        // One hidden before is not hidden again: its first reason stays.
+        let mut hidden = told.clone();
+        hidden.pending[0].hidden_because = Some("covered".into());
+        assert!(!withdrawn(&hidden));
         // Another of its insights still needs it, or nobody said that none does.
         for second in [Some(SkipReason::PendingStands), None] {
             let mut split = told.clone();
@@ -599,6 +628,7 @@ mod tests {
                 }));
             }
             assert!(!withdrawn(&split));
+            assert_eq!(stands(&split), second.is_some());
         }
         // A scope that failed decided nothing about it.
         assert!(!withdrawn(&CuratedScope {

@@ -694,7 +694,7 @@ requires = { attention = ["blocked"] }
 
     await recompileAllOnStart();
     const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
-    expect(afterStart?.installFingerprint.startsWith("v16:")).toBe(true);
+    expect(afterStart?.installFingerprint.startsWith("v17:")).toBe(true);
     expect(
       (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
     ).toBe(savedLegacyPolicy);

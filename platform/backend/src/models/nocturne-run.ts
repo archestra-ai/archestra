@@ -408,13 +408,18 @@ class NocturneRunModel {
         runId: params.id,
         decisions,
       });
+      await storeStanding(tx, {
+        organizationId,
+        runId: params.id,
+        decisions,
+      });
     });
   }
 
   /**
    * Delete the proposals the run published that nobody rated or applied, and
-   * take back its withdrawals, as it starts over: it proposes anew, and only
-   * a later run's proposal supersedes another. An apply that failed changed nothing: it keeps none.
+   * take back what it decided on earlier ones, as it starts over: it proposes
+   * anew, and only a later run's proposal supersedes another. An apply that failed changed nothing: it keeps none.
    */
   static async dropUnreviewedProposals(lease: NocturneRunLease): Promise<void> {
     const proposals = schema.nocturneProposalsTable;
@@ -423,7 +428,10 @@ class NocturneRunModel {
     await nocturneTransaction(async (tx) => {
       await holdRunTask(tx, lease.task);
       const [run] = await tx
-        .select({ organizationId: schema.nocturneRunsTable.organizationId })
+        .select({
+          organizationId: schema.nocturneRunsTable.organizationId,
+          seq: schema.nocturneRunsTable.seq,
+        })
         .from(schema.nocturneRunsTable)
         .where(eq(schema.nocturneRunsTable.id, lease.id));
       if (!run) throw new NocturneLostClaim();
@@ -444,6 +452,16 @@ class NocturneRunModel {
           and(
             eq(proposals.organizationId, run.organizationId),
             sql`${proposals.withdrawn} ->> 'runId' = ${lease.id}`,
+          ),
+        );
+      // It was open as this run began, so no earlier run's proposal replaced it.
+      await tx
+        .update(proposals)
+        .set({ stoodRunSeq: run.seq - 1 })
+        .where(
+          and(
+            eq(proposals.organizationId, run.organizationId),
+            eq(proposals.stoodRunSeq, run.seq),
           ),
         );
       await tx.delete(proposals).where(
@@ -689,7 +707,8 @@ export type NocturneRunDecision =
       reason: string;
       category: NocturneSkipReason | null;
     }
-  | { kind: "withdraw"; proposalId: string; reason: string };
+  | { kind: "withdraw"; proposalId: string; reason: string }
+  | { kind: "stand"; proposalId: string };
 
 // === internal ===
 
@@ -923,6 +942,40 @@ async function storeWithdrawals(
     await tx
       .update(table)
       .set({ withdrawn: { runId, reason } })
+      .where(
+        and(
+          eq(table.id, proposalId),
+          eq(table.organizationId, organizationId),
+          ne(table.runId, runId),
+        ),
+      );
+  }
+}
+
+/**
+ * Note the run on the earlier proposals the scope found still needed, in the
+ * order of their ids, as every writer of several locks them.
+ */
+async function storeStanding(
+  tx: Transaction,
+  params: {
+    organizationId: string;
+    runId: string;
+    decisions: NocturneRunDecision[];
+  },
+): Promise<void> {
+  const { organizationId, runId } = params;
+  const table = schema.nocturneProposalsTable;
+  const runs = schema.nocturneRunsTable;
+  const standing = params.decisions
+    .flatMap((decision) => (decision.kind === "stand" ? [decision] : []))
+    .sort((a, b) => a.proposalId.localeCompare(b.proposalId));
+  for (const { proposalId } of standing) {
+    await tx
+      .update(table)
+      .set({
+        stoodRunSeq: sql`(select ${runs.seq} from ${runs} where ${runs.id} = ${runId})`,
+      })
       .where(
         and(
           eq(table.id, proposalId),

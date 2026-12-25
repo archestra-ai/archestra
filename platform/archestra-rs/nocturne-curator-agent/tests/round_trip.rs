@@ -832,3 +832,59 @@ fn subagents_of_one_turn_work_in_lanes_of_their_own_with_the_same_tools() {
     lanes.sort_unstable();
     assert_eq!(lanes, ["main.1", "main.2"]);
 }
+
+#[test]
+fn a_replacement_that_says_what_it_adds_reaches_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let plain = json!({
+        "insight_ids": ["i-1"], "change": "rule", "target": {"kind": "personal_rule"},
+        "edits": [{"old": "", "new": "- a rule"}], "citations": ["p1"],
+        "grounding": [], "rationale": "why"
+    });
+    let mut justified = plain.clone();
+    justified["beyond_open"] = json!("names the command");
+    let submit = |id: &str, arguments: &Value| {
+        json!({
+            "content": "",
+            "toolCalls": [{"id": id, "name": "submit_proposal", "arguments": arguments}],
+            "usage": {"inputTokens": 20, "outputTokens": 5}
+        })
+    };
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![
+            submit("call-1", &plain),
+            submit("call-2", &justified),
+            json!({"result": {"status": "accepted", "proposal_ref": "new"}}),
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-3", "name": "finish_curation", "arguments": {}}],
+                "usage": {"inputTokens": 20, "outputTokens": 5}
+            }),
+        ],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    personal.as_object_mut().unwrap().remove("repo_root");
+    personal["pending_proposals"] = json!([{
+        "proposal_id": "old", "insight_ids": ["i-1"], "change": "rule", "target": "CLAUDE.md",
+        "rationale_excerpt": "", "text_excerpt": "- an older rule"
+    }]);
+
+    let output = run_agent(&personal);
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sent: Vec<&Value> = (requests.iter())
+        .filter(|r| r.get("hostTool").is_some())
+        .collect();
+    let [sent] = sent.as_slice() else {
+        panic!("expected one submission at the host, got {sent:#?}");
+    };
+    assert_eq!(sent["toolCallId"], "call-2");
+    assert_eq!(sent["args"]["edits"], plain["edits"]);
+    assert!(sent["args"].get("beyond_open").is_none());
+}

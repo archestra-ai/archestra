@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { pipelineVersion } from "@archestra/nocturne-rs";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import { eq } from "drizzle-orm";
@@ -87,8 +88,58 @@ describe("pinPending", () => {
     });
     expect(await hidden()).toEqual([true]);
 
+    // The next run's agent is told why, until something newer answers it.
+    const pinned = async () => {
+      const next = { ...run, runId: randomUUID() };
+      const scope = scopeOf([insight]);
+      await pinPending({
+        run: next,
+        state: stateOf([insight]),
+        progress: { scopes: [scope], setups: {} } satisfies CuratorProgress,
+        scope,
+        repo: null,
+      });
+      expect(scope.insights).toEqual([insight]);
+      return scope.pending?.map(({ wire }) => wire.hidden_because);
+    };
+    expect(await pinned()).toEqual(["Fixed since."]);
+    await propose(run, { insight, entries: 7 });
+    expect(await pinned()).toEqual([undefined]);
+
     await NocturneRunModel.dropUnreviewedProposals(run.lease);
     expect(await hidden()).toEqual([false]);
+  });
+});
+
+describe("a proposal a run found still needed", () => {
+  test("stays open beside the run's own answer to its insight, until that run starts over", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const [insight] = await insightsOf(organizationId, 1);
+    const earlier = await runOf(organizationId);
+    const old = await propose(earlier, { insight, entries: 1 });
+    await db.update(schema.nocturneRunsTable).set({ status: "done" });
+    const run = await runOf(organizationId);
+    const isHidden = async () => {
+      const rows = await NocturneProposalModel.findIdentities(organizationId);
+      const superseded = supersededAmong(rows.map((row) => row.identity));
+      return superseded(rows.findIndex(({ id }) => id === old));
+    };
+
+    await NocturneRunModel.saveScopeOutput({
+      ...run.lease,
+      state: { stage: "curator" },
+      records: [],
+      evidence: {},
+      decisions: [{ kind: "stand", proposalId: old }],
+    });
+    await propose(run, { insight, entries: 1 });
+    expect(await isHidden()).toBe(false);
+
+    await NocturneRunModel.dropUnreviewedProposals(run.lease);
+    await propose(run, { insight, entries: 1 });
+    expect(await isHidden()).toBe(true);
   });
 });
 

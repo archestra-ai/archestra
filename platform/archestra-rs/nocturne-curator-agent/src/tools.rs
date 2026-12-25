@@ -260,7 +260,8 @@ impl ScopeInsights {
                 skipped.category,
                 SkipReason::PendingStands | SkipReason::WithdrawPending
             );
-            let has_pending = self.pending.iter().any(|p| p.insight_ids.contains(id));
+            let has_pending =
+                (self.pending.iter()).any(|p| p.is_open() && p.insight_ids.contains(id));
             match (has_pending, of_pending) {
                 (true, false) => {
                     left_open.insert(id);
@@ -272,7 +273,7 @@ impl ScopeInsights {
         if left_open.is_empty() {
             return Ok(());
         }
-        let told = self.pending.iter().filter_map(|p| {
+        let told = self.pending.iter().filter(|p| p.is_open()).filter_map(|p| {
             let ids = p.insight_ids.iter().filter(|id| left_open.contains(id));
             let insight_ids: Vec<InsightId> = ids.cloned().collect();
             (!insight_ids.is_empty()).then(|| PendingProposal {
@@ -281,6 +282,56 @@ impl ScopeInsights {
             })
         });
         Err(FinishRefusal::PendingLeftOpen(told.collect()))
+    }
+
+    /// The open proposals `submitted` would replace with one of the same kind: often the same
+    /// again in other words, which people would have to read twice. One that adds policy rules
+    /// does more by itself.
+    fn restated(&self, submitted: &SubmitProposalArgs) -> Vec<&PendingProposal> {
+        let brings_policy = (submitted.handoff.as_ref()).is_some_and(|h| h.policy.is_some());
+        let same = |p: &&PendingProposal| {
+            p.is_open()
+                && p.change == submitted.change
+                && (p.has_policy || !brings_policy)
+                && (p.insight_ids.iter()).any(|id| submitted.insight_ids.contains(id))
+        };
+        self.pending.iter().filter(same).collect()
+    }
+
+    /// The proposals an earlier run hid for the insights `submitted` acts on, whatever their
+    /// kind: what was found settled then is not proposed again unawares.
+    fn hidden(&self, submitted: &SubmitProposalArgs) -> Vec<&PendingProposal> {
+        let of_same = |p: &&PendingProposal| {
+            !p.is_open() && (p.insight_ids.iter()).any(|id| submitted.insight_ids.contains(id))
+        };
+        self.pending.iter().filter(of_same).collect()
+    }
+}
+
+/// A skip as the model sends it: `Skipped`, and for one that goes back on an earlier skip, why.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelSkip {
+    insight_id: InsightId,
+    category: SkipReason,
+    detail: String,
+    #[serde(default)]
+    first_reason_missed: Option<String>,
+}
+
+impl ModelSkip {
+    fn says_what_was_missed(&self) -> bool {
+        (self.first_reason_missed.as_deref()).is_some_and(|m| !m.trim().is_empty())
+    }
+}
+
+impl From<ModelSkip> for Skipped {
+    fn from(skip: ModelSkip) -> Self {
+        Self {
+            insight_id: skip.insight_id,
+            category: skip.category,
+            detail: skip.detail,
+        }
     }
 }
 
@@ -291,9 +342,26 @@ struct CuratorLedger {
     covered: BTreeSet<InsightId>,
     /// Insights skipped via `skip_insights` or partial `finish_curation`.
     skipped: BTreeMap<InsightId, Skipped>,
+    /// The first skip of each insight that was refused for its open proposal: what the agent
+    /// found before it saw that proposal.
+    unprompted: BTreeMap<InsightId, Skipped>,
 }
 
 impl CuratorLedger {
+    /// The first skip that `skip` goes back on without a word: it found nothing left to fix, and
+    /// the open proposal alone is no evidence that something is.
+    fn gone_back_on(&self, skip: &ModelSkip) -> Option<&Skipped> {
+        let first = self.unprompted.get(&skip.insight_id)?;
+        let nothing_to_fix = matches!(
+            first.category,
+            SkipReason::AlreadyCovered | SkipReason::NotActionable
+        );
+        (nothing_to_fix
+            && skip.category == SkipReason::PendingStands
+            && !skip.says_what_was_missed())
+        .then_some(first)
+    }
+
     fn record_accepted(&mut self, ids: impl IntoIterator<Item = InsightId>) -> usize {
         let mut newly_covered = 0usize;
         for id in ids {
@@ -317,11 +385,12 @@ impl CuratorLedger {
     /// failing the batch.
     fn record_skips(
         &mut self,
-        entries: Vec<Skipped>,
+        entries: Vec<ModelSkip>,
         known: &ScopeInsights,
         drop_invalid: bool,
     ) -> Result<(usize, usize), FinishRefusal> {
         let mut staged: BTreeMap<InsightId, Skipped> = BTreeMap::new();
+        let mut gone_back_on = Vec::new();
         for skipped in entries {
             let id = &skipped.insight_id;
             if !known.all.contains(id) {
@@ -336,6 +405,9 @@ impl CuratorLedger {
                 }
                 return Err(FinishRefusal::Covered(id.clone()));
             }
+            let first = self.gone_back_on(&skipped).cloned();
+            let skipped = Skipped::from(skipped);
+            let id = &skipped.insight_id;
             if let Some(prev) = staged.get(id) {
                 if prev == &skipped {
                     continue;
@@ -345,11 +417,25 @@ impl CuratorLedger {
                 }
                 return Err(FinishRefusal::Twice(id.clone()));
             }
+            gone_back_on.extend(first);
             staged.insert(id.clone(), skipped);
         }
         // With no turn left to correct it, the reason given is worth more than none.
         if !drop_invalid {
-            known.check(&staged)?;
+            if let Err(refusal) = known.check(&staged) {
+                if let FinishRefusal::PendingLeftOpen(open) = &refusal {
+                    for id in open.iter().flat_map(|p| &p.insight_ids) {
+                        let Some(first) = staged.get(id) else {
+                            continue;
+                        };
+                        (self.unprompted.entry(id.clone())).or_insert_with(|| first.clone());
+                    }
+                }
+                return Err(refusal);
+            }
+            if !gone_back_on.is_empty() {
+                return Err(FinishRefusal::GoneBackOn(gone_back_on));
+            }
         }
         let accepted = staged.len();
         let before = self.skipped.len();
@@ -381,6 +467,7 @@ pub fn build_tools(
         }),
         Arc::new(SubmitProposalTool {
             link: Arc::clone(link),
+            known_insights: Arc::clone(&known_insights),
             ledger: Arc::clone(&ledger),
         }),
         Arc::new(SkipInsightsTool {
@@ -1096,6 +1183,7 @@ impl Tool for ResolveTargetTool {
 
 struct SubmitProposalTool {
     link: Arc<HostLink>,
+    known_insights: Arc<ScopeInsights>,
     /// Shared progress ledger: an accepted submission marks its insights covered and clears any
     /// earlier skip for them.
     ledger: Arc<Mutex<CuratorLedger>>,
@@ -1166,7 +1254,7 @@ impl Tool for SubmitProposalTool {
                             "title": {"type": "string"},
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
                             "problem": {"type": "string", "description": "The observed symptoms and their impact."},
-                            "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
+                            "recommended_action": {"type": "string", "description": "The concrete next step. For a coding agent, the brief it starts from. For a human, the decision you recommend, written so that they can answer yes, then why it and not the next best option, and what it costs."},
                             "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."},
                             "policy": {
                                 "type": ["object", "null"],
@@ -1197,7 +1285,8 @@ impl Tool for SubmitProposalTool {
                             "additionalProperties": false
                         }
                     },
-                    "rationale": {"type": "string", "description": "In plain words: what broke, in which situation, and what this change does about it."}
+                    "rationale": {"type": "string", "description": "In plain words: what broke, in which situation, and what this change does about it."},
+                    "beyond_open": {"type": ["string", "null"], "description": "Only after this submission was refused for an open or a hidden proposal of the same insight. For an open one: what a person gets from this one that the open one does not give. For a hidden one: why the reason it was hidden for does not settle this one."}
                 },
                 "required": ["insight_ids", "change", "target", "edits", "citations", "grounding", "rationale"],
                 "additionalProperties": false
@@ -1208,7 +1297,25 @@ impl Tool for SubmitProposalTool {
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
         let ledger = Arc::clone(&self.ledger);
+        let known = Arc::clone(&self.known_insights);
         Box::pin(async move {
+            let typed = parse_args::<ModelSubmitProposalArgs>(args.clone())?;
+            if !typed.says_what_it_adds() {
+                let typed = SubmitProposalArgs::try_from(typed)
+                    .map_err(|err| eyre::eyre!("invalid arguments: {err}"))?;
+                let open = known.restated(&typed);
+                eyre::ensure!(
+                    open.is_empty(),
+                    "not submitted yet: people can already act on these open proposals of the same kind for the same insights, and yours would replace them. Does yours give them something more: a concrete edit, a decision they can say yes to, a cause the open one misses, new evidence that changes what to do? Then submit it again with beyond_open saying what. Other words, another order or a new title are not more: then skip those insights as pending_stands, and submit yours only for what is left.\n```json\n{}\n```",
+                    serde_json::to_string_pretty(&open)?
+                );
+                let hidden = known.hidden(&typed);
+                eyre::ensure!(
+                    hidden.is_empty(),
+                    "not submitted yet: an earlier run hid these proposals for the same insights, each for the reason in hidden_because. Check that reason against the current code, config and policy, not against a comment or the old evidence. If it still holds, do not submit: skip those insights as already_covered or not_actionable. If it no longer holds, was wrong, or yours fixes another problem, submit it again with beyond_open saying which and where you see it.\n```json\n{}\n```",
+                    serde_json::to_string_pretty(&hidden)?
+                );
+            }
             let (submitted, result) = relay_host_call::<
                 ModelSubmitProposalArgs,
                 SubmitProposalArgs,
@@ -1278,7 +1385,8 @@ fn skipped_items_schema() -> Value {
                     "enum": SkipReason::ALL,
                     "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: only after a skip was refused for its open proposal: that proposal is worth acting on as it is. withdraw_pending: that proposal no longer helps; it is hidden from people."
                 },
-                "detail": {"type": "string"}
+                "detail": {"type": "string"},
+                "first_reason_missed": {"type": ["string", "null"], "description": "Only for pending_stands on an insight you first skipped as already_covered or not_actionable: what that reason missed, and how the evidence or the checkout shows it."}
             },
             "required": ["insight_id", "category", "detail"],
             "additionalProperties": false
@@ -1289,7 +1397,7 @@ fn skipped_items_schema() -> Value {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkipInsightsArgs {
-    skipped: Vec<Skipped>,
+    skipped: Vec<ModelSkip>,
 }
 
 struct SkipInsightsTool {
@@ -1465,7 +1573,7 @@ impl Tool for CurationStatusTool {
 #[serde(deny_unknown_fields)]
 struct FinishArgs {
     #[serde(default)]
-    skipped: Vec<Skipped>,
+    skipped: Vec<ModelSkip>,
 }
 
 struct FinishTool {
@@ -1488,10 +1596,15 @@ enum FinishRefusal {
     #[error("insight id {:?} is listed twice with conflicting values", .0.0)]
     Twice(InsightId),
     #[error(
-        "nothing was recorded: people can still act on these open proposals of the insights you skip. Skip each such insight again as pending_stands or withdraw_pending, or submit a better proposal for it; send the other skips again as they were.\n```json\n{}\n```",
+        "nothing was recorded: people can still act on these open proposals of the insights you skip. Your own reason comes first: that a proposal is open is no evidence that it is needed. If you skipped the insight because the setup covers it or nothing is left to fix, that is withdraw_pending; to keep it as pending_stands all the same, say in first_reason_missed what your reason missed. For a handoff to a human that only asks them to decide, submit one that recommends the decision; that it recommends none is no reason to withdraw it. Skip each such insight again as pending_stands or withdraw_pending, or submit a better proposal for it; send the other skips again as they were.\n```json\n{}\n```",
         serde_json::to_string_pretty(.0).unwrap_or_default()
     )]
     PendingLeftOpen(Vec<PendingProposal>),
+    #[error(
+        "nothing was recorded: before you saw their open proposals, you skipped these insights for the reasons below, and now you keep the proposals. If a reason holds, skip that insight as withdraw_pending. If it was wrong, send pending_stands again with first_reason_missed: what it missed, and how the evidence or the checkout shows it. Send the other skips again as they were.\n```json\n{}\n```",
+        serde_json::to_string_pretty(.0).unwrap_or_default()
+    )]
+    GoneBackOn(Vec<Skipped>),
     #[error("insight {:?} has no open proposal: give another category", .0.0)]
     NothingPending(InsightId),
     #[error("{0}")]
@@ -1892,7 +2005,16 @@ mod tests {
 
     fn finish_args(ids: &[&str]) -> FinishArgs {
         FinishArgs {
-            skipped: ids.iter().map(|id| skip(id)).collect(),
+            skipped: ids.iter().map(|id| sent(skip(id))).collect(),
+        }
+    }
+
+    fn sent(skip: Skipped) -> ModelSkip {
+        ModelSkip {
+            insight_id: skip.insight_id,
+            category: skip.category,
+            detail: skip.detail,
+            first_reason_missed: None,
         }
     }
 
@@ -1930,12 +2052,12 @@ mod tests {
         let tool = finish(&["I-1", "I-2"], &["I-2"], false);
         let conflict = FinishArgs {
             skipped: vec![
-                skip("I-1"),
-                Skipped {
+                sent(skip("I-1")),
+                sent(Skipped {
                     insight_id: insight("I-1"),
                     category: SkipReason::Dismissed,
                     detail: "other".into(),
-                },
+                }),
             ],
         };
         assert_eq!(
@@ -1965,16 +2087,18 @@ mod tests {
             target: "AGENTS.md".into(),
             rationale_excerpt: "why".into(),
             text_excerpt: "- a rule".into(),
+            has_policy: false,
+            hidden_because: None,
         }
     }
 
     #[test]
     fn a_skip_says_what_becomes_of_the_open_proposal() {
         let as_of = |id: &str, category| FinishArgs {
-            skipped: vec![Skipped {
+            skipped: vec![sent(Skipped {
                 category,
                 ..skip(id)
-            }],
+            })],
         };
         let tool = |last_turn| FinishTool {
             known_insights: Arc::new(ScopeInsights {
@@ -1995,9 +2119,120 @@ mod tests {
                 Err(FinishRefusal::NothingPending(insight("I-1")))
             );
         }
+        // To keep the proposal after finding nothing left to fix, it says what it had missed.
+        for (first, needs_why) in [
+            (SkipReason::AlreadyCovered, true),
+            (SkipReason::NotActionable, true),
+            (SkipReason::NoMatchingSink, false),
+        ] {
+            let tool = tool(false);
+            assert!(tool.settle(as_of("I-1", first)).is_err());
+            let kept = tool.settle(as_of("I-1", SkipReason::PendingStands));
+            if !needs_why {
+                assert!(kept.is_ok());
+                continue;
+            }
+            let said = Skipped {
+                category: first,
+                ..skip("I-1")
+            };
+            assert_eq!(kept, Err(FinishRefusal::GoneBackOn(vec![said])));
+            let mut why = as_of("I-1", SkipReason::PendingStands);
+            why.skipped[0].first_reason_missed = Some("CI still fails".into());
+            assert!(tool.settle(why).is_ok());
+        }
+        // A hidden one asks nothing of a skip.
+        let hidden = PendingProposal {
+            hidden_because: Some("fixed since".into()),
+            ..open(&["I-1"])
+        };
+        let beside_hidden = FinishTool {
+            known_insights: Arc::new(ScopeInsights {
+                all: [insight("I-1"), insight("I-2")].into(),
+                pending: vec![hidden],
+            }),
+            ..finish(&[], &["I-2"], false)
+        };
+        assert_eq!(
+            beside_hidden.settle(as_of("I-1", SkipReason::PendingStands)),
+            Err(FinishRefusal::NothingPending(insight("I-1")))
+        );
+        assert!(
+            beside_hidden
+                .settle(as_of("I-1", SkipReason::AlreadyCovered))
+                .is_ok()
+        );
         // The last turn keeps the reason it was given.
         let last = tool(true).settle(as_of("I-1", SkipReason::AlreadyCovered));
         assert_eq!(last.unwrap().skipped.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_proposal_like_the_open_one_says_what_it_adds() {
+        let link = Arc::new(HostLink::new(
+            PathBuf::from("/nonexistent.sock"),
+            BearerToken::new("t".into()),
+        ));
+        let submit = async |open: PendingProposal, change: &str, more: Value| {
+            let tools = build_tools(
+                None,
+                None,
+                &link,
+                vec![summary("I-1", 1.0, "a"), summary("I-2", 1.0, "b")],
+                &[open],
+                10,
+                Arc::new(Mutex::new(None)),
+            );
+            let mut args = json!({
+                "insight_ids": ["I-1", "I-2"], "change": change,
+                "target": {"kind": "repo_handoff"}, "edits": [], "citations": [],
+                "grounding": [], "rationale": "why",
+            });
+            let more = more.as_object().unwrap().clone();
+            args.as_object_mut().unwrap().extend(more);
+            let refused = call_in(&tools, "submit_proposal", args).await.unwrap_err();
+            // Else it went on to the host, which is not there.
+            refused.to_string().contains("\"proposal_id\": \"p1\"")
+        };
+        let handoff = |has_policy| PendingProposal {
+            change: crate::ipc::Change::Handoff,
+            has_policy,
+            ..open(&["I-1"])
+        };
+        let policy = json!({"handoff": {
+            "title": "t", "owner": "coding_agent", "problem": "p", "recommended_action": "a",
+            "done_condition": "d", "policy": {"rules": "r", "risk": "x", "allowed": "y"},
+        }});
+        assert!(submit(handoff(false), "handoff", json!({})).await);
+        assert!(submit(handoff(false), "handoff", json!({"beyond_open": " "})).await);
+        assert!(submit(handoff(true), "handoff", policy.clone()).await);
+        assert!(!submit(handoff(false), "handoff", policy).await);
+        assert!(
+            !submit(
+                handoff(false),
+                "handoff",
+                json!({"beyond_open": "an option"})
+            )
+            .await
+        );
+        assert!(!submit(handoff(false), "setup", json!({})).await);
+        assert!(!submit(open(&["I-3"]), "rule", json!({})).await);
+
+        // One an earlier run hid holds a submission of any kind for its insight.
+        let hidden = |id: &str| PendingProposal {
+            hidden_because: Some("fixed since".into()),
+            ..open(&[id])
+        };
+        assert!(submit(hidden("I-1"), "setup", json!({})).await);
+        assert!(
+            !submit(
+                hidden("I-1"),
+                "setup",
+                json!({"beyond_open": "it broke again"})
+            )
+            .await
+        );
+        assert!(!submit(hidden("I-3"), "setup", json!({})).await);
     }
 
     #[test]

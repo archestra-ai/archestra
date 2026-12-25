@@ -771,6 +771,8 @@ export const handlers: HttpHandler[] = [
     defaultDecisionModel: "jev-1.13.0",
   }),
   ...getJson("/api/organization/agent-runtime-tiers", agentRuntimeTiersSeed),
+  // A live run usually waits on no approval.
+  ...getJson("/api/agent-runs/:taskId/openappa-review", null),
   // The LLM settings page's "Archive old logs" section.
   ...getJson("/api/organization/log-archive", logArchiveSeed),
   ...getJson("/api/blob-providers", []),

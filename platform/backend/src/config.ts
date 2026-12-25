@@ -188,6 +188,64 @@ export function parseChatopsWebhookBaseUrl(rawValue: string | undefined) {
   return url.toString().replace(/\/+$/, "");
 }
 
+/**
+ * Parse `ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL`, a public URL at which this
+ * instance's OAuth Client ID Metadata Document can be fetched. It becomes the
+ * `client_id` Archestra presents to remote MCP authorization servers, so it
+ * must be a valid client ID URL (draft-ietf-oauth-client-id-metadata-document,
+ * section 3): HTTPS, a path, and no fragment, credentials or dot segments.
+ * Plain HTTP is accepted on loopback hosts, for a local authorization server.
+ *
+ * The value is kept exactly as written: the authorization server compares the
+ * document's `client_id` with the URL it fetched, byte for byte.
+ * @public — exported for testability
+ */
+export function parseMcpOAuthClientMetadataUrl(
+  rawValue: string | undefined,
+): string | undefined {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) return undefined;
+  const fail = (reason: string): never => {
+    throw new Error(
+      `ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL must be a public HTTPS URL of the client metadata document: ${reason} (got "${trimmed}")`,
+    );
+  };
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return fail("it is not a URL");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    fail("it does not use https");
+  }
+  if (url.username || url.password) fail("it contains credentials");
+  if (url.hash || trimmed.includes("#")) fail("it contains a fragment");
+  if (url.pathname === "/") fail("it has no path");
+  // The URL parser resolves dot segments, so look for them in the raw value.
+  const rawPath = trimmed
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "")
+    .split(/[?#]/)[0];
+  if (
+    rawPath.split("/").some((segment) => segment === "." || segment === "..")
+  ) {
+    fail('its path contains a "." or ".." segment');
+  }
+  return trimmed;
+}
+
+/**
+ * Parse `ARCHESTRA_MCP_OAUTH_CLIENT_NAME`, the `client_name` of this
+ * instance's Client ID Metadata Document. Unset keeps the instance's brand.
+ * @public — exported for testability
+ */
+export function parseMcpOAuthClientName(
+  rawValue: string | undefined,
+): string | undefined {
+  return rawValue?.trim() || undefined;
+}
+
 const DEFAULT_POSTHOG_KEY = "phc_FFZO7LacnsvX2exKFWehLDAVaXLBfoBaJypdOuYoTk7";
 const DEFAULT_POSTHOG_HOST = "https://eu.i.posthog.com";
 
@@ -2714,6 +2772,18 @@ const config = {
     // Private destinations the enforced mode may still reach; unused without it.
     allowedPrivateDestinations: parseMcpOAuthAllowedPrivateDestinations(
       process.env.ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS,
+    ),
+    /**
+     * Public URL of this instance's Client ID Metadata Document, for an
+     * instance whose frontend URL authorization servers cannot reach. Unset:
+     * the document's own URL under the frontend URL.
+     */
+    clientMetadataUrl: parseMcpOAuthClientMetadataUrl(
+      process.env.ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL,
+    ),
+    /** `client_name` of the document. Unset: the instance's brand name. */
+    clientName: parseMcpOAuthClientName(
+      process.env.ARCHESTRA_MCP_OAUTH_CLIENT_NAME,
     ),
   },
   mcpGateway: {

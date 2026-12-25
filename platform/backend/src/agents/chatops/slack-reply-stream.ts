@@ -5,6 +5,10 @@ import logger from "@/logging";
 import type { ChatOpsReplyStream, ChatReplyOptions } from "@/types";
 import { CHATOPS_NO_REPLY_SENTINEL } from "./constants";
 import { isSlackMessageMissing } from "./slack-reply-target";
+import {
+  mightBeSlackRichReply,
+  parseSlackRichReplyFallback,
+} from "./slack-rich-reply";
 import { slackTaskText, toolArgumentsDetail } from "./slack-task-details";
 import { errorMessage, stripDuplicateAgentFooter } from "./utils";
 
@@ -18,8 +22,9 @@ type FinalReply = Pick<ChatReplyOptions, "text" | "footer" | "hint">;
  * The stream is a preview. The final reply the manager hands to `finish` is
  * authoritative: when it is the streamed text plus a tail, only the tail is
  * appended; when it differs (an inline thinking block, a rewritten launch
- * message, an echoed footer, or a reply too long for one message), the
- * streamed message is replaced with the ordinary rendering of the final reply.
+ * message, an echoed footer, a reply too long for one message, or a rich
+ * Block Kit reply), the streamed message is replaced with the ordinary
+ * rendering of the final reply.
  *
  * Every Slack call is best-effort. `finish` waits for pending sends before
  * choosing whether to complete the streamed message or post the reply normally;
@@ -166,9 +171,11 @@ export class SlackReplyStream implements ChatOpsReplyStream {
     // Approval pauses stay pending; other unfinished calls close with a reason.
     const pausedTaskIds = [...this.awaitingApproval];
     const leftoverTasks = this.closeOpenTasks({ status: "pending" });
-    const tail = this.textDiverged
-      ? null
-      : appendableTail(this.shownText, finalText);
+    // A rich reply renders as blocks, which only a replacement can show.
+    const tail =
+      this.textDiverged || parseSlackRichReplyFallback(finalText) !== null
+        ? null
+        : appendableTail(this.shownText, finalText);
     if (!this.broken && tail !== null && this.deps.fitsOneMessage(finalText)) {
       try {
         await this.deps.client.chat.stopStream({
@@ -316,14 +323,14 @@ export class SlackReplyStream implements ChatOpsReplyStream {
 
   /**
    * Move newly visible text into the send queue. Text is withheld while it
-   * could still turn out to be the agent's no-reply sentinel or an inline
-   * thinking block, and abandoned (left to `finish` to replace) once it grows
+   * could still turn out to be the agent's no-reply sentinel, an inline
+   * thinking block, or a rich reply's JSON envelope, and abandoned (left to `finish` to replace) once it grows
    * past what one Slack message can hold or stops extending what was shown.
    */
   private captureText(): void {
     if (this.textDiverged) return;
     const visible = visibleStreamText(this.rawText);
-    if (mightBeSilence(visible)) return;
+    if (mightBeSilence(visible) || mightBeSlackRichReply(visible)) return;
     if (!visible.startsWith(this.shownText)) {
       this.textDiverged = true;
       return;

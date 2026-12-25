@@ -21,7 +21,7 @@ import {
 export const McpOAuthClientMetadataDocumentSchema = z.object({
   client_id: z.string().url(),
   client_name: z.string(),
-  client_uri: z.string().url(),
+  client_uri: z.string().url().optional(),
   redirect_uris: z.array(z.string().url()),
   grant_types: z.array(z.string()),
   response_types: z.array(z.string()),
@@ -33,11 +33,16 @@ export type McpOAuthClientMetadataDocument = z.infer<
 >;
 
 /**
- * The URL this instance's document is served at, which is also the
- * `client_id` it presents to authorization servers.
+ * The URL authorization servers fetch this instance's document from, which is
+ * also the `client_id` it presents to them: the operator's public URL when
+ * `ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL` is set, for an instance in a
+ * private network, otherwise the document's own URL under the frontend URL.
  */
 export function getMcpOAuthClientMetadataUrl(): string {
-  return `${config.frontendBaseUrl}${MCP_OAUTH_CLIENT_METADATA_PATH}`;
+  return (
+    config.mcpOAuth.clientMetadataUrl ??
+    `${config.frontendBaseUrl}${MCP_OAUTH_CLIENT_METADATA_PATH}`
+  );
 }
 
 /** The only redirect URI the document lists: this instance's callback page. */
@@ -50,8 +55,16 @@ export async function buildMcpOAuthClientMetadataDocument(): Promise<McpOAuthCli
     // The spec requires `client_id` to equal the URL the document was fetched
     // from, byte for byte.
     client_id: getMcpOAuthClientMetadataUrl(),
-    client_name: await resolveInstanceBrandName(),
-    client_uri: config.frontendBaseUrl,
+    client_name:
+      config.mcpOAuth.clientName ?? (await resolveInstanceBrandName()),
+    // A public URL means the frontend URL is private: authorization servers
+    // would link their consent screens to an address only the network
+    // reaches. `client_uri` is optional, so the document leaves it out.
+    ...(!config.mcpOAuth.clientMetadataUrl && {
+      client_uri: config.frontendBaseUrl,
+    }),
+    // Only the user's browser follows the redirect, so it stays this
+    // instance's own callback page even when the frontend URL is private.
     redirect_uris: [getMcpOAuthClientMetadataRedirectUri()],
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
@@ -76,7 +89,7 @@ export function getMcpOAuthClientMetadataUnavailableReason(
   // Authorization servers reject a non-HTTPS client_id. Loopback stays
   // allowed so a local authorization server works in development.
   if (documentUrl.protocol !== "https:" && !isLoopbackHost(documentUrl)) {
-    return `its URL ${documentUrl.href} is not HTTPS. Set ARCHESTRA_FRONTEND_URL to this instance's public HTTPS URL`;
+    return `its URL ${documentUrl.href} is not HTTPS. Set ARCHESTRA_FRONTEND_URL to this instance's public HTTPS URL, or ARCHESTRA_MCP_OAUTH_CLIENT_METADATA_URL to a public HTTPS URL that serves the document`;
   }
   const documentRedirectUri = getMcpOAuthClientMetadataRedirectUri();
   if (redirectUri !== documentRedirectUri) {

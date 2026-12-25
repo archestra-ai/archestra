@@ -9,7 +9,7 @@ archestra:
   # We use the "generic" updater with inline annotation to preserve YAML comments throughout the file.
   # See: https://github.com/googleapis/release-please/blob/main/docs/customizing.md#updating-arbitrary-files
   # See: https://github.com/googleapis/release-please/issues/2195
-  imageTag: "1.6.0-rc.8" # x-release-please-version
+  imageTag: "1.6.0-rc.9" # x-release-please-version
 
   # Which build of the image the chart runs, as a suffix on imageTag.
   # `slim` (the default) is the Kubernetes image: no bundled PostgreSQL and no
@@ -54,13 +54,16 @@ archestra:
     # 1 query, 10 cache, 2 listeners, and 12 Guardrails. To budget a different
     # limit, set archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS.
     # When the limit can come from a runtime reference, Helm reserves 64.
-    # Explicitly undersized budgets fail Helm rendering.
+    # Budgets that leave no query connection fail Helm rendering. Budgets that
+    # leave a pod fewer than 5 query connections render, and Helm prints a
+    # warning after install or upgrade.
     # Keep the budget below PostgreSQL max_connections, reserving capacity for
     # migrations, monitoring, administration, and other database clients.
     # For the bundled database, 200 leaves 50 of its 250 connections in reserve.
     connectionBudget: null
-    # Optional fixed per-pod override. Prefer connectionBudget so scaling the
-    # chart automatically reduces each pod's pool allocation.
+    # Optional fixed per-pod query pool size, used instead of the budget split.
+    # Prefer connectionBudget so scaling the chart automatically reduces each
+    # pod's pool allocation.
     poolMax: null
     # With unprefixed envFrom, null preserves inherited pool configuration on
     # upgrade (or the backend default if the source supplies no pool limit).
@@ -788,7 +791,7 @@ archestra:
     enabled: true
 
     # Base image for MCP server containers
-    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.8" # x-release-please-version
+    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.9" # x-release-please-version
     # (released charts pin it to its digest; see releaseImageDigests)
     baseImage: ""
 

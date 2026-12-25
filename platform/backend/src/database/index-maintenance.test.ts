@@ -416,7 +416,45 @@ describe("activity indexes", () => {
     });
     expect(await advisoryLockCount()).toBe(0);
   });
+
+  test.each([
+    ["interactions", () => createInteractionsIndexes(options)],
+    ["mcp_tool_calls", () => createMcpToolCallsIndexes(options)],
+  ])(
+    "vacuums %s often enough to keep its reads index-only, keeping other settings",
+    async (table, maintain) => {
+      await db.execute(
+        sql.raw(
+          `ALTER TABLE "${table}" RESET (autovacuum_vacuum_insert_scale_factor, autovacuum_vacuum_insert_threshold)`,
+        ),
+      );
+      await db.execute(
+        sql.raw(
+          `ALTER TABLE "${table}" SET (autovacuum_analyze_threshold = 77)`,
+        ),
+      );
+
+      await maintain();
+      await maintain();
+
+      expect(await tableOptions(table)).toEqual([
+        "autovacuum_analyze_threshold=77",
+        "autovacuum_vacuum_insert_scale_factor=0.01",
+        "autovacuum_vacuum_insert_threshold=5000",
+      ]);
+      await db.execute(
+        sql.raw(`ALTER TABLE "${table}" RESET (autovacuum_analyze_threshold)`),
+      );
+    },
+  );
 });
+
+async function tableOptions(table: string): Promise<string[]> {
+  const result = await db.execute(
+    sql`select reloptions from pg_class where oid = to_regclass(${table})`,
+  );
+  return [...((result.rows[0]?.reloptions as string[] | null) ?? [])].sort();
+}
 
 describe("model history index", () => {
   const name = "interactions_model_created_at_idx";

@@ -44,6 +44,8 @@ import {
   peekHitlDecision,
   recordHitlReviewResult,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
+  runtimeWorkspaceOfReview,
   reviewOutcomeFromClosure,
   reviewSessionFromTrajectory,
   sealHitlClosure,
@@ -65,6 +67,7 @@ import {
   reviewedToolLabel,
 } from "@/openappa/review-display";
 import { type RuleTarget, touchedToolMetadata } from "@/openappa/rule-targets";
+import { awaitRuntimeHitlReview } from "@/openappa/runtime-hitl-review";
 import {
   chatOpenAppaSession,
   executeRemedyByOffer,
@@ -1376,6 +1379,7 @@ const registry = defineArchestraTools([
         if (
           previousOutcome &&
           previousOutcome !== "review_required" &&
+          previousOutcome !== "review_pending" &&
           previousOutcome !== "answer_not_recorded"
         ) {
           const decided = await peekHitlDecision({
@@ -1423,6 +1427,8 @@ const registry = defineArchestraTools([
             offerId: remedy.offer_id,
           });
         } else {
+          const runtimeWorkspace =
+            await runtimeWorkspaceOfReview(reviewSession);
           const cached = await peekHitlDecision({
             session: reviewSession,
             offerId: remedy.offer_id,
@@ -1439,11 +1445,14 @@ const registry = defineArchestraTools([
             // That is not a denial, and it must not open another question.
             reviewOutcome = reviewOutcomeFromClosure(cached.closure);
           } else if (
-            await OpenAppaSpawnCorrelationModel.isBackgroundChild(reviewSession)
+            !runtimeWorkspace &&
+            (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
+              reviewSession,
+            ))
           ) {
             // Nobody can answer a review shown to a background subagent.
             reviewOutcome = "review_unavailable";
-          } else if (context.mrtr || context.elicitation) {
+          } else if (runtimeWorkspace || context.mrtr || context.elicitation) {
             const toolDescription = await reviewedToolDescription({
               review,
               context,
@@ -1459,7 +1468,9 @@ const registry = defineArchestraTools([
             };
             const staged = await stageHitlReview({
               session: reviewSession,
-              ...(context.mrtr && callId ? { callId } : {}),
+              ...(!runtimeWorkspace && context.mrtr && callId
+                ? { callId }
+                : {}),
               review: {
                 ...stagedReview,
                 remedyArguments: submittedArguments,
@@ -1474,6 +1485,44 @@ const registry = defineArchestraTools([
               else reviewOutcome = "review_invalid";
             } else if (staged.status === "none") {
               reviewOutcome = reviewOutcomeFromClosure(staged.closure);
+            } else if (runtimeWorkspace) {
+              // Never through the run's own client: it shares a container
+              // with the model's shell.
+              const waited = await awaitRuntimeHitlReview({
+                workspace: runtimeWorkspace,
+                session: reviewSession,
+                offerId: remedy.offer_id,
+                signal: context.abortSignal,
+              });
+              if (waited === "pending") {
+                if (callId)
+                  await recordHitlReviewResult({
+                    session: reviewSession,
+                    callId,
+                    offerId: remedy.offer_id,
+                    outcome: "review_pending",
+                  });
+                return result({
+                  ok: false,
+                  outcome: "review_pending",
+                  offer_id: remedy.offer_id,
+                  instruction: RUNTIME_REVIEW_PENDING_MESSAGE,
+                });
+              }
+              const spent = await consumeHitlRuling({
+                session: reviewSession,
+                offerId: remedy.offer_id,
+              });
+              if (spent === "approve" || spent === "deny") ruling = spent;
+              else
+                reviewOutcome = reviewOutcomeFromClosure(
+                  (
+                    await peekHitlDecision({
+                      session: reviewSession,
+                      offerId: remedy.offer_id,
+                    })
+                  )?.closure,
+                );
             } else if (context.mrtr) {
               // External MCP clients reach their native question tool through
               // ask_user. The review is already staged, so the model cannot
@@ -1730,6 +1779,8 @@ async function enforced(
       served: battery.served,
       // What each person's own connection to the server supplies to its checks.
       principalCredentials: battery.principalCredentials,
+      // The shared key it needs on several servers and does not have.
+      missingSharedKey: battery.missingSharedKey,
       servers: battery.servers,
     })),
     credentialBindings: declarations.credentialBindings,

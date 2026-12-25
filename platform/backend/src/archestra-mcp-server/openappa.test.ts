@@ -30,6 +30,10 @@ import {
   stageHitlReview,
 } from "@/openappa/hitl-review";
 import { signPeerProof } from "@/openappa/peer-claims";
+import {
+  decideRuntimeHitlReview,
+  readRuntimeHitlReview,
+} from "@/openappa/runtime-hitl-review";
 import * as openappaService from "@/openappa/service";
 import { workloadPrincipal } from "@/services/agent-runtime/runtime-identity";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
@@ -37,6 +41,7 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { seedChildSpawn } from "@/test/openappa-child-spawn";
 import { seedCoverage } from "@/test/openappa-coverage";
+import { seedRuntimeRun } from "@/test/runtime-run";
 import type { Agent } from "@/types";
 import {
   type ArchestraContext,
@@ -1868,6 +1873,79 @@ describe("OpenAPPA tool execution", () => {
       expect.objectContaining({ ruling: "deny" }),
     );
     expect(extractMcpHumanRuling(result)).toBe("deny");
+  });
+
+  test("a run's review waits for the run page and never asks the run's client", async () => {
+    const { session, workspace } = await seedRuntimeRun({
+      organizationId: orgId,
+      userId: mockContext.userId ?? "",
+      agentId: testAgent.id,
+    });
+    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+      offer_id: "offer-hitl",
+      text: "Approve this action?",
+      session_id: session.session_id,
+      tool: "archestra__todo_write",
+      arguments: VALID_TODO,
+    });
+    const executeSpy = vi
+      .spyOn(openappaService, "executeRemedyByOffer")
+      .mockResolvedValue({
+        known: true,
+        result: { content: [{ type: "text", text: "Authorized" }] },
+      });
+    const elicit = vi.fn().mockResolvedValue({
+      status: "answered",
+      result: { action: "accept", content: { action: "approve" } },
+    });
+    const call = (callId: string, abortSignal?: AbortSignal) =>
+      executeArchestraTool(
+        toolFullName,
+        {
+          offer_id: "offer-hitl",
+          plan: "Review",
+          trajectory: trajectory(session),
+        },
+        {
+          ...mockContext,
+          currentToolCallId: callId,
+          openappaSession: session,
+          elicitation: { elicit },
+          abortSignal,
+        },
+      );
+
+    const first = await call("call-1", AbortSignal.abort());
+    expect(first.structuredContent).toMatchObject({
+      outcome: "review_pending",
+      offer_id: "offer-hitl",
+    });
+    const asked = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
+      {
+        question: "Approve?",
+        options: [{ label: "Approve" }, { label: "Deny" }],
+        remedy_offer_ids: ["offer-hitl"],
+        trajectory: trajectory(session),
+      },
+      { ...mockContext, openappaSession: session, elicitation: { elicit } },
+    );
+    expect(asked.isError).toBe(true);
+    expect(elicit).not.toHaveBeenCalled();
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    const shown = await readRuntimeHitlReview(workspace);
+    await decideRuntimeHitlReview({
+      workspace,
+      offerId: "offer-hitl",
+      digest: shown?.digest ?? "",
+      decision: "approve",
+    });
+    await call("call-2");
+    expect(executeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ ruling: "approve" }),
+    );
+    expect(elicit).not.toHaveBeenCalled();
   });
 
   test("mcp gateway stages the exact review before requesting native input", async () => {

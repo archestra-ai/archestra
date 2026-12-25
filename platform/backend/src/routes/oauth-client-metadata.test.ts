@@ -55,6 +55,89 @@ describe("MCP OAuth Client ID Metadata Document", () => {
     });
   });
 
+  describe("with a public document URL set", () => {
+    const PUBLIC_DOCUMENT_URL =
+      "https://cimd.example.com/archestra/client-metadata.json";
+    const originalMcpOAuth = { ...config.mcpOAuth };
+
+    beforeEach(() => {
+      config.mcpOAuth.clientMetadataUrl = PUBLIC_DOCUMENT_URL;
+    });
+
+    afterEach(() => {
+      Object.assign(config.mcpOAuth, originalMcpOAuth);
+    });
+
+    test("serves the public URL as client_id and leaves out client_uri", async () => {
+      config.mcpOAuth.clientName = "Acme Internal Archestra";
+
+      const response = await ctx.app.inject({
+        method: "GET",
+        url: MCP_OAUTH_CLIENT_METADATA_PATH,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual({
+        client_id: PUBLIC_DOCUMENT_URL,
+        client_name: "Acme Internal Archestra",
+        redirect_uris: [REDIRECT_URI],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        application_type: "native",
+      });
+    });
+
+    test("signs in with the public URL as client_id from a private frontend URL", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const original = config.frontendBaseUrl;
+      config.frontendBaseUrl = "http://archestra.internal.example.com";
+      try {
+        const privateRedirectUri =
+          "http://archestra.internal.example.com/oauth-callback";
+        const catalog = await makeCatalog(
+          makeInternalMcpCatalog,
+          privateRedirectUri,
+        );
+        mockAuthServer({ cimdSupported: true, clientId: PUBLIC_DOCUMENT_URL });
+
+        const initiateResponse = await initiate(catalog.id);
+
+        expect(initiateResponse.statusCode, initiateResponse.body).toBe(200);
+        const authorizationUrl = new URL(
+          initiateResponse.json().authorizationUrl,
+        );
+        expect(authorizationUrl.searchParams.get("client_id")).toBe(
+          PUBLIC_DOCUMENT_URL,
+        );
+        expect(authorizationUrl.searchParams.get("redirect_uri")).toBe(
+          privateRedirectUri,
+        );
+
+        const callbackResponse = await ctx.app.inject({
+          method: "POST",
+          url: OAUTH_CALLBACK_PATH,
+          payload: {
+            code: "authorization-code",
+            state: initiateResponse.json().state,
+          },
+        });
+        expect(callbackResponse.statusCode, callbackResponse.body).toBe(200);
+        expect(
+          (await secretManager().getSecret(callbackResponse.json().secretId))
+            ?.secret,
+        ).toMatchObject({
+          access_token: "initial-access-token",
+          client_id: PUBLIC_DOCUMENT_URL,
+          token_endpoint_auth_method: "none",
+        });
+      } finally {
+        config.frontendBaseUrl = original;
+      }
+    });
+  });
+
   const makeCatalog = (
     makeInternalMcpCatalog: (
       overrides?: Record<string, unknown>,
@@ -86,6 +169,8 @@ describe("MCP OAuth Client ID Metadata Document", () => {
   const mockAuthServer = (params: {
     cimdSupported: boolean;
     registration?: "succeeds" | "fails";
+    /** The client_id its token endpoint accepts. */
+    clientId?: string;
   }): Mock => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -116,7 +201,7 @@ describe("MCP OAuth Client ID Metadata Document", () => {
         if (url === TOKEN_ENDPOINT) {
           const body = init?.body as URLSearchParams;
           if (
-            body.get("client_id") !== DOCUMENT_URL ||
+            body.get("client_id") !== (params.clientId ?? DOCUMENT_URL) ||
             body.has("client_secret") ||
             new Headers(init?.headers).has("authorization")
           ) {

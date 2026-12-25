@@ -892,8 +892,8 @@ impl<L: Llm> Curation<'_, L> {
                         let category = category.map(|c| name_of(&c));
                         store.set_no_change(&insight_id.0, &NoChange { reason, category })?;
                     }
-                    // The agent is told of no open proposal here, so it withdraws none.
-                    Decision::Withdraw { .. } => {}
+                    // The agent is told of no open proposal here, so it decides on none.
+                    Decision::Withdraw { .. } | Decision::Stand { .. } => {}
                 }
             }
             store.put_proposals(t.writer.run_id(), &changes)?;

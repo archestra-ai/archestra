@@ -1,6 +1,7 @@
 import type { AgentRunAttachPhase } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import { AGENT_RUNTIME_EGRESS_CONTAINER_NAME } from "./egress-sidecar";
+import type { AgentSandbox } from "./manifests";
 
 /** One reportable step of an attach, before the terminal is live. */
 export type AgentRuntimeStartupProgress = {
@@ -274,4 +275,31 @@ export function podHasNotStarted(pod: k8s.V1Pod): boolean {
       !lastState?.running &&
       !lastState?.terminated,
   );
+}
+
+/**
+ * Why a run's sandbox still has no pod, from the sandbox's own status, for
+ * the error of a start or resume that timed out before any pod appeared. The
+ * sandbox controller creates the pod, so its conditions are where the cause
+ * is, and a sandbox it never wrote a status on points at the controller
+ * itself. Null when the sandbox is gone, which the caller reports otherwise.
+ */
+export function describeSandboxWithoutPod(
+  sandbox: Pick<AgentSandbox, "status"> | null,
+): string | null {
+  if (!sandbox) return null;
+  const unmet = (sandbox.status?.conditions ?? [])
+    .filter((condition) => condition.status !== "True")
+    .map((condition) =>
+      [condition.type, condition.reason, condition.message]
+        .filter(Boolean)
+        .join(": "),
+    );
+  if (unmet.length > 0) {
+    return `No pod was created; the sandbox controller reports ${unmet.join("; ")}.`;
+  }
+  if (!sandbox.status?.conditions?.length) {
+    return "No pod was created, and the sandbox controller has not reported on the run's sandbox. Check that the sandbox controller is running in the cluster.";
+  }
+  return null;
 }

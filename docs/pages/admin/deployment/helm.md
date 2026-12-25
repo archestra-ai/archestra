@@ -84,21 +84,19 @@ On EKS Auto Mode, check that workload DNS lookups succeed after deployment. If n
 
 ### Keep People Out of the Credential Sidecar
 
-Agent Runtime and MCP server pods run a `runtime-egress` sidecar that holds credentials their workload only sees as placeholders. On clusters with the `ValidatingAdmissionPolicy` API (Kubernetes 1.30 or later), the chart adds a cluster-scoped policy and binding that deny `kubectl exec` and `kubectl attach` into that container, and debug containers that target it or mount its credential volumes, in every namespace the platform runs workloads in. Only the platform's service account is exempt.
-
-The installer and any GitOps project must be allowed to manage `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` objects. To let a break-glass user or group in, list them; to leave the policy out, turn it off:
+On Kubernetes 1.30 or later, the chart adds a `ValidatingAdmissionPolicy` that blocks `kubectl exec`, `kubectl attach` and debug containers into the `runtime-egress` sidecar in the platform's workload namespaces. Only the platform's service account gets in. Whoever runs Helm needs permission to create the cluster-scoped policy and its binding.
 
 ```yaml
 archestra:
   orchestrator:
     kubernetes:
       egressSidecarAccessPolicy:
-        enabled: true
+        enabled: true # false to skip it
         exemptUsers: []
         exemptGroups: [] # For example, a break-glass group.
 ```
 
-The policy does not stop anyone who can read Secrets in those namespaces, because the sidecar's credentials are in a Secret. Grant exec and Secret access separately.
+Anyone who can read Secrets in those namespaces can still read the sidecar's credentials.
 
 ### Verify the Installation
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.11](https://github.com/archestra-ai/archestra/compare/platform-v1.5.10...platform-v1.5.11) (2026-12-25)
+
+
+### Miscellaneous Chores
+
+* **guardrails:** pin OpenAPPA with the corrected Google Workspace battery R (backport release/1.5) ([#13045](https://github.com/archestra-ai/archestra/issues/13045)) ([0179fe0](https://github.com/archestra-ai/archestra/commit/0179fe074bfc690e75db168d4c71cd3597ea537c))
+
 ## [1.5.10](https://github.com/archestra-ai/archestra/compare/platform-v1.5.9...platform-v1.5.10) (2026-12-25)
 
 

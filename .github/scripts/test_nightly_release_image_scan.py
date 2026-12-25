@@ -38,9 +38,9 @@ class ScanTargetsTest(unittest.TestCase):
             return [row["image"] for row in rows if row["branch"] == branch]
 
         # The nightly Platform byte scan already covers main's Platform images.
-        self.assertEqual(images("main"), ["mcp-server-base", "p4-shim", "sandbox-base",
+        self.assertEqual(images("main"), ["runtime-egress", "mcp-server-base", "p4-shim", "sandbox-base",
                                           "agent-claude-code", "agent-codex", "agent-hermes"])
-        self.assertEqual(images("release/9.9"), ["platform", "platform-slim", "mcp-server-base", "p4-shim",
+        self.assertEqual(images("release/9.9"), ["platform", "platform-slim", "runtime-egress", "mcp-server-base", "p4-shim",
                                                  "sandbox-base", "agent-claude-code"])
         for branch in ("main", "release/9.9"):
             head = git(self.origin, "rev-parse", branch)
@@ -68,6 +68,7 @@ class ScanTargetsTest(unittest.TestCase):
             "platform/Dockerfile": "FROM scratch\n",
             "platform/docker_images/mcp_server/Dockerfile": "FROM scratch\n",
             "platform/docker_images/p4_shim/Dockerfile": "FROM scratch\n",
+            "platform/docker_images/runtime_egress/Dockerfile": "FROM scratch\n",
             "platform/docker_images/sandbox_base/Dockerfile": "FROM scratch\n",
             "platform/docker_images/agent/Dockerfile": "FROM scratch AS agent-base\n" + "".join(
                 f"FROM agent-base AS {name}\n" for name in agents),

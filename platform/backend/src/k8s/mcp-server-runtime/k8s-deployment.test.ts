@@ -33,12 +33,13 @@ import K8sDeployment, {
   fetchPlatformPodNodeSelector,
   fetchPlatformPodTolerations,
   getCachedPlatformNodeSelector,
-  // SPDX-SnippetEnd
   McpServerDeploymentFailedError,
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   McpServerUnschedulableError,
+  // SPDX-SnippetEnd
+  type McpServerEgress,
   resetPlatformNodeSelectorCache,
   resetPlatformTolerationsCache,
 } from "./k8s-deployment";
@@ -8105,6 +8106,7 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
     readNamespacedDeployment: ReturnType<typeof vi.fn>;
     deleteNamespacedDeployment?: ReturnType<typeof vi.fn>;
     createNamespacedDeployment?: ReturnType<typeof vi.fn>;
+    egress?: McpServerEgress | null;
   }): K8sDeployment {
     const mockMcpServer = {
       id: "current-install-id",
@@ -8119,6 +8121,7 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
       mcpServer: mockMcpServer,
       k8sApi: {
         readNamespacedPod: params.readNamespacedPod ?? vi.fn(),
+        deleteNamespacedSecret: vi.fn().mockRejectedValue(notFound),
       } as unknown as k8s.CoreV1Api,
       k8sRbacApi: {
         readNamespacedRole:
@@ -8137,8 +8140,68 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
       k8sExec: {} as Exec,
       namespace: "default",
       catalogItem: null,
+      egress: params.egress,
     });
   }
+
+  // A server whose credential gained hosts (or one from before the sidecar)
+  // gets placeholders in its Secret, which only a pod with the sidecar can
+  // use; one whose credential lost them must stop routing through it.
+  test.for([
+    {
+      name: "without the sidecar its credentials now need",
+      initContainers: undefined,
+      egress: {
+        image: "runtime-egress:test",
+        bundle: {
+          taskId: "current-install-id",
+          replacements: [],
+          hosts: [["p", "v", ["api.github.com"], ["authorization"]]],
+        },
+      } satisfies McpServerEgress,
+    },
+    {
+      name: "with a sidecar its credentials no longer need",
+      initContainers: [
+        { name: "runtime-egress", image: "runtime-egress:test" },
+      ],
+      egress: null,
+    },
+  ])(
+    "recreates a running deployment $name",
+    async ({ initContainers, egress }) => {
+      const readNamespacedDeployment = vi
+        .fn()
+        .mockResolvedValueOnce({
+          metadata: { uid: "deployment-uid" },
+          spec: {
+            selector: {
+              matchLabels: { "mcp-server-id": "current-install-id" },
+            },
+            template: { spec: { initContainers, containers: [] } },
+          },
+          status: { availableReplicas: 1 },
+        })
+        .mockRejectedValue(notFound);
+      const deleteNamespacedDeployment = vi.fn().mockResolvedValue({});
+      const deployment = makeDeployment({
+        readNamespacedPod: vi.fn().mockRejectedValue(notFound),
+        readNamespacedDeployment,
+        deleteNamespacedDeployment,
+        egress,
+      });
+
+      // The recreate fails fast in this mock (no catalog/local config).
+      await expect(deployment.startOrCreateDeployment()).rejects.toThrow();
+
+      expect(deleteNamespacedDeployment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: deployment.k8sDeploymentName,
+          body: { preconditions: { uid: "deployment-uid" } },
+        }),
+      );
+    },
+  );
 
   // Regression: a Deployment created before the catalog-stable selector fix
   // (#6340) keeps its old per-install `mcp-server-id` pod label while the shared
@@ -8330,6 +8393,96 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
       }),
     });
   });
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Gaining the sidecar must not wake a server that idle hibernation put to
+  // sleep: the replacement starts asleep, and the next call wakes it.
+  test("recreates a hibernated deployment that needs the sidecar asleep", async () => {
+    const readNamespacedDeployment = vi
+      .fn()
+      .mockResolvedValueOnce({
+        metadata: {
+          uid: "deployment-uid",
+          annotations: {
+            [MCP_HIBERNATED_ANNOTATION]: "true",
+            [MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION]: "2",
+          },
+        },
+        spec: {
+          replicas: 0,
+          selector: { matchLabels: { "mcp-server-id": "current-install-id" } },
+          template: { spec: { containers: [] } },
+        },
+        status: {},
+      })
+      .mockRejectedValue(notFound);
+    const deleteNamespacedDeployment = vi.fn().mockResolvedValue({});
+    const createNamespacedDeployment = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("admission webhook unavailable"))
+      .mockResolvedValue({});
+    const deployment = makeDeployment({
+      readNamespacedPod: vi.fn().mockRejectedValue(notFound),
+      readNamespacedDeployment,
+      deleteNamespacedDeployment,
+      createNamespacedDeployment,
+      egress: {
+        image: "runtime-egress:test",
+        bundle: {
+          taskId: "current-install-id",
+          replacements: [],
+          hosts: [["p", "v", ["api.github.com"], ["authorization"]]],
+        },
+      },
+    });
+    vi.spyOn(
+      deployment as unknown as { getCatalogItem: () => unknown },
+      "getCatalogItem",
+    ).mockResolvedValue({ localConfig: { dockerImage: "img" } });
+    vi.spyOn(
+      deployment as unknown as { needsHttpPort: () => unknown },
+      "needsHttpPort",
+    ).mockResolvedValue(false);
+    vi.spyOn(deployment, "generateDeploymentSpec").mockReturnValue({
+      metadata: { name: "mcp-test-server" },
+      spec: { replicas: 1 },
+    } as k8s.V1Deployment);
+    vi.spyOn(deployment, "applyK8sNetworkPolicy").mockResolvedValue(undefined);
+    vi.spyOn(
+      deployment as unknown as { writeEgressSecret: () => unknown },
+      "writeEgressSecret",
+    ).mockResolvedValue(undefined);
+    vi.spyOn(
+      deployment as unknown as { ensureHttpServerConfigured: () => unknown },
+      "ensureHttpServerConfigured",
+    ).mockResolvedValue(undefined);
+
+    // The old Deployment is gone when the first create fails; the retry
+    // still creates the replacement asleep.
+    await expect(deployment.startOrCreateDeployment()).rejects.toThrow(
+      "admission webhook unavailable",
+    );
+    await deployment.startOrCreateDeployment();
+
+    expect(deleteNamespacedDeployment).toHaveBeenCalledOnce();
+    expect(createNamespacedDeployment).toHaveBeenCalledTimes(2);
+    expect(createNamespacedDeployment).toHaveBeenLastCalledWith({
+      namespace: "default",
+      body: expect.objectContaining({
+        metadata: expect.objectContaining({
+          annotations: expect.objectContaining({
+            [MCP_HIBERNATED_ANNOTATION]: "true",
+            [MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION]: "2",
+          }),
+        }),
+        spec: expect.objectContaining({ replicas: 0 }),
+      }),
+    });
+    expect(deployment.statusSummary.state).toBe("hibernated");
+  });
+  // SPDX-SnippetEnd
 
   // Other backend processes read the transport from the Deployment, not from
   // their own copy of the catalog row, so creation has to record it.

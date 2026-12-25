@@ -15,6 +15,8 @@
 
     "src/k8s/agent-runtime/atomic-file-write.ts",
     "src/k8s/agent-runtime/builtin-sandbox-controller.ts",
+    "src/k8s/agent-runtime/egress-image.ts",
+    "src/k8s/agent-runtime/egress-sidecar.ts",
     "src/k8s/agent-runtime/exec.ts",
     "src/k8s/agent-runtime/failure-envelope.ts",
     "src/k8s/agent-runtime/image-prefetch.ee.ts",
@@ -79,6 +81,7 @@
     "src/sandbox-runtime/sandbox-runtime-error.ts",
     "src/sandbox-runtime/sandbox-runtime-service.ts",
     "src/services/agent-runtime/backends/types.ts",
+    "src/services/agent-runtime/credential-hosts.ts",
     "src/services/agent-runtime/failure-reason.ts",
     "src/services/agent-runtime/run-failure.ts",
     "src/services/agent-runtime/runtime-tiers.ts",

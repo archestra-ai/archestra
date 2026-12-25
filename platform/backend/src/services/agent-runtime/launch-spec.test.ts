@@ -1015,6 +1015,74 @@ describe("buildAgentRunLaunchSpec", () => {
 
     expect(spec.secretEnv.GITHUB_TOKEN).toBe("github-token");
     expect(spec.secretEnv.GH_TOKEN).toBe("github-token");
+    // A value typed for the agent names no hosts, so the agent holds it.
+    expect(spec.hostCredentials).toBeUndefined();
+  });
+
+  test("keeps Archestra's own credentials over Agent credentials of the same name", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "openai_responses");
+    configuredRuntime.credentials = [
+      "ARCHESTRA_VIRTUAL_KEY",
+      "ARCHESTRA_MCP_GATEWAY_TOKEN",
+    ].map((key) => ({
+      key,
+      scope: "per_user" as const,
+      label: key,
+      required: true,
+    }));
+    for (const key of ["ARCHESTRA_VIRTUAL_KEY", "ARCHESTRA_MCP_GATEWAY_TOKEN"])
+      await UserCredentialModel.upsert({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+        agentId: setup.agent.id,
+        key,
+        value: "agent-supplied",
+      });
+
+    const { spec } = await buildAgentRunLaunchSpec({
+      runtime: configuredRuntime,
+      limits: resolveAgentRunLimits({
+        runtime: configuredRuntime,
+        tiers: TIERS,
+      }),
+      taskId: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      agentId: setup.agent.id,
+      actor: {
+        id: setup.user.id,
+        kind: "user",
+        organizationId: setup.agent.organizationId,
+      },
+      organizationId: setup.agent.organizationId,
+      runtimeScope: "agent-tests",
+      effectiveNetworkPolicy: { source: "built_in", policy: null },
+      appName: "Archestra",
+      runMode: "one_shot",
+    });
+
+    expect(spec.secretEnv.ARCHESTRA_VIRTUAL_KEY).toMatch(/^arch_/);
+    expect(spec.secretEnv.ARCHESTRA_VIRTUAL_KEY).toBe(
+      spec.secretEnv.OPENAI_API_KEY,
+    );
+    expect(spec.secretEnv.ARCHESTRA_MCP_GATEWAY_TOKEN).not.toBe(
+      "agent-supplied",
+    );
   });
 
   test.for([

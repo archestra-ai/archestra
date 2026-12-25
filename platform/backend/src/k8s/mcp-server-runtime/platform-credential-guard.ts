@@ -58,7 +58,8 @@ export function platformCredentialsFromPodSpec(
  * @param envFrom - The registry entry's `envFrom` setting, when the pod spec
  *   does not already include it.
  * @param ownSecretName - This server's own Archestra-managed Secret, once
- *   known (deploy time). At save time placeholders stand in for it.
+ *   known (deploy time); Secrets named after it are its own too. At save time
+ *   placeholders stand in for it.
  * @param platform - The platform's credentials; null when the platform pod
  *   could not be read, in which case only the name-based checks apply.
  */
@@ -88,7 +89,8 @@ export function findPlatformCredentialReferences(params: {
 
   for (const { name, path } of references.secrets) {
     // Placeholders resolve at deploy time, where the resolved spec is checked.
-    if (name.includes("${") || name === params.ownSecretName) continue;
+    if (name.includes("${") || isOwnSecret(name, params.ownSecretName))
+      continue;
     if (platform?.secrets.has(name)) {
       errors.push(
         `${path} references Secret "${name}", which holds Archestra platform credentials. MCP servers cannot read it.`,
@@ -135,6 +137,17 @@ export function findPlatformCredentialReferencesInYaml(params: {
 }
 
 // ===
+
+/**
+ * The server's own Secret, or one named after it, such as the egress
+ * sidecar's `<own>-egress`.
+ */
+function isOwnSecret(name: string, ownSecretName: string | undefined): boolean {
+  return (
+    !!ownSecretName &&
+    (name === ownSecretName || name.startsWith(`${ownSecretName}-`))
+  );
+}
 
 const DEFAULT_SERVICE_ACCOUNT = "default";
 

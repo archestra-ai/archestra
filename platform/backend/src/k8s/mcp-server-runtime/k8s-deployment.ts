@@ -14,6 +14,17 @@ import type { Attach, Exec } from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import type z from "zod";
 import config from "@/config";
+import {
+  AGENT_RUNTIME_EGRESS_CA_DIR,
+  AGENT_RUNTIME_EGRESS_CA_VOLUME,
+  AGENT_RUNTIME_EGRESS_SECRET_KEY,
+  type AgentRuntimeEgressBundle,
+  buildEgressSidecar,
+  buildEgressVolumes,
+  EGRESS_PUBLIC_TRUST_ENV,
+  egressProxyEnvironment,
+  podSpecHasEgressSidecar,
+} from "@/k8s/agent-runtime/egress-sidecar";
 import { clusterDnsResolver } from "@/k8s/cluster-dns";
 import { clusterIpFamilyResolver } from "@/k8s/cluster-ip-families";
 import {
@@ -609,10 +620,20 @@ interface K8sDeploymentOptions {
   userConfigValues?: Record<string, string>;
   environmentValues?: Record<string, string>;
   credentialExpiresAt?: number | null;
+  /**
+   * The egress sidecar and what it holds, for a server bound to credentials
+   * with hosts: its environment and Secret then hold placeholders.
+   */
+  egress?: McpServerEgress | null;
   effectiveNetworkPolicy?: EffectiveNetworkPolicy | null;
   networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
   k8sExec: Exec;
 }
+
+export type McpServerEgress = {
+  image: string;
+  bundle: AgentRuntimeEgressBundle;
+};
 
 /**
  * K8sDeployment manages a single MCP server running as a Kubernetes Deployment.
@@ -659,6 +680,15 @@ export default class K8sDeployment {
   private userConfigValues?: Record<string, string>;
   private environmentValues?: Record<string, string>;
   private credentialExpiresAt?: number | null;
+  private egress: McpServerEgress | null;
+  /** The HTTP proxy the server's environment names, read with its spec. */
+  private egressProxy: string | null = null;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  /** Hibernation annotations a Deployment recreated while asleep keeps. */
+  private recreateHibernated: Record<string, string> | null = null;
+  // SPDX-SnippetEnd
   private renewableBindingKnown?: boolean;
   private effectiveNetworkPolicy?: EffectiveNetworkPolicy | null;
   private networkPolicyCapabilities?: K8sNetworkPolicyCapabilities | null;
@@ -690,6 +720,7 @@ export default class K8sDeployment {
     this.userConfigValues = options.userConfigValues;
     this.environmentValues = options.environmentValues;
     this.credentialExpiresAt = options.credentialExpiresAt;
+    this.egress = options.egress ?? null;
     this.effectiveNetworkPolicy = options.effectiveNetworkPolicy;
     this.networkPolicyCapabilities = options.networkPolicyCapabilities;
     this.deploymentName = K8sDeployment.constructDeploymentName(
@@ -838,6 +869,11 @@ export default class K8sDeployment {
       this.catalogItem,
       this.mcpServer.catalogId,
     );
+  }
+
+  /** The Secret only the egress sidecar mounts: the real credential values. */
+  private getEgressSecretName(): string {
+    return `${this.getK8sSecretName()}-egress`;
   }
 
   /** Replace the policy snapshot immediately before a leased reconciliation. */
@@ -1743,8 +1779,6 @@ export default class K8sDeployment {
    * Create or update a Kubernetes Secret for environment variables marked as "secret" type
    */
   async createK8sSecret(secretData: Record<string, string>): Promise<void> {
-    const k8sSecretName = this.getK8sSecretName();
-
     if (Object.keys(secretData).length === 0) {
       logger.debug(
         { mcpServerId: this.mcpServer.id },
@@ -1752,7 +1786,55 @@ export default class K8sDeployment {
       );
       return;
     }
+    await this.upsertSecret(this.getK8sSecretName(), secretData);
+  }
 
+  /**
+   * Write the egress sidecar's bundle, with the proxy the server's own
+   * environment names.
+   */
+  private async writeEgressSecret(
+    egress: McpServerEgress,
+    proxy: string | null,
+  ): Promise<void> {
+    await this.upsertSecret(this.getEgressSecretName(), {
+      [AGENT_RUNTIME_EGRESS_SECRET_KEY]: JSON.stringify({
+        ...egress.bundle,
+        ...(proxy ? { proxy } : {}),
+      }),
+    });
+  }
+
+  /**
+   * Keep a running sidecar's stored bundle current, so a restarted pod gets
+   * the credentials its Secret's placeholders stand for. The proxy was read
+   * from the Deployment's spec when it was created, and stays.
+   */
+  private async refreshEgressSecret(egress: McpServerEgress): Promise<void> {
+    const current = await this.k8sApi
+      .readNamespacedSecret({
+        name: this.getEgressSecretName(),
+        namespace: this.namespace,
+      })
+      .catch((error) => {
+        if (isK8sNotFoundError(error)) return null;
+        throw error;
+      });
+    const stored = current?.data?.[AGENT_RUNTIME_EGRESS_SECRET_KEY];
+    const proxy = stored
+      ? ((
+          JSON.parse(Buffer.from(stored, "base64").toString("utf8")) as {
+            proxy?: string;
+          }
+        ).proxy ?? null)
+      : null;
+    await this.writeEgressSecret(egress, proxy);
+  }
+
+  private async upsertSecret(
+    k8sSecretName: string,
+    secretData: Record<string, string>,
+  ): Promise<void> {
     try {
       // Convert secret data to base64 (K8s requires base64 encoding for secret values)
       const data: Record<string, string> = {};
@@ -1842,8 +1924,11 @@ export default class K8sDeployment {
    * Delete the Kubernetes Secret for this MCP server
    */
   async deleteK8sSecret(): Promise<void> {
-    const k8sSecretName = this.getK8sSecretName();
+    for (const name of [this.getK8sSecretName(), this.getEgressSecretName()])
+      await this.deleteSecret(name);
+  }
 
+  private async deleteSecret(k8sSecretName: string): Promise<void> {
     try {
       await this.k8sApi.deleteNamespacedSecret({
         name: k8sSecretName,
@@ -2238,6 +2323,7 @@ export default class K8sDeployment {
     ...args: Parameters<K8sDeployment["buildDeploymentSpec"]>
   ): k8s.V1Deployment {
     const deployment = this.buildDeploymentSpec(...args);
+    // Checked before the egress sidecar, which the platform adds itself.
     const violations = this.platformCredentialReferences(deployment);
     if (violations.length > 0) {
       logger.error(
@@ -2252,7 +2338,7 @@ export default class K8sDeployment {
         `Deployment ${this.deploymentName} failed: its deployment settings reference Archestra platform credentials. ${violations.join(" ")}`,
       );
     }
-    return deployment;
+    return this.withEgressSidecar(deployment);
   }
 
   /** How a Deployment's pod reaches the platform's own credentials, if at all. */
@@ -2264,6 +2350,65 @@ export default class K8sDeployment {
       ownSecretName: this.getK8sSecretName(),
       platform: getCachedPlatformCredentials(),
     });
+  }
+
+  /**
+   * Add the egress sidecar to a Deployment, generated or written as YAML: the
+   * sidecar container and its volumes, and in every container the proxy
+   * variables and the roots that trust the sidecar's authority (custom YAML
+   * may hand the server's Secret to any of them). Leaves a server without
+   * credentials bound to hosts alone.
+   */
+  private withEgressSidecar(deployment: k8s.V1Deployment): k8s.V1Deployment {
+    const pod = deployment.spec?.template.spec;
+    if (!this.egress || !pod?.containers.length) return deployment;
+    const credentialHosts = (this.egress.bundle.hosts ?? []).flatMap(
+      ([, , hosts]) => hosts,
+    );
+    this.egressProxy = null;
+    for (const container of pod.containers) {
+      // A proxy variable may come from the server's Secret: its value is
+      // among the server's environment values.
+      const existing = {
+        ...this.environmentValues,
+        ...Object.fromEntries(
+          (container.env ?? []).flatMap(({ name, value }) =>
+            value === undefined ? [] : [[name, value]],
+          ),
+        ),
+      };
+      const { env: proxyEnv, proxy } = egressProxyEnvironment(
+        existing,
+        credentialHosts,
+      );
+      // The sidecar uses the proxy the server's containers name.
+      this.egressProxy ??= proxy;
+      const egressEnv = { ...proxyEnv, ...EGRESS_PUBLIC_TRUST_ENV };
+      container.env = [
+        ...(container.env ?? []).filter(({ name }) => !(name in egressEnv)),
+        ...Object.entries(egressEnv).map(([name, value]) => ({ name, value })),
+      ];
+      container.volumeMounts = [
+        ...(container.volumeMounts ?? []),
+        {
+          name: AGENT_RUNTIME_EGRESS_CA_VOLUME,
+          mountPath: AGENT_RUNTIME_EGRESS_CA_DIR,
+          readOnly: true,
+        },
+      ];
+    }
+    pod.initContainers = [
+      buildEgressSidecar({ image: this.egress.image, credentialsSecret: true }),
+      ...(pod.initContainers ?? []),
+    ];
+    pod.volumes = [
+      ...(pod.volumes ?? []),
+      ...buildEgressVolumes({
+        credentialsSecretName: this.getEgressSecretName(),
+        secretReadableByAll: true,
+      }),
+    ];
+    return deployment;
   }
 
   private buildDeploymentSpec(
@@ -3226,6 +3371,12 @@ export default class K8sDeployment {
             }),
           { label: `readNamespacedDeployment ${this.deploymentName}` },
         );
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        // A Deployment exists again: an earlier recreate's state is settled.
+        this.recreateHibernated = null;
+        // SPDX-SnippetEnd
         await lifecycle?.assertOwned?.();
         await this.adoptRuntimeOwner(existingDeployment);
         this.recordDeployed(existingDeployment, { ownDeployment: true });
@@ -3274,14 +3425,52 @@ export default class K8sDeployment {
         );
         const credentialReferences =
           this.platformCredentialReferences(existingDeployment);
-        if (credentialReferences.length > 0) {
-          logger.warn(
-            {
-              deploymentName: this.deploymentName,
-              violations: credentialReferences,
-            },
-            `Deployment ${this.deploymentName} references Archestra platform credentials; recreating it from its stored settings`,
-          );
+        // EGRESS SIDECAR: the server's Secret holds placeholders exactly when
+        // its credentials are bound to hosts, and only a pod with the sidecar
+        // can use them. A Deployment from before a credential gained hosts (or
+        // from before the sidecar existed), or one that still runs the sidecar
+        // after losing them, is recreated with the pod it now needs.
+        const hasEgressSidecar = podSpecHasEgressSidecar(
+          existingDeployment.spec?.template?.spec,
+        );
+        const egressMismatch = hasEgressSidecar !== Boolean(this.egress);
+        if (credentialReferences.length > 0 || egressMismatch) {
+          if (credentialReferences.length > 0) {
+            logger.warn(
+              {
+                deploymentName: this.deploymentName,
+                violations: credentialReferences,
+              },
+              `Deployment ${this.deploymentName} references Archestra platform credentials; recreating it from its stored settings`,
+            );
+          } else {
+            logger.info(
+              { deploymentName: this.deploymentName, hasEgressSidecar },
+              `Deployment ${this.deploymentName} needs ${hasEgressSidecar ? "no" : "an"} egress sidecar; recreating it`,
+            );
+          }
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // A hibernated server is recreated asleep: the next call wakes it.
+          if (
+            existingDeployment.spec?.replicas === 0 &&
+            K8sDeployment.hasHibernationAnnotation(existingDeployment) &&
+            !config.orchestrator.mcpIdleHibernation.hardDisabled
+          ) {
+            const annotations = existingDeployment.metadata?.annotations ?? {};
+            this.recreateHibernated = Object.fromEntries(
+              [
+                MCP_HIBERNATED_ANNOTATION,
+                MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION,
+              ].flatMap((name) =>
+                annotations[name] === undefined
+                  ? []
+                  : [[name, annotations[name]]],
+              ),
+            );
+          }
+          // SPDX-SnippetEnd
           await lifecycle?.assertOwned?.();
           await mutate(() =>
             this.stopDeployment({
@@ -3289,10 +3478,18 @@ export default class K8sDeployment {
             }),
           );
           await this.waitForDeploymentAbsent();
+          // A credential that lost its hosts leaves no copy behind.
+          if (hasEgressSidecar && !this.egress)
+            await mutate(() => this.deleteSecret(this.getEgressSecretName()));
           return this.startOrCreateDeployment(
             resolvedImagePullSecretNames,
             lifecycle,
           );
+        }
+        const egress = this.egress;
+        if (egress) {
+          await lifecycle?.assertOwned?.();
+          await mutate(() => this.refreshEgressSecret(egress));
         }
 
         // FOLLOW THE BASE IMAGE: a server on the default base image moves to
@@ -3477,6 +3674,13 @@ export default class K8sDeployment {
 
       // Get the cached nodeSelector and tolerations from the platform pod (if available)
       // This allows MCP servers to inherit the same scheduling constraints
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // Kept until the replacement exists: a retry after a failure here
+      // still creates it asleep.
+      const recreateHibernated = this.recreateHibernated;
+      // SPDX-SnippetEnd
       const platformNodeSelector = getCachedPlatformNodeSelector();
       const platformTolerations = getCachedPlatformTolerations();
       // Read once per process (startup normally already did): the deployment
@@ -3508,6 +3712,10 @@ export default class K8sDeployment {
             runtimeResources,
           ),
         );
+        await lifecycle?.assertOwned?.();
+        const egress = this.egress;
+        if (egress)
+          await mutate(() => this.writeEgressSecret(egress, this.egressProxy));
         await lifecycle?.assertOwned?.();
         if (this.hasCredentialBindings) {
           deploymentSpec.metadata ??= {};
@@ -3541,12 +3749,28 @@ export default class K8sDeployment {
           ...deploymentSpec.metadata.annotations,
           [MCP_TRANSPORT_ANNOTATION]: deployedTransport,
         };
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (recreateHibernated && deploymentSpec.spec) {
+          deploymentSpec.spec.replicas = 0;
+          deploymentSpec.metadata.annotations = {
+            ...deploymentSpec.metadata.annotations,
+            ...recreateHibernated,
+          };
+        }
+        // SPDX-SnippetEnd
         const created = await mutate(() =>
           this.k8sAppsApi.createNamespacedDeployment({
             namespace: this.namespace,
             body: deploymentSpec,
           }),
         );
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        this.recreateHibernated = null;
+        // SPDX-SnippetEnd
         this.deployedUid = created?.metadata?.uid;
         this.deployedTransport = deployedTransport;
         this.replacedByAnotherProcess = false;
@@ -3575,6 +3799,17 @@ export default class K8sDeployment {
       await lifecycle?.assertOwned?.();
       await mutate(() => this.ensureHttpServerConfigured());
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      if (recreateHibernated) {
+        if (this.observeState("hibernated")) this.errorMessage = null;
+        logger.info(
+          `Deployment ${this.deploymentName} was recreated hibernated`,
+        );
+        return;
+      }
+      // SPDX-SnippetEnd
       // Note: assignedHttpPort is set asynchronously in findPodForDeployment during status checks
       // State is "pending" until waitForDeploymentReady confirms the deployment has available replicas
       this.observeState("pending");

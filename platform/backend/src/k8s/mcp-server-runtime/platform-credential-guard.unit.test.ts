@@ -184,6 +184,11 @@ describe("findPlatformCredentialReferences", () => {
       ],
       volumes: [
         { name: "cache", persistentVolumeClaim: { claimName: "mcp-cache" } },
+        // The egress sidecar's copy, named after the server's own Secret.
+        {
+          name: "egress",
+          secret: { secretName: "mcp-server-abc-secrets-egress" },
+        },
       ],
     };
     expect(

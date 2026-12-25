@@ -212,6 +212,18 @@ describe("handleApiError exception reporting", () => {
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
+  it("does not report the backend still starting, and says so", async () => {
+    // The placeholder server's answer while the API is not yet ready.
+    handleApiError({ status: "starting" });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      "The server is starting. Try again in a moment.",
+      expect.anything(),
+    );
+  });
+
   it("does not report a full database disk", async () => {
     handleApiError({
       error: {

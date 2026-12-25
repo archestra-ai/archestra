@@ -73,7 +73,7 @@ If you change a custom image or the **Privileged mode** setting, which grants ac
 
 ## Models and Credentials
 
-Each run gets a temporary virtual key. Provider keys stay in Archestra. The virtual key and the run's access to tools stay in a small sidecar next to the agent, which adds them to the agent's requests to Archestra. The agent itself only sees placeholders. They work only through the sidecar, only while the run has its credentials, and only for the run's own LLM proxy and MCP gateway, so a library that sends them to another site, or a script that copies them out of the pod, has nothing it can use. The sidecar holds your GitHub and GitLab credentials the same way, and any credential with [allowed hosts](/docs/admin/credentials#allowed-hosts), adding them only to HTTPS requests to those hosts.
+Each run gets a temporary virtual key. Provider keys stay in Archestra. The agent's environment holds only placeholders for the virtual key and the MCP Gateway token. A sidecar in the run's pod swaps in the real values on requests to the run's LLM Proxy and MCP Gateway, so a copied placeholder is useless. The sidecar does the same for GitHub and GitLab credentials and for any credential with [allowed hosts](/docs/admin/credentials#allowed-hosts).
 
 - **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI. A [custom image](/docs/agents/runtime/custom-images) that runs Claude Code can use the subscription too.
 - **Codex:** your ChatGPT subscription, or an OpenAI API key.

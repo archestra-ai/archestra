@@ -149478,7 +149478,7 @@ export type ListRuntimeCredentialsResponses = {
      */
     200: Array<{
         id: string;
-        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl: string | null;
         gitlabUrl: string | null;
         allowedHosts: Array<string>;
@@ -149510,7 +149510,7 @@ export type CreateRuntimeCredentialData = {
     body: {
         key: string;
         name: string;
-        kind?: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind?: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl?: string | null;
         appId?: string | null;
         installationId?: string | null;
@@ -149633,7 +149633,7 @@ export type CreateRuntimeCredentialResponses = {
         organizationId: string;
         key: string;
         name: string;
-        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl: string | null;
         appId: string | null;
         installationId: string | null;
@@ -149947,7 +149947,7 @@ export type UpdateRuntimeCredentialResponses = {
         organizationId: string;
         key: string;
         name: string;
-        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
+        kind: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token' | 'ssh_key';
         githubUrl: string | null;
         appId: string | null;
         installationId: string | null;

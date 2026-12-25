@@ -378,7 +378,7 @@ function CredentialsList({
             // provides here, the organization's for an organization
             // credential, yours for one just for you.
             if (
-              created?.kind === "secret" &&
+              (created?.kind === "secret" || created?.kind === "ssh_key") &&
               (personalCreate || created.allowOrganization)
             )
               setConnecting(created);

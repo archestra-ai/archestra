@@ -8,6 +8,7 @@ import config from "@/config";
 import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
   type AgentRuntimeEgressBundle,
+  holdSshKeys,
   hostPlaceholder,
 } from "@/k8s/agent-runtime/egress-sidecar";
 import { getK8sCapabilitiesFromApi } from "@/k8s/capabilities";
@@ -5056,9 +5057,12 @@ export default new McpServerRuntimeManager();
 /**
  * Credentials bound to hosts stay with the server's egress sidecar: the
  * server's environment and Secret get placeholders, and the sidecar's bundle
- * the real values, each for the hosts its credential allows.
+ * the real values, each for the hosts its credential allows. An SSH key
+ * stays there too, and the server gets its public key.
+ *
+ * @public — exported for testability
  */
-function holdCredentialsInSidecar(
+export function holdCredentialsInSidecar(
   /** The Deployment's server: the install, or a multitenant catalog. */
   serverId: string,
   resolved: Awaited<ReturnType<typeof resolveMcpCredentials>>,
@@ -5075,7 +5079,9 @@ function holdCredentialsInSidecar(
     credentials[key] = placeholder;
     hosts.push([placeholder, value, binding.hosts, binding.headers]);
   }
-  if (hosts.length === 0) return { credentials, egressBundle: null };
+  const sshKeys = holdSshKeys(credentials, resolved.sshKeys);
+  if (hosts.length === 0 && sshKeys.length === 0)
+    return { credentials, egressBundle: null };
   const { ca } = resolveAgentRunEgress();
   return {
     credentials,
@@ -5084,6 +5090,7 @@ function holdCredentialsInSidecar(
       // An MCP server reaches the platform with its own credentials.
       replacements: [],
       hosts,
+      ...(sshKeys.length ? { sshKeys } : {}),
       ...(ca ? { ca } : {}),
     },
   };

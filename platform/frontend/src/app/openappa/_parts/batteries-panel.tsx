@@ -1439,7 +1439,10 @@ function CredentialsSection({
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
   }, [listable, refetch]);
-  const options = available.data ?? [];
+  // Only agents and MCP servers can use an SSH key.
+  const options = (available.data ?? []).filter(
+    ({ kind }) => kind !== "ssh_key",
+  );
   const standsIn = new Set(Object.values(fallbacks));
   const attachedTo =
     serverNames.length > 0

@@ -584118,7 +584118,8 @@
                           "secret",
                           "github_app",
                           "github_app_user",
-                          "gitlab_token"
+                          "gitlab_token",
+                          "ssh_key"
                         ]
                       },
                       "githubUrl": {
@@ -584511,7 +584512,8 @@
                       "secret",
                       "github_app",
                       "github_app_user",
-                      "gitlab_token"
+                      "gitlab_token",
+                      "ssh_key"
                     ]
                   },
                   "githubUrl": {
@@ -584787,7 +584789,8 @@
                         "secret",
                         "github_app",
                         "github_app_user",
-                        "gitlab_token"
+                        "gitlab_token",
+                        "ssh_key"
                       ]
                     },
                     "githubUrl": {
@@ -585615,7 +585618,8 @@
                         "secret",
                         "github_app",
                         "github_app_user",
-                        "gitlab_token"
+                        "gitlab_token",
+                        "ssh_key"
                       ]
                     },
                     "githubUrl": {

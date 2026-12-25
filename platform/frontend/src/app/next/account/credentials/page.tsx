@@ -342,7 +342,8 @@ function CredentialsList({
             const { data } = await definitions.refetch();
             const created = data?.find((entry) => entry.id === id);
             // A new secret has no value yet: connect yours now.
-            if (created?.kind === "secret") setConnecting(created);
+            if (created?.kind === "secret" || created?.kind === "ssh_key")
+              setConnecting(created);
           }}
         />
       )}

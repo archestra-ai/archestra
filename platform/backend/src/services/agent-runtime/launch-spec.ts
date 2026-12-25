@@ -640,6 +640,7 @@ export async function buildAgentRunLaunchSpec(params: {
       ...(Object.keys(credentials.hostBindings).length
         ? { hostCredentials: credentials.hostBindings }
         : {}),
+      ...(credentials.sshKeys.length ? { sshKeys: credentials.sshKeys } : {}),
       activeDeadlineSeconds: params.limits.maxDurationHours * 60 * 60,
       workspaceStorageSize: resolveRunWorkspaceStorageSize(
         params.limits.tier,

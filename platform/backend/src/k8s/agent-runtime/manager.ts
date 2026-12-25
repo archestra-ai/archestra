@@ -584,6 +584,26 @@ class AgentRuntimeManager {
       });
       container = findAgentRuntimeContainer(sandbox);
     }
+    // A sidecar from before SSH keys takes them and serves no agent, so a
+    // turn with one starts on the current sidecar.
+    const sidecar = sandbox.spec.podTemplate.spec?.initContainers?.find(
+      ({ name }) => name === AGENT_RUNTIME_EGRESS_CONTAINER_NAME,
+    );
+    if (
+      params.spec.sshKeys?.length &&
+      params.spec.egress &&
+      sidecar &&
+      sidecar.image !== params.spec.egress.image &&
+      container?.image === params.spec.image
+    ) {
+      sandbox = await this.moveWorkspaceToImage({
+        session: params.session,
+        sandbox,
+        image: params.spec.image,
+        egressImage: params.spec.egress.image,
+      });
+      container = findAgentRuntimeContainer(sandbox);
+    }
     if (
       container?.image !== params.spec.image ||
       Boolean(container.securityContext?.privileged) !== params.spec.privileged

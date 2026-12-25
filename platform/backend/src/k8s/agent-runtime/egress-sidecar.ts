@@ -5,6 +5,7 @@ import type {
   AgentRunLaunchSpec,
 } from "@/services/agent-runtime/backends/types";
 import type { HostCredentialBinding } from "@/services/agent-runtime/credential-hosts";
+import { parseSshPrivateKey } from "@/services/agent-runtime/ssh-key";
 import type { RenewableCredential } from "@/types/renewable-credential";
 
 /**
@@ -39,6 +40,13 @@ export const AGENT_RUNTIME_EGRESS_CA_DIR = "/var/run/archestra-egress/ca";
 const LIVE_VOLUME = "runtime-egress-live";
 const SECRET_VOLUME = "runtime-egress-credentials";
 export const AGENT_RUNTIME_EGRESS_CA_VOLUME = "runtime-egress-ca";
+/**
+ * Where ssh finds the sidecar's SSH agent, for a workload with SSH keys. The
+ * socket is in the directory the workload already shares with the sidecar.
+ */
+export const EGRESS_SSH_AGENT_ENV: Record<string, string> = {
+  SSH_AUTH_SOCK: `${AGENT_RUNTIME_EGRESS_CA_DIR}/ssh-agent.sock`,
+};
 const EGRESS_COMMAND = ["node", "/app/egress.mjs"];
 
 type CredentialKind = "virtual-key" | "gateway-token" | "runtime-binding";
@@ -96,6 +104,8 @@ export type AgentRuntimeEgressBundle = {
   hosts?: Array<
     [placeholder: string, value: string, hosts: string[], headers: string[]]
   >;
+  /** SSH keys the sidecar signs in with: public key line, PKCS#8 PEM. */
+  sshKeys?: Array<[publicKey: string, privateKey: string]>;
   /** The HTTP proxy the run's environment names, which the sidecar uses. */
   proxy?: string;
   /** Extra CA certificates (PEM) the sidecar trusts for those hosts. */
@@ -141,7 +151,12 @@ export function hostPlaceholder(key: string, id: string): string {
 export function applyEgressSidecar(
   spec: Pick<
     AgentRunLaunchSpec,
-    "taskId" | "env" | "secretEnv" | "hostCredentials" | "renewableCredentials"
+    | "taskId"
+    | "env"
+    | "secretEnv"
+    | "hostCredentials"
+    | "sshKeys"
+    | "renewableCredentials"
   >,
   egress: AgentRunEgress,
 ): {
@@ -181,6 +196,7 @@ export function applyEgressSidecar(
       placeholders.get(value) ?? value,
     ]),
   );
+  const sshKeys = holdSshKeys(secretEnv, spec.sshKeys ?? []);
   const customHeaders = secretEnv[CLAUDE_CODE_CUSTOM_HEADERS_ENV_KEY];
   if (customHeaders !== undefined) {
     secretEnv[CLAUDE_CODE_CUSTOM_HEADERS_ENV_KEY] = customHeaders
@@ -242,12 +258,21 @@ export function applyEgressSidecar(
     Object.assign(env, proxied.env);
   }
 
+  if (sshKeys.length) {
+    for (const name of Object.keys(EGRESS_SSH_AGENT_ENV))
+      delete secretEnv[name];
+    Object.assign(env, EGRESS_SSH_AGENT_ENV);
+  }
+
   const visible = [
     ...Object.values(env),
     ...Object.values(secretEnv),
     ...Object.values(renewableCredentials ?? {}).map(({ value }) => value),
   ];
-  for (const credential of placeholders.keys())
+  for (const credential of [
+    ...placeholders.keys(),
+    ...(spec.sshKeys ?? []).map((name) => spec.secretEnv[name]),
+  ])
     if (visible.some((value) => value.includes(credential)))
       throw new Error(
         "A run credential would reach the agent outside the egress sidecar",
@@ -272,10 +297,32 @@ export function applyEgressSidecar(
         ];
       }),
       ...(hosts.length ? { hosts } : {}),
+      ...(sshKeys.length ? { sshKeys } : {}),
       ...(proxy ? { proxy } : {}),
       ...(hosts.length && egress.ca ? { ca: egress.ca } : {}),
     },
   };
+}
+
+/**
+ * Replace each SSH private key among `values` with its public key, which ssh
+ * uses to choose a key from the agent, and return the pairs the sidecar holds.
+ */
+export function holdSshKeys(
+  values: Record<string, string>,
+  names: string[],
+): NonNullable<AgentRuntimeEgressBundle["sshKeys"]> {
+  const held = new Map<string, string>();
+  for (const name of names) {
+    const value = values[name];
+    if (!value) continue;
+    const { publicKey, privateKey } = parseSshPrivateKey(value);
+    // Under every name that holds it (GH_TOKEN is an alias of GITHUB_TOKEN).
+    for (const [alias, current] of Object.entries(values))
+      if (current === value) values[alias] = publicKey;
+    held.set(publicKey, privateKey);
+  }
+  return [...held];
 }
 
 /** The variables {@link egressProxyEnvironment} sets. */
@@ -452,6 +499,9 @@ export function buildEgressSidecar(params: {
     ],
   };
 }
+
+/** The volumes that hold real credentials; only the sidecar mounts them. */
+export const EGRESS_PRIVATE_VOLUMES = [LIVE_VOLUME, SECRET_VOLUME];
 
 /**
  * The sidecar's volumes. The agent container mounts only the authority's

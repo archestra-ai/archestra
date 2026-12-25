@@ -143,6 +143,69 @@ spec:
       });
   });
 
+  test.each([
+    [
+      "the sidecar's Secret",
+      `
+      volumes:
+        - name: stolen
+          secret:
+            secretName: \${archestra.secret_name}-egress
+      containers:
+        - name: mcp-server
+          image: test:latest
+          volumeMounts:
+            - name: stolen
+              mountPath: /stolen`,
+      "only the egress sidecar may read",
+    ],
+    [
+      "a volume of the sidecar",
+      `
+      containers:
+        - name: mcp-server
+          image: test:latest
+          volumeMounts:
+            - name: runtime-egress-credentials
+              mountPath: /stolen`,
+      "a volume of the egress sidecar",
+    ],
+  ])("refuses a Deployment written as YAML that mounts %s", (_, pod, error) => {
+    expect(() =>
+      deployment({
+        egress,
+        yaml: `
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:${pod}
+`,
+      }),
+    ).toThrow(error);
+  });
+
+  test("points a server with only an SSH key at the sidecar's SSH agent, not its proxy", () => {
+    const pod = deployment({
+      egress: {
+        ...egress,
+        bundle: {
+          taskId: "server-1",
+          replacements: [],
+          hosts: [],
+          sshKeys: [["ssh-ed25519 AAAA", "private"]],
+        },
+      },
+    }).spec?.template.spec;
+    const env = envOf(pod?.containers[0]);
+
+    expect(pod?.initContainers?.[0]?.name).toBe("runtime-egress");
+    expect(env.SSH_AUTH_SOCK).toBe(
+      "/var/run/archestra-egress/ca/ssh-agent.sock",
+    );
+    expect(env).not.toHaveProperty("HTTPS_PROXY");
+  });
+
   test("leaves a server without such credentials as it was", () => {
     const pod = deployment({ egress: null }).spec?.template.spec;
     expect(pod?.initContainers).toBeUndefined();

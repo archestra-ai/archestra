@@ -89,6 +89,12 @@ export type AgentRunLaunchSpec = {
    * hosts; the agent's environment gets placeholders.
    */
   hostCredentials?: Record<string, HostCredentialBinding>;
+  /**
+   * The names in `secretEnv` that hold an SSH private key. The egress
+   * sidecar holds these too and is the agent's SSH agent; the agent's
+   * environment gets the public keys.
+   */
+  sshKeys?: string[];
   activeDeadlineSeconds: number | null;
   /** Durable workspace PVC, including nested Docker storage for privileged runtimes. */
   workspaceStorageSize?: string;

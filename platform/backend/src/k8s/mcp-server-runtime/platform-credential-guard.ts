@@ -114,6 +114,36 @@ export function findPlatformCredentialReferences(params: {
 }
 
 /**
+ * List every way a pod spec, before the platform adds the egress sidecar,
+ * reaches what the sidecar keeps from the server: the Secret with the real
+ * credentials, or a volume only the sidecar mounts.
+ */
+export function findEgressSidecarReferences(params: {
+  podSpec: unknown;
+  egressSecretName: string;
+  sidecarVolumes: readonly string[];
+}): string[] {
+  const errors = collectPodSpecReferences(params.podSpec)
+    .secrets.filter(({ name }) => name === params.egressSecretName)
+    .map(
+      ({ name, path }) =>
+        `${path} references Secret "${name}", which only the egress sidecar may read.`,
+    );
+  if (!isRecord(params.podSpec)) return errors;
+  for (const field of CONTAINER_FIELDS) {
+    forEachRecord(params.podSpec[field], (container, index) => {
+      forEachRecord(container.volumeMounts, (mount, i) => {
+        if (params.sidecarVolumes.includes(String(mount.name)))
+          errors.push(
+            `spec.template.spec.${field}[${index}].volumeMounts[${i}] mounts "${mount.name}", a volume of the egress sidecar.`,
+          );
+      });
+    });
+  }
+  return errors;
+}
+
+/**
  * {@link findPlatformCredentialReferences} for a custom deployment YAML.
  * YAML that does not parse yields no findings; the structural validator
  * reports it.

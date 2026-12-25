@@ -185,7 +185,7 @@ export function RuntimeCredentialDefinitionDialog({
               values.kind === "github_app_user"
                 ? values.githubAppCredentialKey
                 : null,
-            allowedHosts: parseAllowedHosts(values.allowedHosts),
+            allowedHosts: allowedHostsOf(values),
             description: values.description.trim(),
             icon: values.icon,
             labels,
@@ -211,7 +211,7 @@ export function RuntimeCredentialDefinitionDialog({
             ? values.githubAppCredentialKey
             : null,
         name: values.name.trim(),
-        allowedHosts: parseAllowedHosts(values.allowedHosts),
+        allowedHosts: allowedHostsOf(values),
         description: values.description.trim(),
         icon: values.icon,
         allowPersonal: values.scope === "personal",
@@ -296,6 +296,12 @@ export function RuntimeCredentialDefinitionDialog({
         render={({ field }) => (
           <FormItem>
             <FormLabel>Credential type</FormLabel>
+            {field.value === "ssh_key" && (
+              <FormDescription>
+                For git and ssh. Agents and MCP servers sign in with the key but
+                never see it; the variable holds its public key.
+              </FormDescription>
+            )}
             {field.value === "github_app" && initialKind !== "github_app" && (
               <FormDescription>
                 Add the App details, then connect its private key after saving.
@@ -341,6 +347,14 @@ export function RuntimeCredentialDefinitionDialog({
                   }
                 >
                   Custom secret
+                </SelectItem>
+                <SelectItem
+                  value="ssh_key"
+                  icon={
+                    <RuntimeCredentialIcon icon={null} className="size-4" />
+                  }
+                >
+                  SSH key
                 </SelectItem>
                 {!personal && (
                   <SelectItem
@@ -473,31 +487,33 @@ export function RuntimeCredentialDefinitionDialog({
           )}
         />
       )}
-      <FormField
-        control={form.control}
-        name="allowedHosts"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>Allowed hosts (optional)</FormLabel>
-            <FormDescription>
-              Agents and MCP servers see a placeholder. The real value is added
-              only to HTTPS requests to these hosts.{" "}
-              {form.watch("kind") === "secret"
-                ? "Empty: they get the real value."
-                : "This credential's own service is always included."}
-            </FormDescription>
-            <FormControl>
-              <Textarea
-                {...field}
-                aria-label="Allowed hosts"
-                placeholder={"api.example.com\n*.example.com"}
-                className="min-h-16 font-mono text-sm"
-              />
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
+      {form.watch("kind") !== "ssh_key" && (
+        <FormField
+          control={form.control}
+          name="allowedHosts"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Allowed hosts (optional)</FormLabel>
+              <FormDescription>
+                Agents and MCP servers see a placeholder. The real value is
+                added only to HTTPS requests to these hosts.{" "}
+                {form.watch("kind") === "secret"
+                  ? "Empty: they get the real value."
+                  : "This credential's own service is always included."}
+              </FormDescription>
+              <FormControl>
+                <Textarea
+                  {...field}
+                  aria-label="Allowed hosts"
+                  placeholder={"api.example.com\n*.example.com"}
+                  className="min-h-16 font-mono text-sm"
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      )}
       {!definition &&
         !personal &&
         (!hideProvidedBy || form.watch("kind") !== "github_app") && (
@@ -516,7 +532,10 @@ export function RuntimeCredentialDefinitionDialog({
                 <Select
                   value={field.value}
                   onValueChange={field.onChange}
-                  disabled={form.watch("kind") !== "secret"}
+                  disabled={
+                    form.watch("kind") !== "secret" &&
+                    form.watch("kind") !== "ssh_key"
+                  }
                 >
                   <FormControl>
                     <SelectTrigger className="w-full">
@@ -645,7 +664,13 @@ const DefinitionFormSchema = z
     labels: z.array(z.object({ key: z.string(), value: z.string() })),
     scope: z.enum(["personal", "organization"]),
     // A GitLab token is added from a Git setup; here it is only renamed.
-    kind: z.enum(["secret", "github_app", "github_app_user", "gitlab_token"]),
+    kind: z.enum([
+      "secret",
+      "github_app",
+      "github_app_user",
+      "gitlab_token",
+      "ssh_key",
+    ]),
     githubUrl: z.string(),
     appId: z.string(),
     installationId: z.string(),
@@ -654,7 +679,7 @@ const DefinitionFormSchema = z
     allowedHosts: z.string(),
   })
   .superRefine((value, ctx) => {
-    const invalid = parseAllowedHosts(value.allowedHosts).find(
+    const invalid = allowedHostsOf(value).find(
       (host) => !CREDENTIAL_ALLOWED_HOST_PATTERN.test(host),
     );
     if (invalid)
@@ -689,6 +714,13 @@ const DefinitionFormSchema = z
   });
 
 type DefinitionFormValues = z.infer<typeof DefinitionFormSchema>;
+
+/** An SSH key has no hosts, whatever was typed before choosing that type. */
+function allowedHostsOf(values: DefinitionFormValues): string[] {
+  return values.kind === "ssh_key"
+    ? []
+    : parseAllowedHosts(values.allowedHosts);
+}
 
 /** Hosts typed one per line or separated by commas, lowercased. */
 function parseAllowedHosts(text: string): string[] {

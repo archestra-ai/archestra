@@ -13,6 +13,7 @@ export const CredentialKindSchema = z.enum([
   "github_app",
   "github_app_user",
   "gitlab_token",
+  "ssh_key",
 ]);
 export type CredentialKind = z.infer<typeof CredentialKindSchema>;
 

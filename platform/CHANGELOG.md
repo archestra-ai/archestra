@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.55](https://github.com/archestra-ai/archestra/compare/platform-v1.4.54...platform-v1.4.55) (2026-12-25)
+
+
+### Bug Fixes
+
+* **backend:** explain refused attachment downloads, stop reporting deliberate (backport release/1.4) ([#12998](https://github.com/archestra-ai/archestra/issues/12998)) ([07def36](https://github.com/archestra-ai/archestra/commit/07def36ba2e474c9c57b66b8c5bf8ee62f5f559b))
+* **chat:** keep the run title readable on narrow phones and update the run page specs ([#13000](https://github.com/archestra-ai/archestra/issues/13000)) ([070bf75](https://github.com/archestra-ai/archestra/commit/070bf75744deaa2d1559369bca7c4bde5f70d30f))
+* **chatops:** stop showing every Slack runtime run as an answer in progress o (backport release/1.4) ([#13041](https://github.com/archestra-ai/archestra/issues/13041)) ([4b961ca](https://github.com/archestra-ai/archestra/commit/4b961ca84f936297293ea349b11c60a13bc9b5f3))
+
 ## [1.4.54](https://github.com/archestra-ai/archestra/compare/platform-v1.4.53...platform-v1.4.54) (2026-12-24)
 
 

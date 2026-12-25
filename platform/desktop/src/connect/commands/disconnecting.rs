@@ -29,6 +29,8 @@
 //! behind") is removed as any other: what needs the app's own command is
 //! removed from the files without it.
 
+use std::path::Path;
+
 use serde_json::json;
 
 use super::connecting::APP_REMOVED;
@@ -189,16 +191,23 @@ pub fn disconnect_all(host: &mut Host<'_>) -> bool {
             false
         }
     };
-    let home = host.env.home();
-    if let Ok(contexts) = contexts::load(home).ready() {
-        for context in &contexts.contexts {
-            for (app, _) in remembered::of_context(home, context) {
-                removal::forget_remembered(home, context, app.id, RevokeWait::COMMAND);
-            }
-            removal::forget_what_was_kept_for(home, &context.base_url);
-        }
-    }
+    end_what_contexts_remember(host.env.home());
     out
+}
+
+/// The part of [`disconnect_all`] that needs no connected app: the setups
+/// that the contexts remember since a disconnect are revoked and deleted,
+/// with what the credential store of the system keeps for them.
+pub fn end_what_contexts_remember(home: &Path) {
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return;
+    };
+    for context in &contexts.contexts {
+        for (app, _) in remembered::of_context(home, context) {
+            removal::forget_remembered(home, context, app.id, RevokeWait::COMMAND);
+        }
+        removal::forget_what_was_kept_for(home, &context.base_url);
+    }
 }
 
 /// Ends the setup of one app for good, for `archestra context remove`: the

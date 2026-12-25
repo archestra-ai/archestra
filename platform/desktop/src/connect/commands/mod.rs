@@ -36,7 +36,7 @@ pub use account::{
     TokenFormat, logout, mcp_gateway, parts, run_without_llm_proxy, token,
 };
 pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
-pub use disconnecting::{disconnect, disconnect_all, disconnect_app};
+pub use disconnecting::{disconnect, disconnect_all, disconnect_app, end_what_contexts_remember};
 pub use moving::{NOT_PUT_BACK, PUT_BACK};
 pub use moving::{connect_context, disconnect_context};
 pub(crate) use setting_up::hand_to_started_tray;

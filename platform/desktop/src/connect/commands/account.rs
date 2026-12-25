@@ -116,9 +116,7 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
     if args.local {
         return match grant::forget(&home, &origin) {
             Ok(()) => {
-                host.terminal.say(&format!(
-                    "archestra forgot its sign-in to {shown} on this computer. It stays in Archestra until it ends: an admin can end it there sooner."
-                ));
+                host.terminal.say(&grant::forgotten_here(&shown));
                 exit
             }
             Err(error) => {

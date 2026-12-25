@@ -52,6 +52,15 @@ pub fn file_to_edit(home: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// For `archestra uninstall`: removes the file while it has the default
+/// list, as the program wrote it. One that the person changed is theirs.
+pub fn remove_default(home: &Path) {
+    let path = file(home);
+    if fs::read_to_string(&path).is_ok_and(|text| text == DEFAULT_LIST) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// The list as Claude gets it: the person's file, else the default, with
 /// no notes and no empty lines.
 pub fn list(home: &Path) -> String {

@@ -43,19 +43,17 @@ For a GitHub App, supply its API URL, app ID, installation ID, and private key. 
 
 ## Limit Where a Credential Goes
 
-An agent or MCP server that holds a token can send it anywhere. A buggy library, a prompt-injected script, or a compromised package can copy it to another site. Give the credential **Allowed hosts**, and agents and MCP servers never see it:
+Set **Allowed hosts** and agents and MCP servers get a placeholder instead of the credential's value. A sidecar in their pod puts the real value in only on HTTPS requests to those hosts, so a leaked token is useless anywhere else.
 
-- Their environment holds a placeholder instead of the value.
-- Their HTTPS requests go through a sidecar in the same pod. It puts the real value in place of the placeholder only on requests to an allowed host, in `Authorization` or an API key header (`x-api-key`, `api-key`, `x-goog-api-key`, `private-token`).
-- A request to any other host carries only the placeholder.
+- Enter one host per line, such as `api.openai.com`. `*.example.com` matches any name under `example.com`.
+- The value is sent only in `Authorization`, `x-api-key`, `api-key`, `x-goog-api-key` or `private-token`.
+- GitHub App, GitHub user and GitLab credentials are always limited to their service's hosts.
+- Leave it empty to give workloads the real value.
+- A change applies to the next agent run, and to an MCP server when it or the platform restarts.
 
-GitHub App, GitHub user, and GitLab credentials always include their own service's hosts, so they are protected without a setting. Enter hosts one per line, such as `api.openai.com`. `*.example.com` matches any name under `example.com`. Leave the field empty to give workloads the value itself. A change applies to the next agent run, and to an MCP server when it or the platform restarts.
+It covers HTTPS on port 443 through `HTTPS_PROXY`, which Archestra sets. It doesn't cover database passwords, AWS keys, SSH keys, or values typed into an MCP installation. A client that skips the proxy or pins certificates gets an authentication error from the service, never the real value. For a private CA or TLS inspection, add the CA to the platform's `NODE_EXTRA_CA_CERTS`.
 
-If a host uses a private CA, or your network inspects TLS, add its CA to the platform's `NODE_EXTRA_CA_CERTS`: the sidecar trusts the same certificates the platform does.
-
-This protects tokens sent over HTTPS on port 443 by clients that use `HTTPS_PROXY`, which Archestra sets for you. It cannot protect a database password, AWS keys (clients sign with them rather than send them), SSH keys, or values typed into an MCP installation instead of saved as a credential. A client that ignores the proxy, pins certificates, or brings its own CA store gets a refusal from the service, never the real value.
-
-Allowed hosts and [network egress policies](/docs/admin/environments#network-egress-policies) work together: the policy decides where a workload can connect, and allowed hosts decide where the credential can go.
+[Network egress policies](/docs/admin/environments#network-egress-policies) decide where a workload can connect; allowed hosts decide where its credentials can go.
 
 <span id="who-can-manage-a-credential"></span>
 

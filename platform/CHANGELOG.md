@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.5.10](https://github.com/archestra-ai/archestra/compare/platform-v1.5.9...platform-v1.5.10) (2026-12-25)
+
+
+### Bug Fixes
+
+* **backend:** explain refused attachment downloads, stop reporting deliberate (backport release/1.5) ([#12986](https://github.com/archestra-ai/archestra/issues/12986)) ([0db216c](https://github.com/archestra-ai/archestra/commit/0db216cd2690911b378b1e8d0723e003c4800db5))
+* **backend:** retry a briefly refused chat MCP Gateway connect, and keep its  (backport release/1.5) ([#13028](https://github.com/archestra-ai/archestra/issues/13028)) ([b7b3044](https://github.com/archestra-ai/archestra/commit/b7b304412e84ea03ccbe10964a51b6fab3b09c45))
+* **chatops:** stop showing every Slack runtime run as an answer in progress o (backport release/1.5) ([#13040](https://github.com/archestra-ai/archestra/issues/13040)) ([53ada92](https://github.com/archestra-ai/archestra/commit/53ada922ea0e524ae94d04c931bdeaa42d29ab39))
+* **chat:** send MCP tool images over 24 KB to the model as images (backport release/1.5) ([#13027](https://github.com/archestra-ai/archestra/issues/13027)) ([ed81fa1](https://github.com/archestra-ai/archestra/commit/ed81fa10c14291712564993809695b1a70ec391d))
+* **ci:** update the nocturne addon smoke and refresh the release images' OS p (backport release/1.5) ([#13008](https://github.com/archestra-ai/archestra/issues/13008)) ([a9fa646](https://github.com/archestra-ai/archestra/commit/a9fa6465b0dac0be5bd1098a6c26ac59f45641e6))
+* **frontend:** don't report the backend still starting as an API failure (backport release/1.5) ([#13021](https://github.com/archestra-ai/archestra/issues/13021)) ([60e5ffa](https://github.com/archestra-ai/archestra/commit/60e5ffaf1ad2067060435982c9c6a3ba8553cf37))
+* **guardrails:** a battery on several servers says which shared key it lacks (backport release/1.5) ([#12985](https://github.com/archestra-ai/archestra/issues/12985)) ([bd672e0](https://github.com/archestra-ai/archestra/commit/bd672e0718d87e9c0c8d96041eafe041f1fe37a9))
+* **guardrails:** the Google Workspace battery checks what a write holds and w (backport release/1.5) ([#13025](https://github.com/archestra-ai/archestra/issues/13025)) ([663dc23](https://github.com/archestra-ai/archestra/commit/663dc2365998f517ecfca690797c4de7411d35a2))
+
+
+### Dependencies
+
+* bump the rust-dependencies group across 1 directory with 3 updates ([#12996](https://github.com/archestra-ai/archestra/issues/12996)) ([64aac59](https://github.com/archestra-ai/archestra/commit/64aac5980a8263683f24261124eb49ac4c1fd9d8))
+
+
+### Miscellaneous Chores
+
+* **guardrails:** pin OpenAPPA 32889e80 with battery check --tools and skill (backport release/1.5) ([#13014](https://github.com/archestra-ai/archestra/issues/13014)) ([8d3b920](https://github.com/archestra-ai/archestra/commit/8d3b9206db96526ac3b73efec974d2d23398ea18))
+* **guardrails:** pin OpenAPPA with the updated appa-battery skill (backport release/1.5) ([#13006](https://github.com/archestra-ai/archestra/issues/13006)) ([aadb634](https://github.com/archestra-ai/archestra/commit/aadb6349d1907e2da8a1c32e0b842020491d99c0))
+
 ## [1.5.9](https://github.com/archestra-ai/archestra/compare/platform-v1.5.8...platform-v1.5.9) (2026-12-24)
 
 

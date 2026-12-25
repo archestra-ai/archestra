@@ -3371,6 +3371,19 @@ export class ChatOpsManager {
         provider.providerId === "slack" &&
         (message.metadata?.conversationType === "personal" ||
           message.metadata?.botMentioned === true);
+      // A Slack run may take hours. Once its runtime session starts, the thread
+      // stops showing an answer in progress (and its Stop button): a new run's
+      // "I'm on it" links to it, a follow-up's thread already does, and a mute
+      // cancels it. Progress posts and the finished run reply as usual.
+      const clearSlackStatus = async () => {
+        await provider
+          .clearTypingStatus?.(
+            message.channelId,
+            message.threadId ?? message.messageId,
+            message.metadata,
+          )
+          .catch(() => {});
+      };
       const task = await startDetachedAgentTask({
         actor,
         agentId: agent.id,
@@ -3408,60 +3421,58 @@ export class ChatOpsManager {
           routeCategory: RouteCategory.CHATOPS,
           completionTarget,
           ephemeralExecutionPrefix,
-          ...(acknowledgeSession && {
-            onRuntimeSessionCreated: async ({ taskId, workspaceId }) => {
-              const acknowledgement = await startRuntimeAcknowledgement({
-                taskId,
-                send: async () => {
-                  if (
-                    (await this.threadMutedSinceStart(
-                      threadKey,
-                      muteMarkerAtStart,
-                    )) ||
-                    (await A2ATaskModel.findById(taskId))?.state ===
-                      "TASK_STATE_CANCELED"
-                  )
-                    return;
-                  await sendRuntimeReplyWithAnchor({
-                    organizationId: binding.organizationId,
-                    bindingId: binding.id,
-                    threadId,
-                    providerScope: provider.stateScope,
-                    anchorOptional: true,
-                    send: (includeAnchor) =>
-                      provider.sendReply({
-                        originalMessage: message,
-                        text: "I'm on it.",
-                        conversationUrl: agentRunUrl(workspaceId),
-                        footer: includeAnchor
-                          ? buildAgentFooter(agent.name)
-                          : undefined,
-                        hint:
-                          includeAnchor &&
-                          message.metadata?.conversationType !== "personal"
-                            ? SLACK_RUNTIME_RUN_HINT
-                            : undefined,
-                        bestEffort: true,
-                      }),
-                  });
-                  // The run may take hours. Once the thread links to it, the
-                  // thread stops showing an answer in progress (and its Stop
-                  // button): the run's page and later posts show progress, and
-                  // a mute cancels it. The finished run replies as usual.
-                  if (nativeConversation) {
-                    await provider
-                      .clearTypingStatus?.(
-                        message.channelId,
-                        message.threadId ?? message.messageId,
-                        message.metadata,
+          ...(sendReply &&
+            provider.providerId === "slack" && {
+              onRuntimeSessionCreated: async ({ taskId, workspaceId }) => {
+                if (!acknowledgeSession) {
+                  await clearSlackStatus();
+                  return;
+                }
+                const acknowledgement = await startRuntimeAcknowledgement({
+                  taskId,
+                  send: async () => {
+                    try {
+                      if (
+                        (await this.threadMutedSinceStart(
+                          threadKey,
+                          muteMarkerAtStart,
+                        )) ||
+                        (await A2ATaskModel.findById(taskId))?.state ===
+                          "TASK_STATE_CANCELED"
                       )
-                      .catch(() => {});
-                  }
-                },
-              });
-              acknowledgementDelivery = acknowledgement.delivery;
-            },
-          }),
+                        return;
+                      await sendRuntimeReplyWithAnchor({
+                        organizationId: binding.organizationId,
+                        bindingId: binding.id,
+                        threadId,
+                        providerScope: provider.stateScope,
+                        anchorOptional: true,
+                        send: (includeAnchor) =>
+                          provider.sendReply({
+                            originalMessage: message,
+                            text: "I'm on it.",
+                            conversationUrl: agentRunUrl(workspaceId),
+                            footer: includeAnchor
+                              ? buildAgentFooter(agent.name)
+                              : undefined,
+                            hint:
+                              includeAnchor &&
+                              message.metadata?.conversationType !== "personal"
+                                ? SLACK_RUNTIME_RUN_HINT
+                                : undefined,
+                            bestEffort: true,
+                          }),
+                      });
+                    } finally {
+                      // Also when the link could not be posted: the run's
+                      // final reply still arrives.
+                      await clearSlackStatus();
+                    }
+                  },
+                });
+                acknowledgementDelivery = acknowledgement.delivery;
+              },
+            }),
         },
       });
       void watchTaskCompletion({

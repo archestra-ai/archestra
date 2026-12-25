@@ -260,7 +260,8 @@ impl ScopeInsights {
                 skipped.category,
                 SkipReason::PendingStands | SkipReason::WithdrawPending
             );
-            let has_pending = self.pending.iter().any(|p| p.insight_ids.contains(id));
+            let has_pending =
+                (self.pending.iter()).any(|p| p.is_open() && p.insight_ids.contains(id));
             match (has_pending, of_pending) {
                 (true, false) => {
                     left_open.insert(id);
@@ -272,7 +273,7 @@ impl ScopeInsights {
         if left_open.is_empty() {
             return Ok(());
         }
-        let told = self.pending.iter().filter_map(|p| {
+        let told = self.pending.iter().filter(|p| p.is_open()).filter_map(|p| {
             let ids = p.insight_ids.iter().filter(|id| left_open.contains(id));
             let insight_ids: Vec<InsightId> = ids.cloned().collect();
             (!insight_ids.is_empty()).then(|| PendingProposal {
@@ -289,11 +290,21 @@ impl ScopeInsights {
     fn restated(&self, submitted: &SubmitProposalArgs) -> Vec<&PendingProposal> {
         let brings_policy = (submitted.handoff.as_ref()).is_some_and(|h| h.policy.is_some());
         let same = |p: &&PendingProposal| {
-            p.change == submitted.change
+            p.is_open()
+                && p.change == submitted.change
                 && (p.has_policy || !brings_policy)
                 && (p.insight_ids.iter()).any(|id| submitted.insight_ids.contains(id))
         };
         self.pending.iter().filter(same).collect()
+    }
+
+    /// The proposals an earlier run hid for the insights `submitted` acts on, whatever their
+    /// kind: what was found settled then is not proposed again unawares.
+    fn hidden(&self, submitted: &SubmitProposalArgs) -> Vec<&PendingProposal> {
+        let of_same = |p: &&PendingProposal| {
+            !p.is_open() && (p.insight_ids.iter()).any(|id| submitted.insight_ids.contains(id))
+        };
+        self.pending.iter().filter(of_same).collect()
     }
 }
 
@@ -1275,7 +1286,7 @@ impl Tool for SubmitProposalTool {
                         }
                     },
                     "rationale": {"type": "string", "description": "In plain words: what broke, in which situation, and what this change does about it."},
-                    "beyond_open": {"type": ["string", "null"], "description": "Only after this submission was refused for an open proposal of the same insight: what a person gets from this one that the open one does not give."}
+                    "beyond_open": {"type": ["string", "null"], "description": "Only after this submission was refused for an open or a hidden proposal of the same insight. For an open one: what a person gets from this one that the open one does not give. For a hidden one: why the reason it was hidden for does not settle this one."}
                 },
                 "required": ["insight_ids", "change", "target", "edits", "citations", "grounding", "rationale"],
                 "additionalProperties": false
@@ -1297,6 +1308,12 @@ impl Tool for SubmitProposalTool {
                     open.is_empty(),
                     "not submitted yet: people can already act on these open proposals of the same kind for the same insights, and yours would replace them. Does yours give them something more: a concrete edit, a decision they can say yes to, a cause the open one misses, new evidence that changes what to do? Then submit it again with beyond_open saying what. Other words, another order or a new title are not more: then skip those insights as pending_stands, and submit yours only for what is left.\n```json\n{}\n```",
                     serde_json::to_string_pretty(&open)?
+                );
+                let hidden = known.hidden(&typed);
+                eyre::ensure!(
+                    hidden.is_empty(),
+                    "not submitted yet: an earlier run hid these proposals for the same insights, each for the reason in hidden_because. Check that reason against the current code, config and policy, not against a comment or the old evidence. If it still holds, do not submit: skip those insights as already_covered or not_actionable. If it no longer holds, was wrong, or yours fixes another problem, submit it again with beyond_open saying which and where you see it.\n```json\n{}\n```",
+                    serde_json::to_string_pretty(&hidden)?
                 );
             }
             let (submitted, result) = relay_host_call::<
@@ -2071,6 +2088,7 @@ mod tests {
             rationale_excerpt: "why".into(),
             text_excerpt: "- a rule".into(),
             has_policy: false,
+            hidden_because: None,
         }
     }
 
@@ -2123,6 +2141,27 @@ mod tests {
             why.skipped[0].first_reason_missed = Some("CI still fails".into());
             assert!(tool.settle(why).is_ok());
         }
+        // A hidden one asks nothing of a skip.
+        let hidden = PendingProposal {
+            hidden_because: Some("fixed since".into()),
+            ..open(&["I-1"])
+        };
+        let beside_hidden = FinishTool {
+            known_insights: Arc::new(ScopeInsights {
+                all: [insight("I-1"), insight("I-2")].into(),
+                pending: vec![hidden],
+            }),
+            ..finish(&[], &["I-2"], false)
+        };
+        assert_eq!(
+            beside_hidden.settle(as_of("I-1", SkipReason::PendingStands)),
+            Err(FinishRefusal::NothingPending(insight("I-1")))
+        );
+        assert!(
+            beside_hidden
+                .settle(as_of("I-1", SkipReason::AlreadyCovered))
+                .is_ok()
+        );
         // The last turn keeps the reason it was given.
         let last = tool(true).settle(as_of("I-1", SkipReason::AlreadyCovered));
         assert_eq!(last.unwrap().skipped.len(), 1);
@@ -2178,6 +2217,22 @@ mod tests {
         );
         assert!(!submit(handoff(false), "setup", json!({})).await);
         assert!(!submit(open(&["I-3"]), "rule", json!({})).await);
+
+        // One an earlier run hid holds a submission of any kind for its insight.
+        let hidden = |id: &str| PendingProposal {
+            hidden_because: Some("fixed since".into()),
+            ..open(&[id])
+        };
+        assert!(submit(hidden("I-1"), "setup", json!({})).await);
+        assert!(
+            !submit(
+                hidden("I-1"),
+                "setup",
+                json!({"beyond_open": "it broke again"})
+            )
+            .await
+        );
+        assert!(!submit(hidden("I-3"), "setup", json!({})).await);
     }
 
     #[test]

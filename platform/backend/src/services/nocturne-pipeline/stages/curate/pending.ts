@@ -20,7 +20,8 @@ type StoredProposal = Awaited<
 /**
  * Pin the earlier runs' open proposals the scope's agent is told of, and
  * leave out of the scope the insights whose open proposals still stand as
- * they were made: there is nothing new to say about those.
+ * they were made: there is nothing new to say about those. Those a run
+ * withdrew are pinned with its reason, so they are not proposed again unawares.
  */
 export async function pinPending(params: {
   run: RunContext;
@@ -30,7 +31,7 @@ export async function pinPending(params: {
   repo: ScopeCheckout | null;
 }): Promise<void> {
   const { run, state, scope } = params;
-  const insightsOf = await openProposals(run, new Set(scope.insights));
+  const insightsOf = await unansweredProposals(run, new Set(scope.insights));
   const stored = await NocturneProposalModel.findStoredByIds([
     ...insightsOf.keys(),
   ]);
@@ -40,11 +41,12 @@ export async function pinPending(params: {
     owner: scope.owner,
     insights: scope.insights,
     stored: await Promise.all(
-      stored.map(async ({ id, ...change }) => ({
+      stored.map(async ({ id, withdrawn, ...change }) => ({
         id,
         change,
         insights: insightsOf.get(id) ?? [],
         current: await currentHash(params, change),
+        hidden_because: withdrawn?.reason ?? null,
       })),
     ),
   });
@@ -85,13 +87,19 @@ export async function standingPending(
 
 // === internal ===
 
-/** The insights of each earlier run's proposal of `insights` still up for review, by its id. */
-async function openProposals(
+/**
+ * The insights of each earlier run's proposal of `insights` that nobody
+ * decided on and no later one replaced, by its id: still up for review, or
+ * withdrawn.
+ */
+async function unansweredProposals(
   run: RunContext,
   insights: ReadonlySet<string>,
 ): Promise<Map<string, string[]>> {
   const rows = await NocturneProposalModel.findIdentities(run.organizationId);
-  const superseded = supersededAmong(rows.map((row) => row.identity));
+  const superseded = supersededAmong(
+    rows.map((row) => ({ ...row.identity, withdrawn: false })),
+  );
   return new Map(
     rows.flatMap(({ id, runId, identity }, index) =>
       runId !== run.runId &&
@@ -107,7 +115,7 @@ async function openProposals(
 /** The hash of the proposal's file as the scope reads it, null when it has none. */
 async function currentHash(
   params: { progress: CuratorProgress; repo: ScopeCheckout | null },
-  change: Omit<StoredProposal, "id">,
+  change: Omit<StoredProposal, "id" | "withdrawn">,
 ): Promise<string | null> {
   if (change.changeKind === "handoff") return null;
   if (change.scope === "personal") {

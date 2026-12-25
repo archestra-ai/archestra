@@ -152,7 +152,11 @@ class NocturneProposalModel {
     if (ids.length === 0) return [];
     const table = schema.nocturneProposalsTable;
     return db
-      .select({ id: table.id, ...storedColumns() })
+      .select({
+        id: table.id,
+        withdrawn: table.withdrawn,
+        ...storedColumns(),
+      })
       .from(table)
       .where(inArray(table.id, ids))
       .orderBy(asc(table.createdAt), asc(table.id));

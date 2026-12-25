@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { pipelineVersion } from "@archestra/nocturne-rs";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import { eq } from "drizzle-orm";
@@ -86,6 +87,24 @@ describe("pinPending", () => {
       decisions: [{ kind: "withdraw", proposalId, reason: "Fixed since." }],
     });
     expect(await hidden()).toEqual([true]);
+
+    // The next run's agent is told why, until something newer answers it.
+    const pinned = async () => {
+      const next = { ...run, runId: randomUUID() };
+      const scope = scopeOf([insight]);
+      await pinPending({
+        run: next,
+        state: stateOf([insight]),
+        progress: { scopes: [scope], setups: {} } satisfies CuratorProgress,
+        scope,
+        repo: null,
+      });
+      expect(scope.insights).toEqual([insight]);
+      return scope.pending?.map(({ wire }) => wire.hidden_because);
+    };
+    expect(await pinned()).toEqual(["Fixed since."]);
+    await propose(run, { insight, entries: 7 });
+    expect(await pinned()).toEqual([undefined]);
 
     await NocturneRunModel.dropUnreviewedProposals(run.lease);
     expect(await hidden()).toEqual([false]);

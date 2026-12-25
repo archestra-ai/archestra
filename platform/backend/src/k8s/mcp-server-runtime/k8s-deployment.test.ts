@@ -8177,6 +8177,66 @@ describe("K8sDeployment selector self-heal (multitenant drift)", () => {
     );
   });
 
+  test("recreates an existing deployment that reads a platform Secret instead of adopting it", async () => {
+    resetPlatformNodeSelectorCache();
+    vi.stubEnv("POD_NAME", "archestra-platform-0");
+    // One API serves both the legacy bare-pod probe (absent) and the
+    // platform's own pod.
+    const readNamespacedPod = vi.fn(({ name }: { name: string }) =>
+      name === "archestra-platform-0"
+        ? Promise.resolve({
+            spec: {
+              containers: [
+                {
+                  name: "archestra-platform",
+                  envFrom: [{ secretRef: { name: "archestra-platform-env" } }],
+                },
+              ],
+            },
+          })
+        : Promise.reject(notFound),
+    );
+    const readNamespacedDeployment = vi
+      .fn()
+      .mockResolvedValueOnce({
+        metadata: { uid: "pre-guard-deployment-uid" },
+        spec: {
+          selector: { matchLabels: { "mcp-server-id": "current-install-id" } },
+          template: {
+            spec: {
+              containers: [
+                {
+                  name: "mcp-server",
+                  envFrom: [{ secretRef: { name: "archestra-platform-env" } }],
+                },
+              ],
+            },
+          },
+        },
+        status: { availableReplicas: 1 },
+      })
+      .mockRejectedValue(notFound);
+    const deleteNamespacedDeployment = vi.fn().mockResolvedValue({});
+
+    const deployment = makeDeployment({
+      readNamespacedPod,
+      readNamespacedDeployment,
+      deleteNamespacedDeployment,
+    });
+
+    try {
+      // The recreate fails fast in this mock (no catalog/local config).
+      await expect(deployment.startOrCreateDeployment()).rejects.toThrow();
+      expect(deleteNamespacedDeployment).toHaveBeenCalledTimes(1);
+      expect(deleteNamespacedDeployment).toHaveBeenCalledWith(
+        expect.objectContaining({ name: deployment.k8sDeploymentName }),
+      );
+    } finally {
+      resetPlatformNodeSelectorCache();
+      vi.unstubAllEnvs();
+    }
+  });
+
   // Regression: the pod's egress policy MUST be applied before the deployment is
   // created. A pod that starts before its per-pod policy lands is selected only
   // by the namespace deny-all baseline (no DNS, no egress) and crashloops on

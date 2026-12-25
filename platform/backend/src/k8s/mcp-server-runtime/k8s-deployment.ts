@@ -2242,12 +2242,7 @@ export default class K8sDeployment {
     ...args: Parameters<K8sDeployment["buildDeploymentSpec"]>
   ): k8s.V1Deployment {
     const deployment = this.buildDeploymentSpec(...args);
-    const violations = findPlatformCredentialReferences({
-      podSpec: deployment.spec?.template?.spec,
-      serviceAccountName: deployment.spec?.template?.spec?.serviceAccountName,
-      ownSecretName: this.getK8sSecretName(),
-      platform: getCachedPlatformCredentials(),
-    });
+    const violations = this.platformCredentialReferences(deployment);
     if (violations.length > 0) {
       logger.error(
         {
@@ -2262,6 +2257,17 @@ export default class K8sDeployment {
       );
     }
     return deployment;
+  }
+
+  /** How a Deployment's pod reaches the platform's own credentials, if at all. */
+  private platformCredentialReferences(deployment: k8s.V1Deployment): string[] {
+    const podSpec = deployment.spec?.template?.spec;
+    return findPlatformCredentialReferences({
+      podSpec,
+      serviceAccountName: podSpec?.serviceAccountName,
+      ownSecretName: this.getK8sSecretName(),
+      platform: getCachedPlatformCredentials(),
+    });
   }
 
   private buildDeploymentSpec(
@@ -3256,6 +3262,37 @@ export default class K8sDeployment {
           );
           await this.waitForDeploymentAbsent();
           // Recreate from scratch with the correct catalog-stable pod labels.
+          return this.startOrCreateDeployment(
+            resolvedImagePullSecretNames,
+            lifecycle,
+          );
+        }
+
+        // PLATFORM CREDENTIALS: a Deployment created before the credential
+        // check, or edited by hand, must not keep (or wake with) the
+        // platform's credentials. Recreate it from the stored settings;
+        // generateDeploymentSpec refuses them if they still reference one.
+        await fetchPlatformCredentials(
+          this.k8sApi,
+          process.env.POD_NAMESPACE || this.namespace,
+        );
+        const credentialReferences =
+          this.platformCredentialReferences(existingDeployment);
+        if (credentialReferences.length > 0) {
+          logger.warn(
+            {
+              deploymentName: this.deploymentName,
+              violations: credentialReferences,
+            },
+            `Deployment ${this.deploymentName} references Archestra platform credentials; recreating it from its stored settings`,
+          );
+          await lifecycle?.assertOwned?.();
+          await mutate(() =>
+            this.stopDeployment({
+              uidPrecondition: existingDeployment.metadata?.uid ?? true,
+            }),
+          );
+          await this.waitForDeploymentAbsent();
           return this.startOrCreateDeployment(
             resolvedImagePullSecretNames,
             lifecycle,

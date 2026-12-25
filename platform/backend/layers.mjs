@@ -291,6 +291,7 @@ const layerTable = [
       // Runtime-neutral contracts, failure vocabulary, sizing and placement.
       "src/services/agent-runtime/backends/types.ts",
       "src/services/agent-runtime/credential-hosts.ts",
+      "src/services/agent-runtime/ssh-key.ts",
       "src/services/agent-runtime/failure-reason.ts",
       "src/services/agent-runtime/run-failure.ts",
       "src/services/agent-runtime/runtime-tiers.ts",

@@ -460,7 +460,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `key` | `string` | Yes |  |
 | `name` | `string` | Yes |  |
-| `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token"` | No |  |
+| `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token" \| "ssh_key"` | No |  |
 | `githubUrl` | `string \| null` | No |  |
 | `appId` | `string \| null` | No |  |
 | `installationId` | `string \| null` | No |  |

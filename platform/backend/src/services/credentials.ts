@@ -37,6 +37,13 @@ export async function resolveCredential(params: {
     organizationId: params.organizationId,
     key: params.credentialId,
   });
+  // Runs and MCP servers, which keep it in their sidecar, resolve it through
+  // a batch; nothing else can.
+  if (definition?.kind === "ssh_key")
+    throw new ApiError(
+      400,
+      `${definition.name} is an SSH key, which only agents and MCP servers can use`,
+    );
   return resolveDefinedCredential(params, definition);
 }
 
@@ -143,6 +150,8 @@ export async function resolveMcpCredentials(
   expiresAt: number | null;
   /** Where each value in `values` may be sent, for those that say. */
   hostBindings: Record<string, HostCredentialBinding>;
+  /** The names in `values` that hold an SSH private key. */
+  sshKeys: string[];
 }> {
   const batch = await CredentialResolutionBatch.create({
     organizationId: params.organizationId,
@@ -152,6 +161,7 @@ export async function resolveMcpCredentials(
   });
   const values: Record<string, string> = {};
   const hostBindings: Record<string, HostCredentialBinding> = {};
+  const sshKeys: string[] = [];
   let expiresAt: number | null = null;
   for (const binding of params.environment) {
     if (!binding.credentialId) continue;
@@ -187,9 +197,9 @@ export async function resolveMcpCredentials(
       expiresAt = Math.min(expiresAt ?? Infinity, credential.expiresAt);
     if (value) {
       values[binding.key] = value;
-      const hosts = hostCredentialBinding(
-        batch.definition(binding.credentialId),
-      );
+      const definition = batch.definition(binding.credentialId);
+      if (definition?.kind === "ssh_key") sshKeys.push(binding.key);
+      const hosts = hostCredentialBinding(definition);
       if (hosts) hostBindings[binding.key] = hosts;
     } else if (binding.required)
       throw new ApiError(
@@ -204,7 +214,7 @@ export async function resolveMcpCredentials(
         ),
       );
   }
-  return { values, expiresAt, hostBindings };
+  return { values, expiresAt, hostBindings, sshKeys };
 }
 
 /**

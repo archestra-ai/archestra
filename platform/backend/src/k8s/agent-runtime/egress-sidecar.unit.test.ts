@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -324,6 +325,34 @@ describe("applyEgressSidecar", () => {
         egress,
       ),
     ).toThrow("would reach the agent outside the egress sidecar");
+  });
+
+  it("keeps an SSH private key in the sidecar and gives the agent its public key", () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const run = (env: Record<string, string>) =>
+      applyEgressSidecar(
+        {
+          taskId,
+          env,
+          secretEnv: { DEPLOY_KEY: pem, SSH_AUTH_SOCK: "/own/agent" },
+          sshKeys: ["DEPLOY_KEY"],
+        },
+        egress,
+      );
+    const result = run({});
+
+    expect(result.secretEnv).toEqual({
+      DEPLOY_KEY: expect.stringMatching(/^ssh-ed25519 [A-Za-z0-9+/=]+$/),
+    });
+    // No proxy: SSH does not go through it.
+    expect(result.env).toEqual({
+      SSH_AUTH_SOCK: `${AGENT_RUNTIME_EGRESS_CA_DIR}/ssh-agent.sock`,
+    });
+    expect(result.bundle.sshKeys).toEqual([[result.secretEnv.DEPLOY_KEY, pem]]);
+    expect(() => run({ COPY: pem })).toThrow(
+      "would reach the agent outside the egress sidecar",
+    );
   });
 
   it("refuses to launch when a credential would stay visible to the agent", () => {

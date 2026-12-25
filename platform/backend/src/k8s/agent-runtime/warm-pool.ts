@@ -34,6 +34,7 @@ import {
 } from "@/services/agent-runtime/runtime-tiers";
 import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-policy";
 import type { AgentRuntimeTier } from "@/types";
+import { resolveAgentRunEgress } from "./egress-image";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
 import {
   AGENT_SANDBOX_API,
@@ -261,6 +262,7 @@ class AgentWarmPoolManager {
           command: null,
           env: {},
           secretEnv: {},
+          egress: resolveAgentRunEgress(),
           inputFileCount: 0,
           activeDeadlineSeconds: null,
           ownerReferences: undefined,

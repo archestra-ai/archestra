@@ -1,0 +1,1 @@
+ALTER TABLE "credential_definitions" ADD COLUMN "allowed_hosts" text[] DEFAULT '{}' NOT NULL;

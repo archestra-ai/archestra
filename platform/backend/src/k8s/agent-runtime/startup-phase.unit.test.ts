@@ -125,6 +125,35 @@ describe("describeAgentRuntimeStartupProgress", () => {
     });
   });
 
+  it("waits on the agent container, not the credential sidecar that keeps running", () => {
+    const sidecar = (started: boolean) => ({
+      name: "runtime-egress",
+      started,
+      state: { running: { startedAt: new Date() } },
+    });
+    const starting = (started: boolean) =>
+      describeAgentRuntimeStartupProgress(
+        pod({
+          phase: "Pending",
+          conditions: [{ type: "PodScheduled", status: "True" }],
+          initContainerStatuses: [
+            {
+              name: "initialize-workspace",
+              state: { terminated: { exitCode: 0, reason: "Completed" } },
+            },
+            sidecar(started),
+          ],
+          containerStatuses: [
+            { state: { waiting: { reason: "ContainerCreating" } } },
+          ],
+        }),
+      );
+
+    // Until its probe passes, the sidecar is part of preparing the Pod.
+    expect(starting(false).message).toBe("Preparing the Agent");
+    expect(starting(true).message).toBe("Preparing the agent container");
+  });
+
   it.for(["Pending", "Failed"])(
     "surfaces a failed init container when the pod is %s",
     (phase) => {

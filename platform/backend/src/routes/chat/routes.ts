@@ -155,9 +155,11 @@ import {
 } from "@/services/apps/opened-app-context";
 import { resolveAzureModelCapabilities } from "@/services/azure-model-capabilities";
 import {
+  followsOrganizationDefaultModel,
   resolveAgentModelPool,
   resolveChatModelPool,
   resolveConversationModelPool,
+  resolveOrganizationDefaultModelPool,
 } from "@/services/chat-model-pools";
 import { generateInContextSummary } from "@/services/context-compaction";
 import { conversationFilesService } from "@/services/conversation-files";
@@ -3423,10 +3425,21 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "Agent not found");
       }
 
+      const followsDefaults =
+        modelPoolId === undefined && !modelId && !chatApiKeyId && !autoRouterId;
+      // An agent on the organization default follows its pool, when it is one
+      // with a member this user may use.
+      const organizationDefaultPool =
+        followsDefaults && followsOrganizationDefaultModel(agent)
+          ? await resolveOrganizationDefaultModelPool({
+              organizationId,
+              userId: user.id,
+            })
+          : null;
       const effectiveModelPoolId =
         modelPoolId ??
-        (modelPoolId === undefined && !modelId && !chatApiKeyId && !autoRouterId
-          ? agent.modelPoolId
+        (followsDefaults
+          ? (agent.modelPoolId ?? organizationDefaultPool?.modelPoolId ?? null)
           : null);
 
       if (
@@ -3454,15 +3467,17 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // chosen key is honored instead of being re-derived.
       const llmSelection = effectiveModelPoolId
         ? {
-            ...(await (
-              effectiveModelPoolId === agent.modelPoolId
-                ? resolveAgentModelPool
-                : resolveChatModelPool
-            )({
-              organizationId,
-              userId: user.id,
-              modelPoolId: effectiveModelPoolId,
-            })),
+            ...(effectiveModelPoolId === organizationDefaultPool?.modelPoolId
+              ? organizationDefaultPool
+              : await (
+                  effectiveModelPoolId === agent.modelPoolId
+                    ? resolveAgentModelPool
+                    : resolveChatModelPool
+                )({
+                  organizationId,
+                  userId: user.id,
+                  modelPoolId: effectiveModelPoolId,
+                })),
             selectedModel: null,
           }
         : await resolveConversationLlmSelectionForAgent({
@@ -3720,6 +3735,26 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           user.id,
           organizationId,
         );
+      }
+
+      // A new agent on the organization default follows its pool, when it is
+      // one with a member this user may use.
+      const nextAgentDefaultPool =
+        nextAgent &&
+        !body.modelPoolId &&
+        !body.autoRouterId &&
+        body.modelId === undefined &&
+        body.chatApiKeyId === undefined &&
+        followsOrganizationDefaultModel(nextAgent)
+          ? await resolveOrganizationDefaultModelPool({
+              organizationId,
+              userId: user.id,
+            })
+          : null;
+      if (nextAgentDefaultPool) {
+        body.modelId = nextAgentDefaultPool.modelId;
+        body.chatApiKeyId = nextAgentDefaultPool.chatApiKeyId;
+        body.modelPoolId = nextAgentDefaultPool.modelPoolId;
       }
 
       if (

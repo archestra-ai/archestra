@@ -1,6 +1,7 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { applySharedModelPoolSelection } from "@/services/chat-model-pools";
 import {
   getGuardrailsDeployment,
   setGuardrailsDeployment,
@@ -33,12 +34,30 @@ const status = z.object({
   ),
   annotatorModelId: z.string().uuid().nullable(),
   annotatorLlmApiKeyId: z.string().uuid().nullable(),
+  /** The annotators' model pool; the model and key then hold one of its members. */
+  annotatorModelPoolId: z.string().uuid().nullable(),
   /** Both null: approval cards show no review summary. */
   reviewSummaryModelId: z.string().uuid().nullable(),
   reviewSummaryLlmApiKeyId: z.string().uuid().nullable(),
+  /** The review summaries' model pool, as for the annotators. */
+  reviewSummaryModelPoolId: z.string().uuid().nullable(),
   featureEnabled: z.boolean(),
   active: z.boolean(),
 });
+/** The model settings a pool can stand in for: its member becomes the pair. */
+const GUARDRAILS_MODEL_POOL_FIELDS = [
+  {
+    pool: "annotatorModelPoolId",
+    model: "annotatorModelId",
+    key: "annotatorLlmApiKeyId",
+  },
+  {
+    pool: "reviewSummaryModelPoolId",
+    model: "reviewSummaryModelId",
+    key: "reviewSummaryLlmApiKeyId",
+  },
+] as const;
+
 const routes: FastifyPluginAsyncZod = async (app) => {
   app.get(
     "/api/guardrails-deployment",
@@ -69,8 +88,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             unapprovableBlockMode: UnapprovableBlockModeSchema.optional(),
             annotatorModelId: z.string().uuid().nullable().optional(),
             annotatorLlmApiKeyId: z.string().uuid().nullable().optional(),
+            annotatorModelPoolId: z.string().uuid().nullable().optional(),
             reviewSummaryModelId: z.string().uuid().nullable().optional(),
             reviewSummaryLlmApiKeyId: z.string().uuid().nullable().optional(),
+            reviewSummaryModelPoolId: z.string().uuid().nullable().optional(),
           })
           .refine(
             (body) => Object.values(body).some((value) => value !== undefined),
@@ -85,7 +106,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      return setGuardrailsDeployment(request.body, {
+      const body = { ...request.body };
+      for (const fields of GUARDRAILS_MODEL_POOL_FIELDS)
+        await applySharedModelPoolSelection(
+          body,
+          fields,
+          request.organizationId,
+        );
+      return setGuardrailsDeployment(body, {
         userId: request.user.id,
         organizationId: request.organizationId,
       });

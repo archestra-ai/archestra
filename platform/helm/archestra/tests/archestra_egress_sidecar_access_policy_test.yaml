@@ -1,0 +1,102 @@
+suite: test archestra platform -- egress sidecar access policy
+templates:
+  - egress-sidecar-access-policy.yaml
+release:
+  name: archestra
+  namespace: platform
+tests:
+  - it: denies exec, attach and debug containers into the sidecar, except for the platform
+    capabilities:
+      apiVersions:
+        - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        isKind:
+          of: ValidatingAdmissionPolicy
+      - documentIndex: 0
+        equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CONNECT"]
+              resources: ["pods/exec", "pods/attach"]
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["UPDATE"]
+              resources: ["pods/ephemeralcontainers"]
+      - documentIndex: 0
+        matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '^!\(\["system:serviceaccount:platform:archestra-archestra-platform"\]\.exists'
+      - documentIndex: 1
+        isKind:
+          of: ValidatingAdmissionPolicyBinding
+      - documentIndex: 1
+        equal:
+          path: spec.validationActions
+          value: [Deny]
+      - documentIndex: 1
+        equal:
+          path: spec.matchResources.namespaceSelector.matchExpressions[0].values
+          value: ["platform"]
+
+  - it: covers every namespace workloads run or ran in
+    capabilities:
+      apiVersions:
+        - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+    set:
+      archestra.orchestrator.kubernetes.namespace: mcp
+      archestra.orchestrator.kubernetes.agentRuntimeNamespace: runs
+      archestra.orchestrator.kubernetes.codeRuntimeNamespace: sandboxes
+      archestra.orchestrator.kubernetes.rbac.environmentNamespaces: [staging, mcp]
+      archestra.orchestrator.kubernetes.rbac.retiredNamespaces: [old-runs, runs]
+    asserts:
+      - documentIndex: 1
+        equal:
+          path: spec.matchResources.namespaceSelector.matchExpressions[0].values
+          value: ["mcp", "runs", "sandboxes", "staging", "old-runs"]
+
+  - it: lets exempt users and groups in
+    capabilities:
+      apiVersions:
+        - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+    set:
+      archestra.orchestrator.kubernetes.egressSidecarAccessPolicy.exemptUsers: [break-glass@example.com]
+      archestra.orchestrator.kubernetes.egressSidecarAccessPolicy.exemptGroups: [sre]
+    asserts:
+      - documentIndex: 0
+        matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '"system:serviceaccount:platform:archestra-archestra-platform","break-glass@example.com"\]'
+      - documentIndex: 0
+        matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '\["sre"\]\.exists\(g, g in request\.userInfo\.groups\)'
+
+  - it: is skipped when turned off
+    capabilities:
+      apiVersions:
+        - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+    set:
+      archestra.orchestrator.kubernetes.egressSidecarAccessPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: is skipped without the orchestrator
+    capabilities:
+      apiVersions:
+        - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+    set:
+      archestra.orchestrator.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: is skipped on clusters without ValidatingAdmissionPolicy
+    asserts:
+      - hasDocuments:
+          count: 0

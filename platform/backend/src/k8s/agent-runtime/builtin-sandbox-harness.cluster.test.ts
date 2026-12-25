@@ -95,6 +95,7 @@ describe.skipIf(!context)("every Agent image under each controller", () => {
         warmTiers: [],
         nodeSelector: {},
         resources: { cpuRequest: "100m", memoryRequest: "128Mi" },
+        egress: null,
         env: { ARCHESTRA_AGENT_RUNTIME_TASK_ID: taskId },
         secretEnv: {},
         activeDeadlineSeconds: 3600,

@@ -19,12 +19,14 @@ export const AGENT_RUNTIME_LEASE_SCOPE = "agent-run-transition";
 export function agentRuntimeNames(frozenName: string): {
   sandbox: string;
   secret: string;
+  egressSecret: string;
   networkPolicy: string;
   environmentNetworkPolicy: string;
 } {
   return {
     sandbox: frozenName,
     secret: `${frozenName}-env`,
+    egressSecret: `${frozenName}-egress-credentials`,
     networkPolicy: `${frozenName}-np`,
     environmentNetworkPolicy: `${frozenName}-egress`,
   };

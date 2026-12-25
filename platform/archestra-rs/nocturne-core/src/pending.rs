@@ -51,6 +51,10 @@ pub struct StoredPending {
     pub insights: Vec<InsightId>,
     /// The hash of its file as it is now; `None` when there is none.
     pub current: Option<ContentHash>,
+    /// Why a run hid it, when nothing was proposed for its insights since; `None` while open.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub hidden_because: Option<String>,
 }
 
 /// An open proposal as the scope's agent reads it.
@@ -74,6 +78,17 @@ pub struct PendingProposal {
     /// It is a handoff that carries tested policy rules.
     #[serde(default)]
     pub has_policy: bool,
+    /// Why a run hid it: people no longer see it, and it is told so that it is not proposed
+    /// again unawares. `None` for an open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub hidden_because: Option<String>,
+}
+
+impl PendingProposal {
+    pub fn is_open(&self) -> bool {
+        self.hidden_because.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -97,12 +112,12 @@ pub struct Settled {
 
 pub fn settle(request: &PendingRequest) -> Settled {
     let scope: BTreeSet<&InsightId> = request.insights.iter().collect();
-    let open: Vec<&StoredPending> = (request.stored.iter())
+    let reaching: Vec<&StoredPending> = (request.stored.iter())
         .filter(|p| reaches(&p.change, request.repo.as_ref(), request.owner.as_deref()))
         .filter(|p| p.insights.iter().any(|id| scope.contains(id)))
         .collect();
     let mut stands: BTreeMap<&InsightId, bool> = BTreeMap::new();
-    for p in &open {
+    for p in reaching.iter().filter(|p| p.hidden_because.is_none()) {
         let unchanged = request.unchanged(p);
         for id in p.insights.iter().filter(|id| scope.contains(id)) {
             *stands.entry(id).or_insert(true) &= unchanged;
@@ -115,7 +130,7 @@ pub fn settle(request: &PendingRequest) -> Settled {
         (!ids.is_empty()).then(|| told(p, ids))
     };
     Settled {
-        told: open.iter().filter_map(tell).collect(),
+        told: reaching.iter().filter_map(tell).collect(),
         kept: (request.insights.iter())
             .filter(|id| kept(id))
             .cloned()
@@ -165,6 +180,7 @@ fn told(p: &StoredPending, insight_ids: Vec<InsightId>) -> PendingProposal {
         rationale_excerpt: excerpt(body["rationale"].as_str().unwrap_or_default()),
         text_excerpt: excerpt(&text.join("\n")),
         has_policy: body["handoff"]["policy"].is_object(),
+        hidden_because: p.hidden_because.as_deref().map(excerpt),
     }
 }
 
@@ -221,6 +237,7 @@ mod tests {
             },
             insights: insights.iter().map(|i| id(i)).collect(),
             current: Some(ContentHash("then".into())),
+            hidden_because: None,
         }
     }
 
@@ -267,6 +284,24 @@ mod tests {
             assert_eq!(told_ids(&settled), ["p1"]);
             assert_eq!(settled.told[0].text_excerpt, "- a rule");
         }
+    }
+
+    #[test]
+    fn a_hidden_proposal_is_told_and_settles_nothing() {
+        let hidden = StoredPending {
+            hidden_because: Some("fixed since".into()),
+            ..rule("p1", &["i1"])
+        };
+        let settled = settle(&request(vec![hidden.clone()]));
+        assert!(settled.kept.is_empty());
+        assert_eq!(
+            settled.told[0].hidden_because.as_deref(),
+            Some("fixed since")
+        );
+        // Beside an open one that stands, there is nothing to ask.
+        let settled = settle(&request(vec![hidden, rule("p2", &["i1"])]));
+        assert_eq!(settled.kept, [id("i1")]);
+        assert!(settled.told.is_empty());
     }
 
     #[test]

@@ -442,8 +442,10 @@ export const handlers: HttpHandler[] = [
     environmentOverrides: [],
     annotatorModelId: null,
     annotatorLlmApiKeyId: null,
+    annotatorModelPoolId: null,
     reviewSummaryModelId: null,
     reviewSummaryLlmApiKeyId: null,
+    reviewSummaryModelPoolId: null,
   } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200]),
   ...getJson("/health", healthSeed),
   ...getJson("/ready", {

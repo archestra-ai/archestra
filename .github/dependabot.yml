@@ -81,6 +81,7 @@ updates:
       - platform/docker_images/agent
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
+      - platform/docker_images/runtime_egress
     schedule:
       interval: weekly
     groups:
@@ -162,6 +163,7 @@ updates:
       - platform/docker_images/agent
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
+      - platform/docker_images/runtime_egress
     schedule:
       interval: weekly
     groups:
@@ -203,6 +205,7 @@ updates:
       - platform/docker_images/agent
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
+      - platform/docker_images/runtime_egress
     schedule:
       interval: weekly
     groups:

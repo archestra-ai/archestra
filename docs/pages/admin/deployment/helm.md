@@ -29,7 +29,7 @@ Keep deployment-specific settings in `values.yaml` so upgrades use the same conf
 1. Choose an exact version from [GitHub Releases](https://github.com/archestra-ai/archestra/releases) and download its chart defaults. Tags ending in `-rc.N` are release candidates:
 
    ```bash
-   export ARCHESTRA_VERSION="1.6.0-rc.8" # x-release-please-version
+   export ARCHESTRA_VERSION="1.6.0-rc.9" # x-release-please-version
    helm show values \
      oci://ghcr.io/archestra-ai/helm-charts/archestra-platform \
      --version "$ARCHESTRA_VERSION" > values.yaml
@@ -81,6 +81,22 @@ Alternatively, set `archestra.orchestrator.kubernetes.rbac.kubeDnsServiceRead: t
 Disabling an existing DNS reader grant does not guarantee Helm removes its Role and RoleBinding when the installer lacks access to `kube-system`. Have an operator with access to that namespace remove the release's DNS reader objects.
 
 On EKS Auto Mode, check that workload DNS lookups succeed after deployment. If no resolver can be determined, [egress policies](/docs/admin/deployment/networking#enforce-workload-egress) omit the DNS bootstrap exception rather than allowing port 53 to arbitrary destinations.
+
+### Keep People Out of the Credential Sidecar
+
+On Kubernetes 1.30 or later, the chart adds a `ValidatingAdmissionPolicy` that blocks `kubectl exec`, `kubectl attach` and debug containers into the `runtime-egress` sidecar in the platform's workload namespaces. Only the platform's service account gets in. Whoever runs Helm needs permission to create the cluster-scoped policy and its binding.
+
+```yaml
+archestra:
+  orchestrator:
+    kubernetes:
+      egressSidecarAccessPolicy:
+        enabled: true # false to skip it
+        exemptUsers: []
+        exemptGroups: [] # For example, a break-glass group.
+```
+
+Anyone who can read Secrets in those namespaces can still read the sidecar's credentials.
 
 ### Verify the Installation
 

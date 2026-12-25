@@ -14,6 +14,7 @@ import {
 } from "@/k8s/shared";
 import logger from "@/logging";
 import { AgentModel } from "@/models";
+import { resolveAgentRunEgress } from "./egress-image";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
 import { agentSandboxApi } from "./sandbox-api";
 
@@ -178,20 +179,25 @@ class AgentImagePrefetcher {
 export const agentImagePrefetcher = new AgentImagePrefetcher();
 
 /**
- * The catalog images to keep on every runtime node. With the `in-use` scope,
- * only those some Agent launches: a saved catalog image of any tag launches as
- * this release's, so that is the one to pull.
+ * The images to keep on every runtime node: the credential sidecar every run
+ * Pod starts, and the catalog images. With the `in-use` scope, only the
+ * catalog images some Agent launches: a saved catalog image of any tag
+ * launches as this release's, so that is the one to pull.
  */
 async function prefetchedImages(): Promise<Set<string>> {
   const { imagePrefetchEnabled, imagePrefetchScope, catalogImages } =
     config.agentRuntime;
   if (!imagePrefetchEnabled) return new Set();
+  const { image: egressImage } = resolveAgentRunEgress();
   const catalog = new Set(Object.values(catalogImages));
-  if (imagePrefetchScope === "all") return catalog;
+  if (imagePrefetchScope === "all") return new Set([egressImage, ...catalog]);
   const launched = (await AgentModel.findRuntimeImages()).map((image) =>
     followAgentCatalogImage({ image, catalogImages }),
   );
-  return new Set(launched.filter((image) => catalog.has(image)));
+  return new Set([
+    egressImage,
+    ...launched.filter((image) => catalog.has(image)),
+  ]);
 }
 
 const FINGERPRINT = "archestra.io/agent-image-prefetch-hash";

@@ -54,6 +54,7 @@ def affects_staging(path):
         '.github/actions/github-download-artifact/', '.github/actions/github-upload-artifact/',
     )) or path in {
         '.github/workflows/build-native-multi-arch-image.yml', '.github/workflows/build-agent-catalog-images.yml',
+        '.github/workflows/build-runtime-egress-docker-image.yml',
         '.github/workflows/build-base-mcp-server-docker-image.yml', '.github/workflows/build-p4-shim-docker-image.yml',
         '.github/workflows/build-sandbox-base-docker-image.yml', '.github/workflows/deploy-dev-platform-images.yml',
         '.github/workflows/on-commits-to-main.yml', '.github/workflows/platform-e2e-tests.yml',

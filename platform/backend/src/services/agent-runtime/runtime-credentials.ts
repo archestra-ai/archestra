@@ -60,6 +60,7 @@ export async function listRuntimeCredentialDefinitions(params: {
       kind: definition.kind,
       githubUrl: definition.githubUrl,
       gitlabUrl: definition.gitlabUrl,
+      allowedHosts: definition.allowedHosts,
       appId: definition.appId,
       installationId: definition.installationId,
       githubClientId: definition.githubClientId,

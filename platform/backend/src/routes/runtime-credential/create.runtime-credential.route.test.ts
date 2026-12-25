@@ -1,8 +1,13 @@
+import { generateKeyPairSync } from "node:crypto";
 import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import {
+  resolveCredentialValue,
+  resolveMcpCredentials,
+} from "@/services/credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import type { User } from "@/types";
@@ -133,6 +138,55 @@ describe("POST /api/credentials", () => {
   ])("refuses %s as an allowed host", async (host) => {
     const created = await create({ ...personal, allowedHosts: [host] });
     expect(created.statusCode, created.body).toBe(400);
+  });
+
+  test("an SSH key credential takes a private key, and nothing outside a sidecar reads it", async () => {
+    const sshKey = { ...personal, key: "deploy-key", kind: "ssh_key" };
+    const withHosts = await create({ ...sshKey, allowedHosts: ["github.com"] });
+    expect(withHosts.statusCode, withHosts.body).toBe(400);
+    const created = await create(sshKey);
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().kind).toBe("ssh_key");
+
+    const connect = (value: string) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/credentials/deploy-key/personal",
+        payload: { value },
+      });
+    const refused = await connect("ssh-ed25519 AAAApublic");
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(refused.json().error.message).toContain("whole private key");
+    const pem = generateKeyPairSync("ed25519")
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString();
+    const connected = await connect(pem);
+    expect(connected.statusCode, connected.body).toBe(200);
+
+    await expect(
+      resolveCredentialValue({
+        organizationId,
+        credentialId: "deploy-key",
+        scope: "personal",
+        userId: member.id,
+      }),
+    ).rejects.toThrow("only agents and MCP servers can use");
+    const resolved = await resolveMcpCredentials({
+      organizationId,
+      userId: member.id,
+      installationScope: "personal",
+      environment: [
+        {
+          key: "DEPLOY_KEY",
+          type: "secret",
+          credentialId: "deploy-key",
+          credentialScope: "personal",
+          promptOnInstallation: false,
+        },
+      ],
+    });
+    expect(resolved.sshKeys).toEqual(["DEPLOY_KEY"]);
+    expect(resolved.hostBindings).toEqual({});
   });
 
   test("a member adds a credential only they can reach", async () => {

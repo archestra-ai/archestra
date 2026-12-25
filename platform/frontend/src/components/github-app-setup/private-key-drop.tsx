@@ -14,18 +14,23 @@ export type PrivateKeyStatus =
   | { kind: "error"; message: string };
 
 /**
- * A GitHub App's private key: a .pem dropped on, or chosen from, an
+ * A private key file, by default a GitHub App's .pem: dropped on, or chosen from, an
  * input-high target. The key is handed up, never rendered.
  */
 export function PrivateKeyDrop({
   id,
   describedBy,
   onKey,
+  prompt = "Choose or drop the .pem file",
+  accept = ".pem,application/x-pem-file",
 }: {
   id: string;
   /** The status line that speaks for the key. */
   describedBy: string;
   onKey: (privateKey: string) => void;
+  prompt?: string;
+  /** The file types offered; null offers every file. */
+  accept?: string | null;
 }) {
   const [fileName, setFileName] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -60,15 +65,13 @@ export function PrivateKeyDrop({
         }}
       >
         <Upload className="size-4 shrink-0" />
-        <span className="truncate">
-          {fileName ?? "Choose or drop the .pem file"}
-        </span>
+        <span className="truncate">{fileName ?? prompt}</span>
       </UnstyledButton>
       <input
         ref={fileInput}
         id={id}
         type="file"
-        accept=".pem,application/x-pem-file"
+        accept={accept ?? undefined}
         className="sr-only"
         aria-describedby={describedBy}
         onChange={(event) => void readFile(event.target.files?.[0])}

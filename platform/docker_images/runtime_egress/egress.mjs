@@ -29,6 +29,9 @@
 //
 // A placeholder sent anywhere else, by any process, is worthless.
 //
+// It is also the workload's SSH agent (ssh-agent.mjs): it holds the bundle's
+// `sshKeys` and signs SSH sign-ins with them over a Unix socket.
+//
 // The agent container shares this Pod's /etc/hosts and /etc/resolv.conf, and
 // one running as root could edit them to point a host's name at a listener of
 // its own. So the sidecar copies both when it first starts, before any agent
@@ -36,7 +39,7 @@
 // resolves every name only from that copy.
 //
 // The bundle `{taskId, upstream?, replacements: [[placeholder, value, paths, headers]],
-// hosts?: [[placeholder, value, hostnames, headers]], proxy?, ca?}` arrives two ways:
+// hosts?: [[placeholder, value, hostnames, headers]], sshKeys?: [[public, private]], proxy?, ca?}` arrives two ways:
 // - a Secret volume, present when a Pod is created for a run (its first turn);
 // - `write-bundle`, run by the platform over exec for every later turn, when a
 //   renewable credential changes, and for warm Pods. That file wins whenever
@@ -72,6 +75,7 @@ import { join } from "node:path";
 import { connect as tlsConnect, createSecureContext, rootCertificates, TLSSocket } from "node:tls";
 import { pathToFileURL } from "node:url";
 import { createAuthority, issueServerCertificate } from "./mint.mjs";
+import { serveSshAgent } from "./ssh-agent.mjs";
 
 const PORT = Number(process.env.ARCHESTRA_EGRESS_PORT ?? 39391);
 const PROXY_PORT = Number(process.env.ARCHESTRA_EGRESS_PROXY_PORT ?? 39392);
@@ -86,6 +90,8 @@ const RESOLVER_FILE = "resolver.json";
 const AUTHORITY_CERT_FILE = "ca.pem";
 const AUTHORITY_KEY_FILE = "ca-key.pem";
 const PUBLIC_ROOTS_FILE = "roots.pem";
+// In the directory shared with the agent container; its SSH_AUTH_SOCK.
+const SSH_AGENT_SOCKET = "ssh-agent.sock";
 const HEALTH_PATH = "/.archestra-egress/healthz";
 // Room for a company's CA certificates.
 const MAX_BUNDLE_BYTES = 512 * 1024;
@@ -197,6 +203,20 @@ export function parseBundle(text) {
         "bundle.hosts must hold [placeholder, value, hostnames, headers] entries of visible ASCII, lowercase host names, headers among the authentication headers",
       );
   }
+  const sshKeys = bundle.sshKeys ?? [];
+  if (
+    !Array.isArray(sshKeys) ||
+    !sshKeys.every(
+      (entry) =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === "string" &&
+        /^(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+/]+={0,2}$/.test(entry[0]) &&
+        typeof entry[1] === "string" &&
+        entry[1].startsWith("-----BEGIN PRIVATE KEY-----"),
+    )
+  )
+    throw new Error("bundle.sshKeys must hold [public key line, PKCS#8 private key PEM] entries");
   let proxy = null;
   if (bundle.proxy !== undefined && bundle.proxy !== null) {
     if (typeof bundle.proxy !== "string") throw new Error("bundle.proxy must be a string");
@@ -213,7 +233,7 @@ export function parseBundle(text) {
       throw new Error("bundle.ca must hold PEM certificates");
     ca = bundle.ca;
   }
-  return { taskId: bundle.taskId, upstream, replacements: bundle.replacements, hosts, proxy, ca };
+  return { taskId: bundle.taskId, upstream, replacements: bundle.replacements, hosts, sshKeys, proxy, ca };
 }
 
 /**
@@ -258,7 +278,7 @@ export function writeBundle(
     if (renew && readStoredBundle({ liveDir, secretDir })?.taskId !== bundle.taskId)
       throw new Error(`turn ${bundle.taskId} no longer holds this Pod; its renewal is refused`);
     const released = releasedMarker(liveDir, bundle.taskId);
-    if (bundle.replacements.length === 0 && bundle.hosts.length === 0) {
+    if (bundle.replacements.length === 0 && bundle.hosts.length === 0 && bundle.sshKeys.length === 0) {
       writeFileSync(released, "", { mode: 0o600 });
       return;
     }
@@ -983,6 +1003,11 @@ function serve() {
   // The proxy first: it writes the authority's certificate, which the agent
   // container reads once the platform port (the startup probe) answers.
   createProxyServer().listen(PROXY_PORT, "127.0.0.1");
+  serveSshAgent({
+    socketPath: join(CA_DIR, SSH_AGENT_SOCKET),
+    readKeys: () => readBundle()?.sshKeys ?? [],
+    onError: (error) => logError("the SSH agent failed", error),
+  });
   const server = createEgressServer();
   server.listen(PORT, "127.0.0.1");
   // Kubernetes stops a sidecar only after the agent container has exited, so

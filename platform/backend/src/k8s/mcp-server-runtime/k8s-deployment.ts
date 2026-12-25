@@ -22,6 +22,7 @@ import {
   buildEgressSidecar,
   buildEgressVolumes,
   EGRESS_PUBLIC_TRUST_ENV,
+  EGRESS_SSH_AGENT_ENV,
   egressProxyEnvironment,
   podSpecHasEgressSidecar,
 } from "@/k8s/agent-runtime/egress-sidecar";
@@ -2355,8 +2356,8 @@ export default class K8sDeployment {
   /**
    * Add the egress sidecar to a Deployment, generated or written as YAML: the
    * sidecar container and its volumes, and in every container the proxy
-   * variables and the roots that trust the sidecar's authority (custom YAML
-   * may hand the server's Secret to any of them). Leaves a server without
+   * variables and the roots that trust the sidecar's authority, or its SSH
+   * agent's socket (custom YAML may hand the server's Secret to any of them). Leaves a server without
    * credentials bound to hosts alone.
    */
   private withEgressSidecar(deployment: k8s.V1Deployment): k8s.V1Deployment {
@@ -2377,13 +2378,20 @@ export default class K8sDeployment {
           ),
         ),
       };
-      const { env: proxyEnv, proxy } = egressProxyEnvironment(
-        existing,
-        credentialHosts,
-      );
-      // The sidecar uses the proxy the server's containers name.
-      this.egressProxy ??= proxy;
-      const egressEnv = { ...proxyEnv, ...EGRESS_PUBLIC_TRUST_ENV };
+      const egressEnv: Record<string, string> = {};
+      // Only a server that holds a credential with hosts goes through the
+      // sidecar's proxy.
+      if (credentialHosts.length) {
+        const { env: proxyEnv, proxy } = egressProxyEnvironment(
+          existing,
+          credentialHosts,
+        );
+        // The sidecar uses the proxy the server's containers name.
+        this.egressProxy ??= proxy;
+        Object.assign(egressEnv, proxyEnv, EGRESS_PUBLIC_TRUST_ENV);
+      }
+      if (this.egress.bundle.sshKeys?.length)
+        Object.assign(egressEnv, EGRESS_SSH_AGENT_ENV);
       container.env = [
         ...(container.env ?? []).filter(({ name }) => !(name in egressEnv)),
         ...Object.entries(egressEnv).map(([name, value]) => ({ name, value })),

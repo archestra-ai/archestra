@@ -36,6 +36,7 @@ A personal value cannot serve an organization MCP installation. Running a coding
 | GitHub App | Organization repository access within the App's installed permissions. Integrations receive installation tokens, never its private key. |
 | GitHub user credential | A person's access through an organization App, limited by both the person and App's permissions. |
 | GitLab token | [Private repository imports](/docs/agents/skills/importing#private-repositories), plugins, and [Git sync](/docs/agents/guardrails/git-sync), on gitlab.com or self-managed GitLab. |
+| SSH key | `git` and `ssh` from agents and MCP servers, such as a deploy key. See [SSH Keys](#ssh-keys). |
 
 For a GitHub App, supply its API URL, app ID, installation ID, and private key. Personal GitHub authorization also requires its OAuth client ID and secret, the callback `<frontend URL>/settings/credentials/github/callback`, expiring user tokens, and writable secret storage. Use separate definitions for personal and organization identities.
 
@@ -51,9 +52,17 @@ Set **Allowed hosts** and agents and MCP servers get a placeholder instead of th
 - Leave it empty to give workloads the real value.
 - A change applies to the next agent run, and to an MCP server when it or the platform restarts.
 
-It covers HTTPS on port 443 through `HTTPS_PROXY`, which Archestra sets. It doesn't cover database passwords, AWS keys, SSH keys, or values typed into an MCP installation. A client that skips the proxy or pins certificates gets an authentication error from the service, never the real value. For a private CA or TLS inspection, add the CA to the platform's `NODE_EXTRA_CA_CERTS`.
+It covers HTTPS on port 443 through `HTTPS_PROXY`, which Archestra sets. It doesn't cover database passwords, AWS keys, or values typed into an MCP installation. A client that skips the proxy or pins certificates gets an authentication error from the service, never the real value. For a private CA or TLS inspection, add the CA to the platform's `NODE_EXTRA_CA_CERTS`.
 
 [Network egress policies](/docs/admin/environments#network-egress-policies) decide where a workload can connect; allowed hosts decide where its credentials can go.
+
+## SSH Keys
+
+Choose the type **SSH key** and connect a private key without a passphrase: Ed25519, ECDSA, or RSA of at least 2048 bits. The key stays in the sidecar, which acts as the SSH agent, so `git` and `ssh` work as usual and the workload can't read or copy it.
+
+- The variable you bind holds the **public** key. With one key, ignore it. With several, save it to a file and pass that to `ssh -i` with `-o IdentitiesOnly=yes`, so each host gets the right key.
+- The key signs in to SSH servers and nothing else: it can't sign commits or files.
+- The image needs an OpenSSH client, and the environment's [egress policy](/docs/admin/environments#network-egress-policies) must allow the server's SSH port.
 
 <span id="who-can-manage-a-credential"></span>
 

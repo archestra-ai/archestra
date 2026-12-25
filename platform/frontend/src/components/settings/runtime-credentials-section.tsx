@@ -310,7 +310,7 @@ export function RuntimeCredentialsSection({
                   <span className="flex items-center gap-2">
                     <RuntimeCredentialIcon
                       icon={
-                        value === "secret"
+                        value === "secret" || value === "ssh_key"
                           ? null
                           : value === "gitlab_token"
                             ? "logo:gitlab"
@@ -389,7 +389,7 @@ export function RuntimeCredentialsSection({
             // provides here, the organization's for an organization
             // credential, yours for one just for you.
             if (
-              created?.kind === "secret" &&
+              (created?.kind === "secret" || created?.kind === "ssh_key") &&
               (personalCreate || created.allowOrganization)
             )
               setConnecting(created);
@@ -535,6 +535,7 @@ export const CREDENTIAL_KIND_LABELS: Record<
   github_app: "GitHub App",
   github_app_user: "GitHub user credential",
   gitlab_token: "GitLab token",
+  ssh_key: "SSH key",
 };
 
 /** The types that take a personal value: GitHub Apps and GitLab tokens are the organization's. */
@@ -542,5 +543,6 @@ export const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<
   typeof CREDENTIAL_KIND_LABELS
 > = {
   secret: CREDENTIAL_KIND_LABELS.secret,
+  ssh_key: CREDENTIAL_KIND_LABELS.ssh_key,
   github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
 };

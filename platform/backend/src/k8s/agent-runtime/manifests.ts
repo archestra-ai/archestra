@@ -94,6 +94,7 @@ export function agentEnvironment(
     | "secretEnv"
     | "egress"
     | "hostCredentials"
+    | "sshKeys"
     | "renewableCredentials"
   >,
 ): {
@@ -102,6 +103,10 @@ export function agentEnvironment(
   renewableCredentials: Record<string, RenewableCredential> | undefined;
   bundle: AgentRuntimeEgressBundle | null;
 } {
+  if (!spec.egress && spec.sshKeys?.length)
+    throw new Error(
+      "This run's workspace was created before SSH keys were supported. Start a new run to use them.",
+    );
   if (!spec.egress)
     return {
       env: spec.env,

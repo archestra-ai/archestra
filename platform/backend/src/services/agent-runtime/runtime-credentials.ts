@@ -15,6 +15,10 @@ import {
 } from "@/models";
 import type { ResourceAccessFilter } from "@/models/resource-permission-subject";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import {
+  InvalidSshKeyError,
+  parseSshPrivateKey,
+} from "@/services/agent-runtime/ssh-key";
 import { CredentialAccess } from "@/services/credential-access";
 import { githubUserConnectionManager } from "@/services/github-user-connection";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -265,6 +269,7 @@ export async function setRuntimeCredentialConnection(params: {
   assertScopeAllowed({ definition, scope: params.scope });
   if (definition.kind === "github_app_user")
     throw new ApiError(400, "Use Connect GitHub to authorize your account");
+  if (definition.kind === "ssh_key") assertSshPrivateKey(params.value);
   const connection = await RuntimeCredentialConnectionModel.upsert({
     organizationId: params.organizationId,
     userId: params.scope === "personal" ? params.userId : null,
@@ -388,6 +393,16 @@ function assertScopeAllowed(params: {
   }
 }
 
+function assertSshPrivateKey(value: string): void {
+  try {
+    parseSshPrivateKey(value);
+  } catch (error) {
+    if (error instanceof InvalidSshKeyError)
+      throw new ApiError(400, error.message);
+    throw error;
+  }
+}
+
 function assertProviderConfiguration(definition: {
   kind?: string;
   allowPersonal?: boolean;
@@ -396,7 +411,16 @@ function assertProviderConfiguration(definition: {
   appId?: string | null;
   installationId?: string | null;
   githubAppCredentialKey?: string | null;
+  allowedHosts?: string[];
 }): void {
+  if (definition.kind === "ssh_key") {
+    if (definition.allowedHosts?.length)
+      throw new ApiError(
+        400,
+        "SSH keys take no allowed hosts: they only sign in to SSH servers, and never leave the sidecar",
+      );
+    return;
+  }
   if (definition.kind === "github_app_user") {
     if (
       !definition.allowPersonal ||

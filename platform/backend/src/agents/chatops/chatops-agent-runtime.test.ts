@@ -152,9 +152,10 @@ test("a message to an Agent Runtime agent starts a run in its runtime and report
   expect(replies[0].conversationUrl).toContain(`/chat/runs/${run?.taskId}`);
   expect(replies[0].originalMessage.threadId).toBe(THREAD_ID);
   expect(provider.setTypingStatus).toHaveBeenCalledOnce();
+  // Once when the runtime session started, once when the run settled.
   await expect
     .poll(() => vi.mocked(provider.clearTypingStatus)?.mock.calls.length)
-    .toBe(1);
+    .toBe(2);
 });
 
 test.each(["mention", "dm"] as const)(
@@ -284,6 +285,45 @@ test("a follow-up that continues the thread's workspace is not acknowledged agai
     )
     .toBe(true);
   expect(replies.map((reply) => reply.text)).not.toContain("I'm on it.");
+  // The thread already links to the run, so it does not show an answer in
+  // progress for the hours the follow-up may take.
+  expect(provider.setTypingStatus).toHaveBeenCalledOnce();
+  expect(provider.clearTypingStatus).toHaveBeenCalledWith(
+    "C-runtime",
+    THREAD_ID,
+    expect.any(Object),
+  );
+});
+
+test("a Slack run whose link cannot be posted still stops showing an answer in progress", async () => {
+  const launchGate = deferred();
+  vi.spyOn(backend, "launch").mockImplementation(async () => {
+    await launchGate.promise;
+    throw new Error("Startup stopped by test");
+  });
+  vi.spyOn(backend, "getWorkspaceConnection").mockResolvedValue(null);
+  vi.spyOn(backend, "getStartupProgress").mockRejectedValue(
+    new Error("No pod yet"),
+  );
+  const send = vi
+    .spyOn(provider, "sendReply")
+    .mockRejectedValueOnce(new Error("Slack unavailable"));
+  const incoming = message("Investigate this issue");
+  incoming.metadata = { conversationType: "personal" };
+  try {
+    await chatOpsManager.processMessage({ message: incoming, provider });
+    await expect.poll(() => send.mock.calls.length).toBe(1);
+    await expect
+      .poll(() => vi.mocked(provider.clearTypingStatus)?.mock.calls.length)
+      .toBe(1);
+  } finally {
+    launchGate.resolve();
+    await expect
+      .poll(() =>
+        replies.some((reply) => reply.text.includes("Startup stopped by test")),
+      )
+      .toBe(true);
+  }
 });
 
 test("runtime updates report transport failures and respect a thread stopped mid-run", async () => {
@@ -318,7 +358,8 @@ test("runtime updates report transport failures and respect a thread stopped mid
     expect((await A2ATaskModel.findById(run.taskId))?.state).toBe(
       "TASK_STATE_WORKING",
     );
-    expect(provider.clearTypingStatus).not.toHaveBeenCalled();
+    // Cleared once when the runtime session started, not by the failed post.
+    expect(provider.clearTypingStatus).toHaveBeenCalledOnce();
     await stopChannelThreadReply({
       provider: "slack",
       channelId: "C-runtime",

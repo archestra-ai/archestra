@@ -68,15 +68,12 @@ describe("parseSshPrivateKey", () => {
   });
 
   it("refuses a short RSA key and a key type SSH does not use", () => {
-    const pem = (key: ReturnType<typeof createPrivateKey>) =>
-      key.export({ type: "pkcs8", format: "pem" }).toString();
-    for (const { privateKey } of [
-      generateKeyPairSync("rsa", { modulusLength: 1024 }),
-      generateKeyPairSync("x25519"),
-    ])
-      expect(() => parseSshPrivateKey(pem(privateKey))).toThrow(
-        /Use an Ed25519/,
-      );
+    const short = sshKeygen("short", "-N", "", "-t", "rsa", "-b", "1024");
+    const x25519 = generateKeyPairSync("x25519")
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString();
+    for (const privateKey of [short.privateKey, x25519])
+      expect(() => parseSshPrivateKey(privateKey)).toThrow(/Use an Ed25519/);
   });
 
   it("refuses anything else without quoting it", () => {

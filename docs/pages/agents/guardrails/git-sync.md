@@ -85,7 +85,7 @@ With Git sync on, [validation files](/docs/agents/guardrails/policies#validating
 
 What to know:
 
-- Credentials never live in the repository. A policy with a `[credentials]` line fails to sync. Bind keys on the [**Batteries**](/docs/agents/guardrails/policies#batteries) tab instead.
+- Credentials never live in the repository. A policy with a `[credentials]` line fails to sync. Bind keys on the [**Batteries**](/docs/agents/guardrails/batteries) tab instead.
 - Validation failures do not block a merge on their own. Set up repository CI if they should.
 
 Required permissions:

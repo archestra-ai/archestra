@@ -14,7 +14,6 @@
     {"source": "/docs/integrations/claude-desktop", "destination": "/docs/integrations/ai-clients/claude-desktop", "permanent": true},
     {"source": "/docs/integrations/foundry", "destination": "/docs/integrations/ai-clients/foundry", "permanent": true},
     {"source": "/docs/integrations/chatgpt", "destination": "/docs/integrations/ai-clients/chatgpt", "permanent": true},
-    {"source": "/docs/agents/guardrails/batteries", "destination": "/docs/agents/guardrails/policies#batteries", "permanent": true},
     {"source": "/docs/agents/prompt-templates", "destination": "/docs/agents#prompt-templates", "permanent": true},
     {"source": "/docs/administration", "destination": "/docs/admin", "permanent": true},
     {"source": "/docs/administration/access-control", "destination": "/docs/admin/access-control", "permanent": true},
